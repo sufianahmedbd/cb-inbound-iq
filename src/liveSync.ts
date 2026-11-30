@@ -26,6 +26,7 @@ export interface LiveWorkspaceBundle {
     team: string;
     active: boolean;
     preProvisioned?: boolean;
+    allowedTabs?: string[] | null;
   }>;
   kamDirectory: Array<Record<string, any>>;
   businessFallback: Array<Record<string, any>>;
@@ -126,6 +127,7 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
       team: p.team_id || 'Inbound Desk A',
       active: Boolean(p.is_active),
       preProvisioned: true,
+      allowedTabs: Array.isArray(p.allowed_tabs) ? p.allowed_tabs : null,
     }));
   }
 
@@ -653,6 +655,15 @@ export async function logCsvExportAudit(scopeLabel: string, rowCount: number, fi
       filename,
     }),
   });
+}
+
+export async function updateUserMenuAccess(userId: string, allowedTabs: string[] | null): Promise<{ ok: boolean; error?: string }> {
+  const resp = await callWorkerApi('/api/admin/user-menu-access', {
+    method: 'PUT',
+    body: JSON.stringify({ user_id: userId, allowed_tabs: allowedTabs }),
+  });
+  const json = (await resp.json().catch(() => ({}))) as { error?: string };
+  return resp.ok ? { ok: true } : { ok: false, error: json.error || `HTTP ${resp.status}` };
 }
 
 export async function adminManageUser(payload: Record<string, any>): Promise<{ ok: boolean; user_id?: string; error?: string }> {
