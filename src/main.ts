@@ -14,6 +14,7 @@ import {
   persistChurnWeights,
   logCsvExportAudit,
   adminManageUser,
+  updateUserMenuAccess,
 } from './liveSync';
 
 (function() {
@@ -181,6 +182,17 @@ import {
       ]
     }
   };
+
+  function visibleMenuTabs(user = CURRENT_USER, viewRole = STATE.role) {
+    const roleTabs = ROLES[viewRole]?.tabs || [];
+    if (!user || user.role !== viewRole || !Array.isArray(user.allowedTabs)) return roleTabs;
+    const allowed = roleTabs.filter(tab => user.allowedTabs.includes(tab.id));
+    if (user.role === 'admin' && !allowed.some(tab => tab.id === 'admin_rules')) {
+      const adminSettings = roleTabs.find(tab => tab.id === 'admin_rules');
+      if (adminSettings) allowed.push(adminSettings);
+    }
+    return allowed.length ? allowed : roleTabs;
+  }
 
   /* ========================================================================
      PRE-PROVISIONED TEAM CREDENTIALS & IN-CRM USER DIRECTORY (PRD §8.6)
@@ -966,7 +978,7 @@ import {
     CURRENT_USER = user;
     CURRENT_AGENT = user.username;
     STATE.role = user.role;
-    STATE.tab = ROLES[user.role].tabs[0].id;
+    STATE.tab = visibleMenuTabs(user, user.role)[0].id;
     try { sessionStorage.setItem(SESSION_STORAGE_KEY, user.id); } catch (e) {}
 
     document.getElementById('authError').hidden = true;
@@ -978,6 +990,10 @@ import {
     // Strict RBAC enforcement in header: Only Admin can preview other role views; non-Admins are locked to their role
     const rs = document.getElementById('roleSwitcher');
     const lrp = document.getElementById('lockedRolePill');
+    const dbLivePill = document.getElementById('dbLivePill');
+    const roleContext = document.getElementById('roleContext');
+    dbLivePill.hidden = user.role !== 'admin';
+    roleContext.hidden = user.role !== 'admin';
     if (user.role === 'admin') {
       rs.hidden = false;
       lrp.hidden = true;
@@ -1007,7 +1023,12 @@ import {
         USERS = bundle.profiles.map(p => ({
           ...p,
           password: localPassMap.get(p.email.toLowerCase()) || p.password || '••••••••••••',
+          allowedTabs: Array.isArray(p.allowedTabs) ? p.allowedTabs : null,
         }));
+        if (CURRENT_USER) {
+          const refreshedUser = USERS.find(u => u.id === CURRENT_USER.id || u.email.toLowerCase() === CURRENT_USER.email.toLowerCase());
+          if (refreshedUser) CURRENT_USER = refreshedUser;
+        }
       }
       if (bundle.kamDirectory && bundle.kamDirectory.length > 0) {
         KAM_DIRECTORY.splice(0, KAM_DIRECTORY.length, ...bundle.kamDirectory);
@@ -1206,6 +1227,7 @@ import {
 
   function renderSubNav() {
     const roleDef = ROLES[STATE.role];
+    const roleTabs = visibleMenuTabs(CURRENT_USER, STATE.role);
     const openN = ISSUES.filter(t => t.status !== 'Closed').length;
     const cbN = pendingCallbacks().length;
     const notTickN = CALL_LOGS.filter(l => !l.ticketId).length;
@@ -1214,7 +1236,7 @@ import {
       : ISSUES.filter(t => t.status !== 'Closed' && (t.reminderAt || t.awaitingConfirm)).length + cbN;
 
     const tabsEl = document.getElementById('subTabs');
-    tabsEl.innerHTML = roleDef.tabs.map(t => {
+    tabsEl.innerHTML = roleTabs.map(t => {
       let badge = '';
       if (t.badge === 'follow') badge = `<span class="nbadge">${openN + cbN}</span>`;
       else if (t.badge === 'open') badge = `<span class="nbadge">${openN}</span>`;
@@ -1237,19 +1259,29 @@ import {
   }
 
   function render() {
-    document.getElementById('liveClock').textContent = fmtTimeAMPM(nowDyn());
-    renderSubNav();
-    if (STATE.tab === 'desk') renderCallDesk();
-    else if (STATE.tab === 'followups') renderFollowUpBoard();
-    else if (STATE.tab === 'calllogs') renderCallLogs();
-    else if (STATE.tab === 'stream') renderActivityStream();
-    else if (STATE.tab === 'sup_floor') renderSupervisorFloor();
-    else if (STATE.tab === 'mgmt_bi') renderMgmtBI();
-    else if (STATE.tab === 'mgmt_health') renderMgmtHealth();
-    else if (STATE.tab === 'mgmt_team') renderMgmtTeam();
-    else if (STATE.tab === 'admin_kam') renderAdminKAM();
-    else if (STATE.tab === 'admin_sheets') renderAdminSheets();
-    else if (STATE.tab === 'admin_rules') renderAdminRules();
+    const appEl = document.getElementById('app');
+    try {
+      document.getElementById('liveClock').textContent = fmtTimeAMPM(nowDyn());
+      const visibleTabs = visibleMenuTabs(CURRENT_USER, STATE.role);
+      if (visibleTabs.length && !visibleTabs.some(tab => tab.id === STATE.tab)) STATE.tab = visibleTabs[0].id;
+      renderSubNav();
+      if (STATE.tab === 'desk') renderCallDesk();
+      else if (STATE.tab === 'followups') renderFollowUpBoard();
+      else if (STATE.tab === 'calllogs') renderCallLogs();
+      else if (STATE.tab === 'stream') renderActivityStream();
+      else if (STATE.tab === 'sup_floor') renderSupervisorFloor();
+      else if (STATE.tab === 'mgmt_bi') renderMgmtBI();
+      else if (STATE.tab === 'mgmt_health') renderMgmtHealth();
+      else if (STATE.tab === 'mgmt_team') renderMgmtTeam();
+      else if (STATE.tab === 'admin_kam') renderAdminKAM();
+      else if (STATE.tab === 'admin_sheets') renderAdminSheets();
+      else if (STATE.tab === 'admin_rules') renderAdminRules();
+    } catch (error) {
+      console.error('InboundIQ view render failed', error);
+      const message = error instanceof Error ? error.message : String(error);
+      appEl.innerHTML = `<section class="dc s12" role="alert"><h2>Could not load this view</h2><p>The ${esc(STATE.tab)} screen hit an error while rendering.</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(message)}</pre><button type="button" class="btn" id="retryViewRender">Retry</button></section>`;
+      document.getElementById('retryViewRender')?.addEventListener('click', render);
+    }
   }
 
   /* ========================================================================
@@ -1286,12 +1318,90 @@ import {
     }
   }
 
+  function isConsignmentId(value) {
+    return /^(?:CB[0-9]{6,12}|[FER][A-Z0-9]{10})$/.test(String(value || '').trim().toUpperCase());
+  }
+
+  function suggestZoneForHub(hub) {
+    if (/agrabad|chatt?ogram|ctg/i.test(hub || '')) return 'CTG';
+    if (/bogura|sylhet/i.test(hub || '')) return 'OSD';
+    return 'ISD';
+  }
+
+  function pullHiveParcel() {
+    const c = STATE.call;
+    const requestedId = (c.consignment || '').trim().toUpperCase();
+    if (!isConsignmentId(requestedId)) {
+      showToast('Enter a valid consignment ID first.');
+      return;
+    }
+    c.parcelLoading = true;
+    renderCallDesk(true);
+    const requestId = crypto.randomUUID();
+    const timeout = window.setTimeout(() => {
+      window.removeEventListener('message', receive);
+      if (STATE.call.consignment === requestedId) {
+        STATE.call.parcelLoading = false;
+        renderCallDesk(true);
+        showToast('No extension response. Install/enable the InboundIQ browser extension, then capture the order in Hive.');
+      }
+    }, 2500);
+    function receive(event) {
+      if (event.source !== window || event.data?.source !== 'inboundiq-extension' || event.data?.type !== 'HIVE_PARCEL_RESULT' || event.data?.requestId !== requestId) return;
+      window.clearTimeout(timeout);
+      window.removeEventListener('message', receive);
+      if (STATE.call.consignment !== requestedId) return;
+      const snapshot = event.data.payload;
+      STATE.call.parcelLoading = false;
+      if (!snapshot || snapshot.consignment_id?.toUpperCase() !== requestedId) {
+        renderCallDesk(true);
+        showToast(snapshot ? `Hive has ${snapshot.consignment_id}, not ${requestedId}. Capture the matching order first.` : 'No Hive order saved in this browser yet.');
+        return;
+      }
+      const amount = Number(String(snapshot.parcel_amount || '').replace(/[^\d.]/g, '')) || 0;
+      const currentHub = snapshot.current_hub || '';
+      const zone = suggestZoneForHub(snapshot.lmh_hub || currentHub || snapshot.pickup_hub || '');
+      STATE.call.parcel = {
+        id: requestedId,
+        created_ago: snapshot.created_ago || '',
+        created_at: snapshot.created_at || '',
+        business_name: snapshot.business_name || '',
+        business_id: snapshot.business_id || '',
+        business_owner_number: snapshot.business_owner_number || '',
+        customer_name: snapshot.customer_name || '',
+        customer_number: snapshot.customer_number || '',
+        customer_address: snapshot.customer_address || '',
+        delivery_attempt_count: snapshot.delivery_attempt_count || '',
+        current_parcel_status: snapshot.current_parcel_status || '',
+        pickup_hub: snapshot.pickup_hub || '',
+        current_hub: currentHub,
+        lmh_hub: snapshot.lmh_hub || '',
+        parcel_amount: snapshot.parcel_amount || '',
+        cod_amount: snapshot.cod_amount || '',
+        // Internal aliases derive from the approved fields only for existing CRM routing.
+        status: snapshot.current_parcel_status || 'Status not shown',
+        hub: currentHub || 'Not shown',
+        zone,
+        merchant: snapshot.business_name || '',
+        cod: amount,
+        dest: snapshot.customer_address || ''
+      };
+      if (!c.trkEdited.hub) c.trkHub = snapshot.lmh_hub || currentHub || snapshot.pickup_hub || '';
+      // Leave Zone unselected so the agent chooses ISD/OSD/CTG using the LMH-based suggestion.
+      if (!c.trkEdited.zone) c.trkZone = '';
+      renderCallDesk(true);
+      showToast(`Pulled ${requestedId} from Hive order captured in this browser.`);
+    }
+    window.addEventListener('message', receive);
+    window.postMessage({ source: 'inboundiq-crm', type: 'GET_HIVE_PARCEL', requestId }, location.origin);
+  }
+
   function triggerParcelLookup(rawId) {
     const clean = rawId.trim().toUpperCase();
     const c = STATE.call;
     c.consignment = clean;
     c.parcel = null;
-    if (!/^CB\d{6,12}$/.test(clean)) { c.parcelLoading = false; renderCallDesk(true); return; }
+    if (!isConsignmentId(clean)) { c.parcelLoading = false; renderCallDesk(true); return; }
     c.parcelLoading = true;
     renderCallDesk(true);
     setTimeout(() => {
@@ -1299,25 +1409,15 @@ import {
       c.parcelLoading = false;
       if (PARCEL_MASTER[clean]) {
         c.parcel = JSON.parse(JSON.stringify(PARCEL_MASTER[clean]));
+        if (!c.trkEdited.hub) c.trkHub = c.parcel.hub;
+        if (!c.trkEdited.zone) c.trkZone = c.parcel.zone;
+        renderCallDesk(true);
+        showToast(`Loaded demo parcel ${clean}. Use Pull from Hive for live order details.`);
       } else {
-        const pickHub = HUBS[clean.charCodeAt(clean.length - 1) % HUBS.length];
-        const pickZone = pickHub.includes('Agrabad') ? 'CTG' : (pickHub.includes('Bogura') || pickHub.includes('Sylhet')) ? 'OSD' : 'ISD';
-        c.parcel = {
-          id: clean, status: 'In Transit', hub: pickHub, zone: pickZone,
-          rider: 'Ariful Islam', riderPhone: '01712-908811',
-          merchant: c.merchant ? c.merchant.bizName : 'CarryBee Partner Store',
-          cod: 1250, dest: pickHub.replace(' Hub', ''), lastScan: minsAgo(240),
-          scans: [
-            { at: minsAgo(880), text: 'Picked up from merchant' },
-            { at: minsAgo(480), text: 'Dispatched from Central Sorting Hub' },
-            { at: minsAgo(240), text: `Received at ${pickHub}` }
-          ]
-        };
+        c.parcel = null;
+        renderCallDesk(true);
+        showToast(`No demo data for ${clean}. Capture this order in Hive, then choose Pull from Hive.`);
       }
-      if (!c.trkEdited.hub) c.trkHub = c.parcel.hub;
-      if (!c.trkEdited.zone) c.trkZone = c.parcel.zone;
-      renderCallDesk(true);
-      showToast(`Chrome Extension pulled ${clean}: ${c.parcel.hub} (${c.parcel.zone})`);
     }, 340);
   }
 
@@ -1648,6 +1748,11 @@ import {
     const quickReasons = TAXONOMY.filter(x => (!c.callerType || x.users.includes(c.callerType)) && (!c.callType || x.callType === c.callType)).slice(0, 6);
     const pHint = parcelDiscrepancyHint(c.parcel, c.note, r);
     const gp = r ? effectiveGlobalPair(c, r) : null;
+    const hiveHubSuggestions = c.parcel ? [c.parcel.lmh_hub, c.parcel.current_hub, c.parcel.pickup_hub].filter(Boolean) : [];
+    const concernHubOptions = [...new Set([...hiveHubSuggestions, ...HUBS])];
+    const selectedConcernHub = c.trkHub || hiveHubSuggestions[0] || (c.parcel && c.parcel.hub) || HUBS[0];
+    const zoneSuggestionHub = selectedConcernHub || (c.parcel && (c.parcel.lmh_hub || c.parcel.current_hub || c.parcel.pickup_hub));
+    const suggestedConcernZone = zoneSuggestionHub ? suggestZoneForHub(zoneSuggestionHub) : '';
 
     // PRD v3.2 Validation Guards:
     // - 1-click fast save for Dropped / Callback / No Answer / Call Type = None
@@ -1707,33 +1812,38 @@ import {
         <input type="tel" class="phone-input" id="phoneInput" value="${esc(c.phone)}" placeholder="Enter IP Phone #" autocomplete="off">
         ${!c.startedAt ? `<button type="button" class="btn live sm" id="manualStartBtn">▶ Start Timer</button>` : ''}
 
-        <div class="preset-row">
-          <span>Test Caller:</span>
-          <button type="button" class="pchip" data-preset="01711223344">KAM Merchant</button>
-          <button type="button" class="pchip" data-preset="01722889900">Non-KAM (Fallback)</button>
-          <button type="button" class="pchip" data-preset="01915667788">New Merchant (0 trips)</button>
-          <button type="button" class="pchip" data-preset="01614778899">Churn / Reopened</button>
-          <button type="button" class="pchip" data-preset="01311998877">Customer</button>
-          <button type="button" class="pchip" data-preset="01555112233">Delivery Agent</button>
-        </div>
+        ${CURRENT_USER?.role === 'admin' ? `
+          <div class="preset-row">
+            <span>Test Caller:</span>
+            <button type="button" class="pchip" data-preset="01711223344">KAM Merchant</button>
+            <button type="button" class="pchip" data-preset="01722889900">Non-KAM (Fallback)</button>
+            <button type="button" class="pchip" data-preset="01915667788">New Merchant (0 trips)</button>
+            <button type="button" class="pchip" data-preset="01614778899">Churn / Reopened</button>
+            <button type="button" class="pchip" data-preset="01311998877">Customer</button>
+            <button type="button" class="pchip" data-preset="01555112233">Delivery Agent</button>
+          </div>
+        ` : ''}
       </div>
 
       ${cbs.length ? `
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 14px;background:var(--warn-soft);border:1px solid var(--warn-border);border-radius:10px;margin-bottom:14px;font-size:12.5px">
-          <b style="color:var(--warn)">${ic('calendar')} ${cbs.length} Pending Callback${cbs.length === 1 ? '' : 's'} in Queue:</b>
-          ${cbs.slice(0, 3).map(cb => `
-            <button type="button" class="btn xs" data-start-cb="${cb.id}">
-              ${ic('phone-out', 'sm')} Call ${esc(cb.callerName)} (${cb.callbackAt <= nowDyn() ? 'OVERDUE ' : ''}${fmtTimeAMPM(cb.callbackAt)})
-            </button>
-          `).join('')}
-        </div>
+        <details class="pending-callbacks-toggle">
+          <summary>${ic('calendar', 'sm')} ${cbs.length} Pending Callback${cbs.length === 1 ? '' : 's'} in Queue <span>Open to view quick-call buttons</span></summary>
+          <div class="pending-callbacks-content">
+            ${cbs.slice(0, 3).map(cb => `
+              <button type="button" class="btn xs" data-start-cb="${cb.id}">
+                ${ic('phone-out', 'sm')} Call ${esc(cb.callerName)} (${cb.callbackAt <= nowDyn() ? 'OVERDUE ' : ''}${fmtTimeAMPM(cb.callbackAt)})
+              </button>
+            `).join('')}
+          </div>
+        </details>
       ` : ''}
 
       <div class="live-grid">
         <!-- LEFT: Strict 5-Col Merchant KAM Master Lookup + E-04 completed_trips + 7-Day Repeat Guard -->
         <aside class="panel sticky">
-          <div class="panel-pad">
-            <div class="eyebrow" style="margin-bottom:10px">Caller &amp; 5-Col KAM Master Lookup</div>
+          <details class="desk-disclosure">
+            <summary>Caller &amp; 5-Col KAM Master Lookup <span>Open to view caller data and repeat guard</span></summary>
+            <div class="panel-pad">
             ${c.merchant ? `
               <div class="caller-head">
                 <div class="avatar ${c.merchantInKamMaster ? 'kam' : ''}">${esc(c.merchant.bizName[0])}</div>
@@ -1794,7 +1904,8 @@ import {
                 `).join('')}
               </div>
             ` : ''}
-          </div>
+            </div>
+          </details>
         </aside>
 
         <!-- CENTER: Outcome-Driven 5-Click Taxonomy v4 Entry -->
@@ -1970,6 +2081,7 @@ import {
                 <div style="display:flex;gap:8px;margin-bottom:8px">
                   <input type="text" id="consInput" value="${esc(c.consignment)}" placeholder="Primary Consignment ID (e.g. CB2611004512)">
                   <button type="button" class="btn soft" id="lookupParcelBtn">${ic('search', 'sm')} Lookup</button>
+                  <button type="button" class="btn" id="pullHiveParcelBtn" title="Pull the matching order previously captured from Hive in this browser">Pull from Hive</button>
                   <button type="button" class="btn" id="addExtraConsBtn" title="Edge Case E-03: Attach additional consignment IDs to this issue">+ Multi-Parcel (E-03)</button>
                 </div>
                 ${c.extraConsignments.length ? `
@@ -1978,22 +2090,16 @@ import {
                     ${c.extraConsignments.map((ec, idx) => `<span class="tag-chip">${esc(ec)} <button type="button" data-rm-extra="${idx}">×</button></span>`).join('')}
                   </div>
                 ` : ''}
-                ${c.parcelLoading ? `<div class="parcel-card muted">Pulling live scan data from CarryBee Parcel Master...</div>` : ''}
+                ${c.parcelLoading ? `<div class="parcel-card muted">Loading the matching Hive search result from this browser...</div>` : ''}
                 ${c.parcel ? `
                   <div class="parcel-card">
-                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                      <b class="mono">${esc(c.parcel.id)}</b>
-                      <span class="pill ${c.parcel.status === 'Delivered' ? 'good' : 'warn'}">${esc(c.parcel.status)}</span>
-                      <span class="pill acc">${esc(c.parcel.zone)}</span>
-                      <span class="muted" style="margin-left:auto;font-size:11.5px">Live Extension Sync</span>
-                    </div>
-                    <div class="parcel-grid">
-                      <div><span>Concern Hub</span><b>${esc(c.parcel.hub)}</b></div>
-                      <div><span>Rider</span><b>${esc(c.parcel.rider)} (${esc(c.parcel.riderPhone)})</b></div>
-                      <div><span>COD · Destination</span><b>Tk ${c.parcel.cod} · ${esc(c.parcel.dest)}</b></div>
-                    </div>
-                    <div class="parcel-scans">
-                      ${c.parcel.scans.map(s => `<div><span class="mono muted" style="min-width:130px">${fmtStamp(new Date(s.at))}</span><span>${esc(s.text)}</span></div>`).join('')}
+                    <div class="parcel-sections">
+                      <section><h4>1. Consignment Info</h4><div class="parcel-grid"><div><span>Consignment ID</span><b>${esc(c.parcel.id)}</b></div><div><span>Created Ago</span><b>${esc(c.parcel.created_ago || '—')}</b></div><div><span>Created At</span><b>${esc(c.parcel.created_at || '—')}</b></div></div></section>
+                      <section><h4>2. Business Info</h4><div class="parcel-grid"><div><span>Business Name</span><b>${esc(c.parcel.business_name || '—')}</b></div><div><span>Business ID</span><b>${esc(c.parcel.business_id || '—')}</b></div><div><span>Business Owner Number</span><b>${esc(c.parcel.business_owner_number || '—')}</b></div></div></section>
+                      <section><h4>3. Receiver Info</h4><div class="parcel-grid"><div><span>Customer Name</span><b>${esc(c.parcel.customer_name || '—')}</b></div><div><span>Customer Number</span><b>${esc(c.parcel.customer_number || '—')}</b></div><div><span>Customer Address</span><b>${esc(c.parcel.customer_address || '—')}</b></div></div></section>
+                      <section><h4>4. Order Status</h4><div class="parcel-grid"><div><span>Delivery Attempt Count</span><b>${esc(c.parcel.delivery_attempt_count || '—')}</b></div><div><span>Current Parcel Status</span><b>${esc(c.parcel.current_parcel_status || '—')}</b></div></div></section>
+                      <section><h4>5. Hub Info</h4><div class="parcel-grid"><div><span>Pickup Hub</span><b>${esc(c.parcel.pickup_hub || '—')}</b></div><div><span>Current Hub</span><b>${esc(c.parcel.current_hub || '—')}</b></div><div><span>LMH Hub</span><b>${esc(c.parcel.lmh_hub || '—')}</b></div></div></section>
+                      <section><h4>6. COD &amp; Fees</h4><div class="parcel-grid"><div><span>Parcel Amount</span><b>${c.parcel.parcel_amount ? `৳${esc(c.parcel.parcel_amount)}` : '—'}</b></div><div><span>COD Amount</span><b>${c.parcel.cod_amount ? `৳${esc(c.parcel.cod_amount)}` : '—'}</b></div></div></section>
                     </div>
                     ${pHint ? `<div class="parcel-hint">${ic('alert', 'sm')} ${esc(pHint)}</div>` : ''}
                   </div>
@@ -2029,8 +2135,9 @@ import {
 
         <!-- RIGHT: Live Dual-Track Routing + Exact Global Category/Sub-Category + Preview Modal + E-14 Override -->
         <aside class="panel sticky">
-          <div class="panel-pad">
-            <div class="eyebrow" style="margin-bottom:10px">Where This Goes (Live Preview)</div>
+          <details class="desk-disclosure">
+            <summary>Routing Preview <span>Open to inspect destination and payload</span></summary>
+            <div class="panel-pad">
             ${rt ? `
               <div class="route-card" style="--rt:${rt.color}">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
@@ -2071,16 +2178,18 @@ import {
                     </label>
                     <div class="cols2" style="gap:8px">
                       <label class="field">
-                        <span>Concern Hub <span class="src-tag ${c.trkEdited.hub ? 'ed' : ''}">${c.trkEdited.hub ? 'edited' : 'parcel'}</span></span>
+                        <span>Concern Hub <span class="src-tag ${c.trkEdited.hub ? 'ed' : ''}">${c.trkEdited.hub ? 'agent selected' : hiveHubSuggestions.length ? 'LMH default' : 'choose'}</span></span>
                         <select id="trkHubSel">
-                          ${HUBS.map(h => `<option ${(c.trkHub || (c.parcel && c.parcel.hub) || 'Uttara Hub') === h ? 'selected' : ''}>${h}</option>`).join('')}
+                          ${concernHubOptions.map(h => `<option value="${esc(h)}" ${selectedConcernHub === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}
                         </select>
                       </label>
                       <label class="field">
-                        <span>Zone <span class="src-tag ${c.trkEdited.zone ? 'ed' : ''}">${c.trkEdited.zone ? 'edited' : 'parcel'}</span></span>
+                        <span>Zone <span class="src-tag ${c.trkEdited.zone ? 'ed' : ''}">${c.trkEdited.zone ? 'agent selected' : 'manual selection'}</span></span>
                         <select id="trkZoneSel">
-                          ${ZONES.map(z => `<option ${(c.trkZone || (c.parcel && c.parcel.zone) || 'ISD') === z ? 'selected' : ''}>${z}</option>`).join('')}
+                          <option value="" disabled ${!c.trkZone ? 'selected' : ''}>Select zone for Concern Hub</option>
+                          ${ZONES.map(z => `<option value="${z}" ${c.trkZone === z ? 'selected' : ''}>${z}</option>`).join('')}
                         </select>
+                        ${suggestedConcernZone ? `<small class="muted">Suggested from LMH (${esc(zoneSuggestionHub)}): ${suggestedConcernZone} · select manually</small>` : ''}
                       </label>
                     </div>
                     <div class="payload-row"><span>Global Issue Type</span><b>${esc(gp.issueType)} (ISD ${gp.slaByZone.ISD}d / OSD ${gp.slaByZone.OSD}d / CTG ${gp.slaByZone.CTG}d)</b></div>
@@ -2137,7 +2246,8 @@ import {
                 <p>Choose an outcome or contact reason to preview exact routing, verbatim Global Category &gt; Sub-Category mapping, and AM/PM SLA target.</p>
               </div>
             `}
-          </div>
+            </div>
+          </details>
         </aside>
       </div>
     `;
@@ -2210,6 +2320,8 @@ import {
     document.querySelectorAll('[data-sample-cb]').forEach(b => b.addEventListener('click', () => triggerParcelLookup(b.dataset.sampleCb)));
     const lBtn = document.getElementById('lookupParcelBtn');
     if (lBtn) lBtn.addEventListener('click', () => triggerParcelLookup(document.getElementById('consInput').value));
+    const hiveBtn = document.getElementById('pullHiveParcelBtn');
+    if (hiveBtn) hiveBtn.addEventListener('click', pullHiveParcel);
     const addEx = document.getElementById('addExtraConsBtn');
     if (addEx) addEx.addEventListener('click', () => {
       const nextId = `CB261100${Math.floor(1000 + Math.random() * 8999)}`;
@@ -2225,8 +2337,14 @@ import {
     const cInp = document.getElementById('consInput');
     if (cInp) cInp.addEventListener('input', e => {
       STATE.call.consignment = e.target.value.trim().toUpperCase();
-      if (/^CB\d{10}$/.test(STATE.call.consignment) && (!STATE.call.parcel || STATE.call.parcel.id !== STATE.call.consignment)) triggerParcelLookup(STATE.call.consignment);
-      else renderCallDesk(true);
+      if (PARCEL_MASTER[STATE.call.consignment] && (!STATE.call.parcel || STATE.call.parcel.id !== STATE.call.consignment)) {
+        triggerParcelLookup(STATE.call.consignment);
+      } else if (isConsignmentId(STATE.call.consignment) && (!STATE.call.parcel || STATE.call.parcel.id !== STATE.call.consignment)) {
+        renderCallDesk(true);
+        window.setTimeout(() => {
+          if (STATE.call.consignment === e.target.value.trim().toUpperCase() && (!STATE.call.parcel || STATE.call.parcel.id !== STATE.call.consignment)) pullHiveParcel();
+        }, 0);
+      } else renderCallDesk(true);
     });
 
     const gCatEl = document.getElementById('trkGCatSel');
@@ -4269,6 +4387,7 @@ import {
                   <th>Assigned Password</th>
                   <th>Role</th>
                   <th>Team</th>
+                  <th>Menu Access</th>
                   <th>Status</th>
                   <th class="r">Admin Actions</th>
                 </tr>
@@ -4277,6 +4396,8 @@ import {
                 ${USERS.map(u => {
                   const showP = REVEALED_PASS_IDS.has(u.id);
                   const isSelf = CURRENT_USER && CURRENT_USER.id === u.id;
+                  const userRoleTabs = ROLES[u.role]?.tabs || [];
+                  const assignedTabIds = Array.isArray(u.allowedTabs) ? u.allowedTabs : userRoleTabs.map(tab => tab.id);
                   return `
                     <tr style="${u.active ? '' : 'opacity:0.58'}">
                       <td><b>${esc(u.username)}</b>${isSelf ? ' <span class="pill acc" style="font-size:10px">You</span>' : ''}<div class="mono muted" style="font-size:11px">${esc(u.id)}</div></td>
@@ -4291,6 +4412,16 @@ import {
                         </select>
                       </td>
                       <td style="font-size:12px">${esc(u.team)}</td>
+                      <td>
+                        <details class="user-menu-config">
+                          <summary>${Array.isArray(u.allowedTabs) ? `${assignedTabIds.length} assigned` : 'Role defaults'}</summary>
+                          <div class="user-menu-panel">
+                            <b>Visible menus for ${esc(u.username)}</b>
+                            ${userRoleTabs.map(tab => `<label><input type="checkbox" data-u-menu="${esc(u.id)}" data-menu-id="${esc(tab.id)}" ${assignedTabIds.includes(tab.id) ? 'checked' : ''} ${u.role === 'admin' && tab.id === 'admin_rules' ? 'disabled' : ''}> ${esc(tab.label)}</label>`).join('')}
+                            <button type="button" class="btn xs" data-u-menu-default="${esc(u.id)}">Use role defaults</button>
+                          </div>
+                        </details>
+                      </td>
                       <td><span class="pill ${u.active ? 'good' : 'bad'}">${u.active ? 'Active' : 'Deactivated'}</span></td>
                       <td class="r" style="white-space:nowrap">
                         <button type="button" class="btn xs" data-u-edit-email="${esc(u.id)}">Edit ID</button>
@@ -4445,6 +4576,21 @@ import {
     `;
 
     const actorName = CURRENT_USER ? CURRENT_USER.username : ROLES.admin.persona;
+    const persistMenuAssignment = async (user, allowedTabs) => {
+      const res = await updateUserMenuAccess(user.id, allowedTabs);
+      if (!res.ok) {
+        showToast(`Menu access was not saved for ${user.username}: ${res.error || 'request failed'}`);
+        renderAdminRules();
+        return false;
+      }
+      user.allowedTabs = allowedTabs;
+      saveUsers();
+      const labels = allowedTabs === null ? 'role defaults' : allowedTabs.map(id => (ROLES[user.role].tabs.find(tab => tab.id === id) || {}).label || id).join(', ');
+      AUDIT_LOGS.unshift({ at: nowDyn(), actor: actorName, role: 'ADMIN', action: 'USER_MENU_ACCESS_UPDATED', scope: `${user.username}: ${labels}` });
+      showToast(`Saved menu access for ${user.username}.`);
+      renderAdminRules();
+      return true;
+    };
 
     document.getElementById('genPassBtn').addEventListener('click', () => {
       const rand5 = Math.floor(10000 + Math.random() * 89999);
@@ -4516,14 +4662,44 @@ import {
       const u = USERS.find(x => x.id === sel.dataset.uRole);
       if (!u) return;
       const prev = u.role;
-      u.role = sel.value;
-      adminManageUser({ action: 'update', user_id: u.id, role: UI_TO_DB_ROLE[u.role] || 'Agent' }).catch(() => {});
-      AUDIT_LOGS.unshift({
-        at: nowDyn(), actor: actorName, role: 'ADMIN', action: 'USER_ROLE_CHANGED',
-        scope: `${u.username} (${u.email}): ${prev.toUpperCase()} -> ${u.role.toUpperCase()}`
+      const nextRole = sel.value;
+      adminManageUser({ action: 'update', user_id: u.id, role: UI_TO_DB_ROLE[nextRole] || 'Agent' }).then(async result => {
+        if (!result.ok) {
+          showToast(`Could not update role for ${u.username}: ${result.error || 'request failed'}`);
+          renderAdminRules();
+          return;
+        }
+        u.role = nextRole;
+        u.allowedTabs = null;
+        saveUsers();
+        const resetMenus = await updateUserMenuAccess(u.id, null);
+        if (!resetMenus.ok) showToast(`Role updated, but menu defaults were not reset: ${resetMenus.error || 'request failed'}`);
+        AUDIT_LOGS.unshift({
+          at: nowDyn(), actor: actorName, role: 'ADMIN', action: 'USER_ROLE_CHANGED',
+          scope: `${u.username} (${u.email}): ${prev.toUpperCase()} -> ${u.role.toUpperCase()}`
+        });
+        showToast(`Updated ${u.username} role to ${u.role.toUpperCase()}.`);
+        renderAdminRules();
       });
-      showToast(`Updated ${u.username} role to ${u.role.toUpperCase()}.`);
-      renderAdminRules();
+    }));
+
+    document.querySelectorAll('[data-u-menu]').forEach(input => input.addEventListener('change', () => {
+      const user = USERS.find(u => u.id === input.dataset.uMenu);
+      if (!user) return;
+      const roleTabs = ROLES[user.role]?.tabs || [];
+      const base = Array.isArray(user.allowedTabs) ? user.allowedTabs.slice() : roleTabs.map(tab => tab.id);
+      const next = input.checked ? [...new Set([...base, input.dataset.menuId])] : base.filter(id => id !== input.dataset.menuId);
+      if (!next.length || (user.role === 'admin' && !next.includes('admin_rules'))) {
+        showToast('Each user must retain at least one menu. Admins must retain Admin access settings.');
+        renderAdminRules();
+        return;
+      }
+      persistMenuAssignment(user, next);
+    }));
+
+    document.querySelectorAll('[data-u-menu-default]').forEach(button => button.addEventListener('click', () => {
+      const user = USERS.find(u => u.id === button.dataset.uMenuDefault);
+      if (user) persistMenuAssignment(user, null);
     }));
 
     document.querySelectorAll('[data-u-edit-email]').forEach(b => b.addEventListener('click', () => {
