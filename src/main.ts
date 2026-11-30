@@ -1254,21 +1254,29 @@ import {
   }
 
   function render() {
-    document.getElementById('liveClock').textContent = fmtTimeAMPM(nowDyn());
-    const visibleTabs = visibleMenuTabs(CURRENT_USER, STATE.role);
-    if (visibleTabs.length && !visibleTabs.some(tab => tab.id === STATE.tab)) STATE.tab = visibleTabs[0].id;
-    renderSubNav();
-    if (STATE.tab === 'desk') renderCallDesk();
-    else if (STATE.tab === 'followups') renderFollowUpBoard();
-    else if (STATE.tab === 'calllogs') renderCallLogs();
-    else if (STATE.tab === 'stream') renderActivityStream();
-    else if (STATE.tab === 'sup_floor') renderSupervisorFloor();
-    else if (STATE.tab === 'mgmt_bi') renderMgmtBI();
-    else if (STATE.tab === 'mgmt_health') renderMgmtHealth();
-    else if (STATE.tab === 'mgmt_team') renderMgmtTeam();
-    else if (STATE.tab === 'admin_kam') renderAdminKAM();
-    else if (STATE.tab === 'admin_sheets') renderAdminSheets();
-    else if (STATE.tab === 'admin_rules') renderAdminRules();
+    const appEl = document.getElementById('app');
+    try {
+      document.getElementById('liveClock').textContent = fmtTimeAMPM(nowDyn());
+      const visibleTabs = visibleMenuTabs(CURRENT_USER, STATE.role);
+      if (visibleTabs.length && !visibleTabs.some(tab => tab.id === STATE.tab)) STATE.tab = visibleTabs[0].id;
+      renderSubNav();
+      if (STATE.tab === 'desk') renderCallDesk();
+      else if (STATE.tab === 'followups') renderFollowUpBoard();
+      else if (STATE.tab === 'calllogs') renderCallLogs();
+      else if (STATE.tab === 'stream') renderActivityStream();
+      else if (STATE.tab === 'sup_floor') renderSupervisorFloor();
+      else if (STATE.tab === 'mgmt_bi') renderMgmtBI();
+      else if (STATE.tab === 'mgmt_health') renderMgmtHealth();
+      else if (STATE.tab === 'mgmt_team') renderMgmtTeam();
+      else if (STATE.tab === 'admin_kam') renderAdminKAM();
+      else if (STATE.tab === 'admin_sheets') renderAdminSheets();
+      else if (STATE.tab === 'admin_rules') renderAdminRules();
+    } catch (error) {
+      console.error('InboundIQ view render failed', error);
+      const message = error instanceof Error ? error.message : String(error);
+      appEl.innerHTML = `<section class="dc s12" role="alert"><h2>Could not load this view</h2><p>The ${esc(STATE.tab)} screen hit an error while rendering.</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(message)}</pre><button type="button" class="btn" id="retryViewRender">Retry</button></section>`;
+      document.getElementById('retryViewRender')?.addEventListener('click', render);
+    }
   }
 
   /* ========================================================================
