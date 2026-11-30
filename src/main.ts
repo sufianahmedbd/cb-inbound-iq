@@ -990,6 +990,10 @@ import {
     // Strict RBAC enforcement in header: Only Admin can preview other role views; non-Admins are locked to their role
     const rs = document.getElementById('roleSwitcher');
     const lrp = document.getElementById('lockedRolePill');
+    const dbLivePill = document.getElementById('dbLivePill');
+    const roleContext = document.getElementById('roleContext');
+    dbLivePill.hidden = user.role !== 'admin';
+    roleContext.hidden = user.role !== 'admin';
     if (user.role === 'admin') {
       rs.hidden = false;
       lrp.hidden = true;
@@ -1808,33 +1812,38 @@ import {
         <input type="tel" class="phone-input" id="phoneInput" value="${esc(c.phone)}" placeholder="Enter IP Phone #" autocomplete="off">
         ${!c.startedAt ? `<button type="button" class="btn live sm" id="manualStartBtn">▶ Start Timer</button>` : ''}
 
-        <div class="preset-row">
-          <span>Test Caller:</span>
-          <button type="button" class="pchip" data-preset="01711223344">KAM Merchant</button>
-          <button type="button" class="pchip" data-preset="01722889900">Non-KAM (Fallback)</button>
-          <button type="button" class="pchip" data-preset="01915667788">New Merchant (0 trips)</button>
-          <button type="button" class="pchip" data-preset="01614778899">Churn / Reopened</button>
-          <button type="button" class="pchip" data-preset="01311998877">Customer</button>
-          <button type="button" class="pchip" data-preset="01555112233">Delivery Agent</button>
-        </div>
+        ${CURRENT_USER?.role === 'admin' ? `
+          <div class="preset-row">
+            <span>Test Caller:</span>
+            <button type="button" class="pchip" data-preset="01711223344">KAM Merchant</button>
+            <button type="button" class="pchip" data-preset="01722889900">Non-KAM (Fallback)</button>
+            <button type="button" class="pchip" data-preset="01915667788">New Merchant (0 trips)</button>
+            <button type="button" class="pchip" data-preset="01614778899">Churn / Reopened</button>
+            <button type="button" class="pchip" data-preset="01311998877">Customer</button>
+            <button type="button" class="pchip" data-preset="01555112233">Delivery Agent</button>
+          </div>
+        ` : ''}
       </div>
 
       ${cbs.length ? `
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 14px;background:var(--warn-soft);border:1px solid var(--warn-border);border-radius:10px;margin-bottom:14px;font-size:12.5px">
-          <b style="color:var(--warn)">${ic('calendar')} ${cbs.length} Pending Callback${cbs.length === 1 ? '' : 's'} in Queue:</b>
-          ${cbs.slice(0, 3).map(cb => `
-            <button type="button" class="btn xs" data-start-cb="${cb.id}">
-              ${ic('phone-out', 'sm')} Call ${esc(cb.callerName)} (${cb.callbackAt <= nowDyn() ? 'OVERDUE ' : ''}${fmtTimeAMPM(cb.callbackAt)})
-            </button>
-          `).join('')}
-        </div>
+        <details class="pending-callbacks-toggle">
+          <summary>${ic('calendar', 'sm')} ${cbs.length} Pending Callback${cbs.length === 1 ? '' : 's'} in Queue <span>Open to view quick-call buttons</span></summary>
+          <div class="pending-callbacks-content">
+            ${cbs.slice(0, 3).map(cb => `
+              <button type="button" class="btn xs" data-start-cb="${cb.id}">
+                ${ic('phone-out', 'sm')} Call ${esc(cb.callerName)} (${cb.callbackAt <= nowDyn() ? 'OVERDUE ' : ''}${fmtTimeAMPM(cb.callbackAt)})
+              </button>
+            `).join('')}
+          </div>
+        </details>
       ` : ''}
 
       <div class="live-grid">
         <!-- LEFT: Strict 5-Col Merchant KAM Master Lookup + E-04 completed_trips + 7-Day Repeat Guard -->
         <aside class="panel sticky">
-          <div class="panel-pad">
-            <div class="eyebrow" style="margin-bottom:10px">Caller &amp; 5-Col KAM Master Lookup</div>
+          <details class="desk-disclosure">
+            <summary>Caller &amp; 5-Col KAM Master Lookup <span>Open to view caller data and repeat guard</span></summary>
+            <div class="panel-pad">
             ${c.merchant ? `
               <div class="caller-head">
                 <div class="avatar ${c.merchantInKamMaster ? 'kam' : ''}">${esc(c.merchant.bizName[0])}</div>
@@ -1895,7 +1904,8 @@ import {
                 `).join('')}
               </div>
             ` : ''}
-          </div>
+            </div>
+          </details>
         </aside>
 
         <!-- CENTER: Outcome-Driven 5-Click Taxonomy v4 Entry -->
@@ -2125,8 +2135,9 @@ import {
 
         <!-- RIGHT: Live Dual-Track Routing + Exact Global Category/Sub-Category + Preview Modal + E-14 Override -->
         <aside class="panel sticky">
-          <div class="panel-pad">
-            <div class="eyebrow" style="margin-bottom:10px">Where This Goes (Live Preview)</div>
+          <details class="desk-disclosure">
+            <summary>Routing Preview <span>Open to inspect destination and payload</span></summary>
+            <div class="panel-pad">
             ${rt ? `
               <div class="route-card" style="--rt:${rt.color}">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
@@ -2235,10 +2246,30 @@ import {
                 <p>Choose an outcome or contact reason to preview exact routing, verbatim Global Category &gt; Sub-Category mapping, and AM/PM SLA target.</p>
               </div>
             `}
-          </div>
+            </div>
+          </details>
         </aside>
       </div>
     `;
+
+    // Keep each numbered call-entry section available but collapsed until the agent needs it.
+    document.querySelectorAll('#app .live-grid .fsec').forEach(section => {
+      const heading = section.querySelector('.fsec-head');
+      if (!heading) return;
+      const disclosure = document.createElement('details');
+      disclosure.className = 'form-disclosure';
+      const summary = document.createElement('summary');
+      summary.append(...Array.from(heading.childNodes));
+      const body = document.createElement('div');
+      body.className = 'form-disclosure-body';
+      while (section.firstChild) {
+        const child = section.firstChild;
+        if (child === heading) { section.removeChild(child); continue; }
+        body.appendChild(child);
+      }
+      disclosure.append(summary, body);
+      section.appendChild(disclosure);
+    });
 
     // Bind Desk Events
     document.querySelectorAll('#dirToggle button').forEach(b => b.addEventListener('click', () => {

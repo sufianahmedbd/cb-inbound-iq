@@ -605,7 +605,23 @@ kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid currentCo
 .saved-banner b { color: var(--good); }
 
 /* ---------------- 3-Column Live Console ---------------- */
-.live-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr) 365px; gap: 18px; align-items: start; }
+.live-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr) 365px; gap: 12px; align-items: start; }
+.ip-callbar { padding: 9px 12px; gap: 8px; margin-bottom: 9px; }
+.live-grid > .panel { padding: 0; }
+.desk-disclosure > summary, .pending-callbacks-toggle > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 38px; padding: 9px 13px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
+.desk-disclosure > summary::-webkit-details-marker, .pending-callbacks-toggle > summary::-webkit-details-marker { display: none; }
+.desk-disclosure > summary::after, .pending-callbacks-toggle > summary::after { content: '+'; font-size: 16px; color: var(--accent); }
+.desk-disclosure[open] > summary::after, .pending-callbacks-toggle[open] > summary::after { content: '−'; }
+.desk-disclosure > summary span, .pending-callbacks-toggle > summary span { margin-left: auto; font-size: 11px; color: var(--ink-3); font-weight: 450; }
+.pending-callbacks-toggle { margin-bottom: 9px; border: 1px solid var(--warn-border); border-radius: 9px; background: var(--warn-soft); }
+.pending-callbacks-content { display: flex; flex-wrap: wrap; gap: 7px; padding: 0 12px 10px; }
+.form-disclosure > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 35px; margin: -17px -20px 0; padding: 8px 20px; }
+.form-disclosure > summary::-webkit-details-marker { display: none; }
+.form-disclosure > summary::after { content: '+'; flex: none; font-size: 16px; color: var(--accent); }
+.form-disclosure[open] > summary::after { content: '−'; }
+.form-disclosure > summary .eyebrow { margin: 0; }
+.form-disclosure-body { padding-top: 9px; }
+.fsec:has(.form-disclosure) { padding-top: 12px; padding-bottom: 12px; }
 .caller-head { display: flex; align-items: center; gap: 11px; }
 .avatar { width: 42px; height: 46px; clip-path: var(--hex-clip); background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font-weight: 700; font-size: 15px; flex: none; }
 .avatar.kam { background: linear-gradient(155deg, #FFC801, #FF9932); color: #172B36; }
