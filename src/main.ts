@@ -2252,25 +2252,6 @@ import {
       </div>
     `;
 
-    // Keep each numbered call-entry section available but collapsed until the agent needs it.
-    document.querySelectorAll('#app .live-grid .fsec').forEach(section => {
-      const heading = section.querySelector('.fsec-head');
-      if (!heading) return;
-      const disclosure = document.createElement('details');
-      disclosure.className = 'form-disclosure';
-      const summary = document.createElement('summary');
-      summary.append(...Array.from(heading.childNodes));
-      const body = document.createElement('div');
-      body.className = 'form-disclosure-body';
-      while (section.firstChild) {
-        const child = section.firstChild;
-        if (child === heading) { section.removeChild(child); continue; }
-        body.appendChild(child);
-      }
-      disclosure.append(summary, body);
-      section.appendChild(disclosure);
-    });
-
     // Bind Desk Events
     document.querySelectorAll('#dirToggle button').forEach(b => b.addEventListener('click', () => {
       STATE.call.direction = b.dataset.dir;
