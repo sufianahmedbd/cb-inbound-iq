@@ -202,6 +202,53 @@ app.use('/api/*', async (c, next) => {
   await next();
 });
 
+// Per-user menu allowlist. This controls visible navigation only; data authorization remains role/RLS enforced.
+const ROLE_MENU_TABS: Record<string, string[]> = {
+  Agent: ['desk', 'followups', 'calllogs', 'stream'],
+  'Call PIC': ['desk', 'sup_floor', 'followups', 'calllogs', 'stream'],
+  Supervisor: ['sup_floor', 'followups', 'calllogs', 'stream'],
+  Management: ['mgmt_bi', 'mgmt_health', 'mgmt_team'],
+  Admin: ['admin_kam', 'admin_sheets', 'admin_rules'],
+};
+
+app.put('/api/admin/user-menu-access', async (c) => {
+  const actor = c.get('profile');
+  if (actor.role !== 'Admin') return c.json({ error: 'Admin role required' }, 403);
+  if (!c.env.CRM_SUPABASE_SERVICE_ROLE_KEY) return c.json({ error: 'Service role is required for admin menu updates' }, 503);
+  const body = await c.req.json<{ user_id?: string; allowed_tabs?: string[] | null }>().catch((): { user_id?: string; allowed_tabs?: string[] | null } => ({}));
+  if (!body.user_id) return c.json({ error: 'Missing user_id' }, 400);
+  const sb = c.get('supabaseAdmin');
+  const { data: target, error: targetErr } = await sb.from('profiles').select('id, username, role').eq('id', body.user_id).single();
+  if (targetErr || !target) return c.json({ error: 'Target profile not found' }, 404);
+  const roleTabs = ROLE_MENU_TABS[target.role];
+  if (!roleTabs) return c.json({ error: 'Target profile has an unsupported role' }, 400);
+
+  if (body.allowed_tabs === undefined) return c.json({ error: 'Missing allowed_tabs' }, 400);
+  let allowedTabs: string[] | null = null;
+  if (body.allowed_tabs !== null) {
+    if (!Array.isArray(body.allowed_tabs) || body.allowed_tabs.length === 0) {
+      return c.json({ error: 'Select at least one menu tab, or send null to restore role defaults' }, 400);
+    }
+    allowedTabs = [...new Set<string>(body.allowed_tabs)];
+    if (allowedTabs.some((tab) => !roleTabs.includes(tab))) return c.json({ error: 'One or more tabs are not allowed for this role' }, 400);
+    if (target.role === 'Admin' && !allowedTabs.includes('admin_rules')) {
+      return c.json({ error: 'Admin accounts must retain the Admin access settings menu' }, 400);
+    }
+  }
+
+  const { error: updateErr } = await sb.from('profiles').update({ allowed_tabs: allowedTabs }).eq('id', target.id);
+  if (updateErr) return c.json({ error: updateErr.message }, 500);
+  await sb.from('audit_logs').insert({
+    actor_id: actor.id,
+    actor_name: actor.username,
+    actor_role: actor.role,
+    action: 'USER_MENU_ACCESS_UPDATED',
+    scope: `${target.username}: ${allowedTabs ? allowedTabs.join(', ') : 'role defaults'}`,
+    row_count: allowedTabs?.length ?? roleTabs.length,
+  });
+  return c.json({ ok: true, user_id: target.id, allowed_tabs: allowedTabs });
+});
+
 // Audited Bulk CSV Export Guardrail (PRD §8.5 — Explicitly blocks Agent role with 403)
 app.post('/api/exports/audit', async (c) => {
   const profile = c.get('profile');
