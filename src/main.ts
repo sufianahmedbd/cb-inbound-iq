@@ -2649,7 +2649,9 @@ import {
         </details>
       ` : ''}
 
-      <div class="team-strip" id="teamStrip">
+      <details class="team-strip-disclosure" open>
+        <summary>Queues by Team</summary>
+        <div class="team-strip" id="teamStrip">
         ${[{ key: '', short: 'All Queues', color: 'var(--ink)' }].concat(TEAMS).map(tm => {
           const ts = tm.key ? ISSUES.filter(x => x.owner === tm.key) : ISSUES;
           const open = ts.filter(x => x.status !== 'Closed').length;
@@ -2659,7 +2661,8 @@ import {
             <small>open${act ? ` · <span style="color:var(--live);font-weight:650">${act} action</span>` : ''}</small>
           </button>`;
         }).join('')}
-      </div>
+        </div>
+      </details>
 
       <div class="toolbar">
         <input type="search" id="boardSearch" value="${esc(f.q)}" placeholder="Search ticket ID, merchant, phone, consignment, KAM...">
