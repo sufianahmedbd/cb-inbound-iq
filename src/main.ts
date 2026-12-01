@@ -2622,8 +2622,9 @@ import {
       </div>
 
       ${cbs.length ? `
-        <div class="eyebrow" style="margin-bottom:8px">${ic('calendar', 'sm')} Active Callback Follow-Up Queue (${cbs.length}) · 10-Min Agent Claim Lock</div>
-        <div class="cb-strip">
+        <details class="callback-queue-disclosure" open>
+          <summary>${ic('calendar', 'sm')} Active Callback Follow-Up Queue (${cbs.length}) · 10-Min Agent Claim Lock</summary>
+          <div class="cb-strip">
           ${cbs.map(cb => {
             const ov = cb.callbackAt <= nowDyn();
             const isClaimed = cb.claimedBy && cb.claimedUntil && cb.claimedUntil > nowDyn();
@@ -2644,7 +2645,8 @@ import {
               </div>
             `;
           }).join('')}
-        </div>
+          </div>
+        </details>
       ` : ''}
 
       <div class="team-strip" id="teamStrip">
