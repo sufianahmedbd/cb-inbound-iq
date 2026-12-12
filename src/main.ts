@@ -4337,8 +4337,12 @@ import {
           <h1>Admin · Team Provisioning, Role Access &amp; Taxonomy v4 Governance</h1>
           <p>Pre-provisioned fixed Login IDs &amp; Passwords (zero self-signup / zero email verification), in-CRM member onboarding, 4-Role RBAC (§8.5), live Churn Weights, and Audit Trail.</p>
         </div>
-        <button type="button" class="btn sm" id="exportUsersBtn">${ic('download', 'sm')} Export Team Roster (CSV)</button>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="btn sm soft" id="testPoolerBtn">Test Supavisor Connection</button>
+          <button type="button" class="btn sm" id="exportUsersBtn">${ic('download', 'sm')} Export Team Roster (CSV)</button>
+        </div>
       </div>
+      <p id="poolerTestResult" class="muted" role="status" aria-live="polite" style="margin:-8px 0 14px;font-size:12px">Phase 0 · Verify Worker → Supavisor transaction-pooler connectivity.</p>
 
       <div class="dash-grid">
         <section class="dc s12">
@@ -4579,6 +4583,30 @@ import {
         </section>
       </div>
     `;
+
+    const poolerBtn = document.getElementById('testPoolerBtn');
+    poolerBtn.addEventListener('click', async () => {
+      poolerBtn.disabled = true;
+      poolerBtn.textContent = 'Testing…';
+      const result = document.getElementById('poolerTestResult');
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.access_token) throw new Error('Sign in again to run the connection test.');
+        const response = await fetch('/api/admin/diagnostics/db', {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || !payload.ok) throw new Error(payload.error || `Request failed (${response.status}).`);
+        result.textContent = 'Connected: Worker reached Supavisor and SELECT 1 succeeded.';
+        result.style.color = 'var(--good)';
+      } catch (error) {
+        result.textContent = error instanceof Error ? error.message : 'Connection check failed.';
+        result.style.color = 'var(--bad)';
+      } finally {
+        poolerBtn.disabled = false;
+        poolerBtn.textContent = 'Test Supavisor Connection';
+      }
+    });
 
     const actorName = CURRENT_USER ? CURRENT_USER.username : ROLES.admin.persona;
     const persistMenuAssignment = async (user, allowedTabs) => {
