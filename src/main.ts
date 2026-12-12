@@ -990,6 +990,10 @@ import {
     // Strict RBAC enforcement in header: Only Admin can preview other role views; non-Admins are locked to their role
     const rs = document.getElementById('roleSwitcher');
     const lrp = document.getElementById('lockedRolePill');
+    const dbLivePill = document.getElementById('dbLivePill');
+    const roleContext = document.getElementById('roleContext');
+    dbLivePill.hidden = user.role !== 'admin';
+    roleContext.hidden = user.role !== 'admin';
     if (user.role === 'admin') {
       rs.hidden = false;
       lrp.hidden = true;
@@ -1222,6 +1226,7 @@ import {
   }, 1000);
 
   function renderSubNav() {
+    const roleDef = ROLES[STATE.role];
     const roleTabs = visibleMenuTabs(CURRENT_USER, STATE.role);
     const openN = ISSUES.filter(t => t.status !== 'Closed').length;
     const cbN = pendingCallbacks().length;
@@ -1807,33 +1812,38 @@ import {
         <input type="tel" class="phone-input" id="phoneInput" value="${esc(c.phone)}" placeholder="Enter IP Phone #" autocomplete="off">
         ${!c.startedAt ? `<button type="button" class="btn live sm" id="manualStartBtn">▶ Start Timer</button>` : ''}
 
-        <div class="preset-row">
-          <span>Test Caller:</span>
-          <button type="button" class="pchip" data-preset="01711223344">KAM Merchant</button>
-          <button type="button" class="pchip" data-preset="01722889900">Non-KAM (Fallback)</button>
-          <button type="button" class="pchip" data-preset="01915667788">New Merchant (0 trips)</button>
-          <button type="button" class="pchip" data-preset="01614778899">Churn / Reopened</button>
-          <button type="button" class="pchip" data-preset="01311998877">Customer</button>
-          <button type="button" class="pchip" data-preset="01555112233">Delivery Agent</button>
-        </div>
+        ${CURRENT_USER?.role === 'admin' ? `
+          <div class="preset-row">
+            <span>Test Caller:</span>
+            <button type="button" class="pchip" data-preset="01711223344">KAM Merchant</button>
+            <button type="button" class="pchip" data-preset="01722889900">Non-KAM (Fallback)</button>
+            <button type="button" class="pchip" data-preset="01915667788">New Merchant (0 trips)</button>
+            <button type="button" class="pchip" data-preset="01614778899">Churn / Reopened</button>
+            <button type="button" class="pchip" data-preset="01311998877">Customer</button>
+            <button type="button" class="pchip" data-preset="01555112233">Delivery Agent</button>
+          </div>
+        ` : ''}
       </div>
 
       ${cbs.length ? `
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 14px;background:var(--warn-soft);border:1px solid var(--warn-border);border-radius:10px;margin-bottom:14px;font-size:12.5px">
-          <b style="color:var(--warn)">${ic('calendar')} ${cbs.length} Pending Callback${cbs.length === 1 ? '' : 's'} in Queue:</b>
-          ${cbs.slice(0, 3).map(cb => `
-            <button type="button" class="btn xs" data-start-cb="${cb.id}">
-              ${ic('phone-out', 'sm')} Call ${esc(cb.callerName)} (${cb.callbackAt <= nowDyn() ? 'OVERDUE ' : ''}${fmtTimeAMPM(cb.callbackAt)})
-            </button>
-          `).join('')}
-        </div>
+        <details class="pending-callbacks-toggle">
+          <summary>${ic('calendar', 'sm')} ${cbs.length} Pending Callback${cbs.length === 1 ? '' : 's'} in Queue <span>Open to view quick-call buttons</span></summary>
+          <div class="pending-callbacks-content">
+            ${cbs.slice(0, 3).map(cb => `
+              <button type="button" class="btn xs" data-start-cb="${cb.id}">
+                ${ic('phone-out', 'sm')} Call ${esc(cb.callerName)} (${cb.callbackAt <= nowDyn() ? 'OVERDUE ' : ''}${fmtTimeAMPM(cb.callbackAt)})
+              </button>
+            `).join('')}
+          </div>
+        </details>
       ` : ''}
 
       <div class="live-grid">
         <!-- LEFT: Strict 5-Col Merchant KAM Master Lookup + E-04 completed_trips + 7-Day Repeat Guard -->
         <aside class="panel sticky">
-          <div class="panel-pad">
-            <div class="eyebrow" style="margin-bottom:10px">Caller &amp; 5-Col KAM Master Lookup</div>
+          <details class="desk-disclosure">
+            <summary>Caller &amp; 5-Col KAM Master Lookup <span>Open to view caller data and repeat guard</span></summary>
+            <div class="panel-pad">
             ${c.merchant ? `
               <div class="caller-head">
                 <div class="avatar ${c.merchantInKamMaster ? 'kam' : ''}">${esc(c.merchant.bizName[0])}</div>
@@ -1894,7 +1904,8 @@ import {
                 `).join('')}
               </div>
             ` : ''}
-          </div>
+            </div>
+          </details>
         </aside>
 
         <!-- CENTER: Outcome-Driven 5-Click Taxonomy v4 Entry -->
@@ -2124,8 +2135,9 @@ import {
 
         <!-- RIGHT: Live Dual-Track Routing + Exact Global Category/Sub-Category + Preview Modal + E-14 Override -->
         <aside class="panel sticky">
-          <div class="panel-pad">
-            <div class="eyebrow" style="margin-bottom:10px">Where This Goes (Live Preview)</div>
+          <details class="desk-disclosure">
+            <summary>Routing Preview <span>Open to inspect destination and payload</span></summary>
+            <div class="panel-pad">
             ${rt ? `
               <div class="route-card" style="--rt:${rt.color}">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
@@ -2234,7 +2246,8 @@ import {
                 <p>Choose an outcome or contact reason to preview exact routing, verbatim Global Category &gt; Sub-Category mapping, and AM/PM SLA target.</p>
               </div>
             `}
-          </div>
+            </div>
+          </details>
         </aside>
       </div>
     `;
@@ -2609,8 +2622,9 @@ import {
       </div>
 
       ${cbs.length ? `
-        <div class="eyebrow" style="margin-bottom:8px">${ic('calendar', 'sm')} Active Callback Follow-Up Queue (${cbs.length}) · 10-Min Agent Claim Lock</div>
-        <div class="cb-strip">
+        <details class="callback-queue-disclosure" open>
+          <summary>${ic('calendar', 'sm')} Active Callback Follow-Up Queue (${cbs.length}) · 10-Min Agent Claim Lock</summary>
+          <div class="cb-strip">
           ${cbs.map(cb => {
             const ov = cb.callbackAt <= nowDyn();
             const isClaimed = cb.claimedBy && cb.claimedUntil && cb.claimedUntil > nowDyn();
@@ -2631,10 +2645,13 @@ import {
               </div>
             `;
           }).join('')}
-        </div>
+          </div>
+        </details>
       ` : ''}
 
-      <div class="team-strip" id="teamStrip">
+      <details class="team-strip-disclosure" open>
+        <summary>Queues by Team</summary>
+        <div class="team-strip" id="teamStrip">
         ${[{ key: '', short: 'All Queues', color: 'var(--ink)' }].concat(TEAMS).map(tm => {
           const ts = tm.key ? ISSUES.filter(x => x.owner === tm.key) : ISSUES;
           const open = ts.filter(x => x.status !== 'Closed').length;
@@ -2644,7 +2661,8 @@ import {
             <small>open${act ? ` · <span style="color:var(--live);font-weight:650">${act} action</span>` : ''}</small>
           </button>`;
         }).join('')}
-      </div>
+        </div>
+      </details>
 
       <div class="toolbar">
         <input type="search" id="boardSearch" value="${esc(f.q)}" placeholder="Search ticket ID, merchant, phone, consignment, KAM...">
@@ -4319,8 +4337,12 @@ import {
           <h1>Admin · Team Provisioning, Role Access &amp; Taxonomy v4 Governance</h1>
           <p>Pre-provisioned fixed Login IDs &amp; Passwords (zero self-signup / zero email verification), in-CRM member onboarding, 4-Role RBAC (§8.5), live Churn Weights, and Audit Trail.</p>
         </div>
-        <button type="button" class="btn sm" id="exportUsersBtn">${ic('download', 'sm')} Export Team Roster (CSV)</button>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="btn sm soft" id="testPoolerBtn">Test Supavisor Connection</button>
+          <button type="button" class="btn sm" id="exportUsersBtn">${ic('download', 'sm')} Export Team Roster (CSV)</button>
+        </div>
       </div>
+      <p id="poolerTestResult" class="muted" role="status" aria-live="polite" style="margin:-8px 0 14px;font-size:12px">Phase 0 · Verify Worker → Supavisor transaction-pooler connectivity.</p>
 
       <div class="dash-grid">
         <section class="dc s12">
@@ -4561,6 +4583,30 @@ import {
         </section>
       </div>
     `;
+
+    const poolerBtn = document.getElementById('testPoolerBtn');
+    poolerBtn.addEventListener('click', async () => {
+      poolerBtn.disabled = true;
+      poolerBtn.textContent = 'Testing…';
+      const result = document.getElementById('poolerTestResult');
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.access_token) throw new Error('Sign in again to run the connection test.');
+        const response = await fetch('/api/admin/diagnostics/db', {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || !payload.ok) throw new Error(payload.error || `Request failed (${response.status}).`);
+        result.textContent = 'Connected: Worker reached Supavisor and SELECT 1 succeeded.';
+        result.style.color = 'var(--good)';
+      } catch (error) {
+        result.textContent = error instanceof Error ? error.message : 'Connection check failed.';
+        result.style.color = 'var(--bad)';
+      } finally {
+        poolerBtn.disabled = false;
+        poolerBtn.textContent = 'Test Supavisor Connection';
+      }
+    });
 
     const actorName = CURRENT_USER ? CURRENT_USER.username : ROLES.admin.persona;
     const persistMenuAssignment = async (user, allowedTabs) => {

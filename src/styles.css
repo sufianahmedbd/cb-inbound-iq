@@ -8,6 +8,7 @@
    • Manual IP Phone Tracking (Zero Direct Phone/IVR Integration) + 5 Outcomes
    • 100% Self-Contained · Strictly 12-Hour AM/PM Everywhere
    ========================================================================== */
+[hidden] { display: none !important; }
 :root,
 :root[data-theme="light"] {
   --arctic: #F1F6F4;
@@ -605,7 +606,28 @@ kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid currentCo
 .saved-banner b { color: var(--good); }
 
 /* ---------------- 3-Column Live Console ---------------- */
-.live-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr) 365px; gap: 18px; align-items: start; }
+.live-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr) 365px; gap: 12px; align-items: start; }
+.ip-callbar { padding: 9px 12px; gap: 8px; margin-bottom: 9px; }
+.live-grid > .panel { padding: 0; }
+.desk-disclosure > summary, .pending-callbacks-toggle > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 38px; padding: 9px 13px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
+.desk-disclosure > summary::-webkit-details-marker, .pending-callbacks-toggle > summary::-webkit-details-marker { display: none; }
+.desk-disclosure > summary::after, .pending-callbacks-toggle > summary::after { content: '+'; font-size: 16px; color: var(--accent); }
+.desk-disclosure[open] > summary::after, .pending-callbacks-toggle[open] > summary::after { content: '−'; }
+.desk-disclosure > summary span, .pending-callbacks-toggle > summary span { margin-left: auto; font-size: 11px; color: var(--ink-3); font-weight: 450; }
+.pending-callbacks-toggle { margin-bottom: 9px; border: 1px solid var(--warn-border); border-radius: 9px; background: var(--warn-soft); }
+.pending-callbacks-content { display: flex; flex-wrap: wrap; gap: 7px; padding: 0 12px 10px; }
+
+.callback-queue-disclosure { margin: 0 0 14px; }
+.callback-queue-disclosure > summary { list-style: none; cursor: pointer; margin-bottom: 8px; display: flex; align-items: center; gap: 7px; color: var(--ink-3); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .025em; }
+.callback-queue-disclosure > summary::-webkit-details-marker { display: none; }
+.callback-queue-disclosure > summary::after { content: 'Hide'; margin-left: auto; color: var(--accent); text-transform: none; letter-spacing: 0; font-size: 11px; font-weight: 650; border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; }
+.callback-queue-disclosure:not([open]) > summary::after { content: 'Show'; }
+
+.team-strip-disclosure { margin-bottom: 14px; }
+.team-strip-disclosure > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 7px; margin-bottom: 8px; color: var(--ink-3); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .025em; }
+.team-strip-disclosure > summary::-webkit-details-marker { display: none; }
+.team-strip-disclosure > summary::after { content: 'Hide'; margin-left: auto; color: var(--accent); text-transform: none; letter-spacing: 0; font-size: 11px; font-weight: 650; border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; }
+.team-strip-disclosure:not([open]) > summary::after { content: 'Show'; }
 .caller-head { display: flex; align-items: center; gap: 11px; }
 .avatar { width: 42px; height: 46px; clip-path: var(--hex-clip); background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font-weight: 700; font-size: 15px; flex: none; }
 .avatar.kam { background: linear-gradient(155deg, #FFC801, #FF9932); color: #172B36; }

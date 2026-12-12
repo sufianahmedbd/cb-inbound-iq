@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import type { Env, CallerProfile } from './types';
 import { getGoogleAccessToken, appendSheetRow, readSheetRange } from './sheets';
+import { verifyPoolerConnection } from './db';
 
 type AppVariables = {
   profile: CallerProfile;
@@ -200,6 +201,23 @@ app.use('/api/*', async (c, next) => {
   c.set('profile', profile as CallerProfile);
   c.set('supabaseAdmin', sb);
   await next();
+});
+
+// Phase-0 Supavisor connectivity spike. Registered after JWT middleware so the
+// route requires an authenticated Admin; responses never expose driver details.
+app.get('/api/admin/diagnostics/db', async (c) => {
+  if (c.get('profile').role !== 'Admin') return c.json({ error: 'Admin role required' }, 403);
+  try {
+    await verifyPoolerConnection(c.env);
+    return c.json({ ok: true, check: 'supavisor_select_1' });
+  } catch (error) {
+    console.error(JSON.stringify({
+      event: 'supavisor_connectivity_check_failed',
+      request_id: c.req.header('cf-ray') || crypto.randomUUID(),
+      error_type: error instanceof Error ? error.name : 'UnknownError',
+    }));
+    return c.json({ ok: false, error: 'Supavisor connectivity check failed; see server diagnostics.' }, 503);
+  }
 });
 
 // Per-user menu allowlist. This controls visible navigation only; data authorization remains role/RLS enforced.
