@@ -861,6 +861,11 @@ import {
     showToast._t = setTimeout(() => { el.hidden = true; }, 3600);
   }
 
+  window.addEventListener('inboundiq:persistence-error', event => {
+    const detail = event.detail || {};
+    showToast(`${detail.operation || 'Save'} failed: ${detail.message || 'database error'}`);
+  });
+
   /* ========================================================================
      PRD v3.2 PRODUCTION REFINEMENTS:
      1) AUTO-SAVED LOCALSTORAGE DRAFT (NO PHONE NORMALIZATION)
@@ -2489,6 +2494,7 @@ import {
       CALL_LOGS.unshift({
         id: logId, direction: c.direction, outcome: c.outcome, startedAt: c.startedAt || now, durationSec: c.secs,
         agent: CURRENT_AGENT, callerType: c.callerType || 'Existing Merchant', callerName, phone: c.phone.trim(),
+        callType: c.callType === 'None' ? 'None' : 'Inquiry', routingOutcome: 'LOG_ONLY_OUTCOME',
         reasonName: label, theme: '', overrideUsed: false, ticketId: null, sentiment: c.sentiment,
         callbackAt: cbAt, callbackStatus: cbAt ? 'Pending' : null, note: noteText
       });
@@ -2560,6 +2566,7 @@ import {
     CALL_LOGS.unshift({
       id: logId, direction: c.direction, outcome: c.outcome, startedAt: c.startedAt || now, durationSec: c.secs,
       agent: CURRENT_AGENT, callerType: c.callerType, callerName, phone: c.phone.trim(),
+      callType: c.callType, routingOutcome: rt.track === 'A' ? 'GLOBAL_API' : rt.track === 'B' ? 'STAKEHOLDER_SHEET' : rt.track === 'DUAL' ? 'DUAL_PUSH' : 'FCR_NO_TICKET',
       reasonName: `${r.code} · ${r.name}`, theme: c.theme, overrideUsed: c.overrideEnabled,
       ticketId: createdIssueId, sentiment: c.sentiment,
       callbackAt: null, callbackStatus: null, note: noteClean

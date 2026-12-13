@@ -110,10 +110,14 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
     supabase.from('global_overflow_watch').select('*').order('detected_at', { ascending: false }),
     supabase.from('churn_score_config').select('*'),
     supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(50),
-    supabase.from('call_logs').select('*').order('started_at', { ascending: false }).limit(200),
+    supabase.from('call_logs').select('*').order('call_started_at', { ascending: false }).limit(200),
     supabase.from('crm_tickets').select('*').order('created_at', { ascending: false }).limit(200),
     supabase.from('crm_ticket_events').select('*').order('created_at', { ascending: true }).limit(500),
   ]);
+
+  if (clRes.error) throw new Error(`Could not load call logs: ${clRes.error.message}`);
+  if (tktRes.error) throw new Error(`Could not load tickets: ${tktRes.error.message}`);
+  if (evRes.error) throw new Error(`Could not load ticket events: ${evRes.error.message}`);
 
   const out: Partial<LiveWorkspaceBundle> = {};
 
@@ -230,25 +234,25 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
 
   if (clRes.data && clRes.data.length > 0) {
     out.callLogs = clRes.data.map((l: any) => ({
-      id: l.call_id,
-      direction: l.direction,
+      id: l.call_ref || l.id,
+      direction: l.call_direction,
       outcome: l.call_outcome,
-      startedAt: new Date(l.started_at),
-      durationSec: l.duration_sec || 0,
+      startedAt: new Date(l.call_started_at),
+      durationSec: l.handle_time_seconds || 0,
       agent: l.agent_name,
       callerType: l.user_type,
-      callerName: l.caller_name || `Caller (${l.caller_phone_raw})`,
-      phone: l.caller_phone_raw,
-      reasonName: l.reason_label || l.call_outcome,
-      theme: l.specific_theme || '',
-      overrideUsed: Boolean(l.routing_override),
+      callerName: l.caller_name || `Caller (${l.caller_phone_norm})`,
+      phone: l.caller_phone_norm,
+      reasonName: l.contact_reason || l.call_outcome,
+      theme: l.theme || '',
+      overrideUsed: Boolean(l.routing_overridden),
       ticketId: l.linked_ticket_id || null,
       sentiment: l.sentiment || 'Neutral',
-      callbackAt: l.callback_due_at ? new Date(l.callback_due_at) : null,
+      callbackAt: l.callback_scheduled_at ? new Date(l.callback_scheduled_at) : null,
       callbackStatus: l.callback_status || null,
       claimedBy: l.claimed_by_name || null,
       claimedUntil: l.claimed_until ? new Date(l.claimed_until) : null,
-      note: l.call_notes || '',
+      note: l.additional_context || '',
     }));
   }
 
@@ -286,35 +290,35 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
           kind: 'raise',
           by: t.created_by_name || 'System',
           at: new Date(t.created_at),
-          text: t.issue_summary,
+          text: t.issue_details,
         },
       ];
       for (const ev of tl) {
         feed.push({
           issueId: t.ticket_id,
-          caller: t.business_name || t.caller_phone,
+          caller: t.caller_name || t.caller_phone_norm,
           kind: ev.kind,
           by: ev.by,
           at: ev.at,
           text: ev.text,
         });
       }
-      const isTrackA = t.track === 'A' || t.track === 'DUAL';
+      const isTrackA = t.track === 'GLOBAL_MX' || t.track === 'DUAL_PUSH';
       return {
         id: t.ticket_id,
         globalId: t.global_issue_id || null,
-        track: t.track,
-        owner: t.responsible_team,
+        track: t.track === 'GLOBAL_MX' ? 'A' : t.track === 'STAKEHOLDER_SHEET' ? 'B' : 'DUAL',
+        owner: t.owner_queue,
         callerType: t.user_type,
-        callerName: t.business_name || `Caller (${t.caller_phone})`,
-        phone: t.caller_phone,
+        callerName: t.caller_name || `Caller (${t.caller_phone_norm})`,
+        phone: t.caller_phone_norm,
         kam: t.assigned_kam || 'Complaint Management',
-        reasonCode: `M#${String(t.reason_id || 1).padStart(2, '0')}`,
-        reasonName: t.reason_name,
-        theme: t.specific_theme || 'Other',
+        reasonCode: `M#${String(t.matrix_id || 1).padStart(2, '0')}`,
+        reasonName: t.contact_reason,
+        theme: t.theme || 'Other',
         actionTaken: t.action_taken || '',
         gCat: t.global_category || null,
-        gSub: t.global_subcategory || null,
+        gSub: t.global_sub_category || null,
         gIssueType: t.global_issue_type || null,
         opsMeta: isTrackA
           ? {
@@ -325,7 +329,7 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
               finalResponse: t.global_final_response || '',
             }
           : null,
-        prio: t.priority || 'P2',
+        prio: t.priority_scale || 'P2',
         status: uiStatus,
         awaitingConfirm: isAwaiting,
         reopened: Boolean(t.reopen_count > 0 && t.crm_status !== 'Closed'),
@@ -335,30 +339,30 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
         overrideReason: t.override_reason || '',
         consignment: t.consignment_id || '',
         extraConsignments: t.extra_consignment_ids || [],
-        hub: t.hub_name || 'Uttara Hub',
-        zone: t.zone || 'ISD',
-        summary: t.issue_summary,
+        hub: t.delivery_hub || 'Uttara Hub',
+        zone: t.delivery_zone || 'ISD',
+        summary: t.issue_details,
         createdAt: new Date(t.created_at),
         dueAt: t.sla_due_at ? new Date(t.sla_due_at) : null,
-        slaHours: Number(t.sla_hours || 2),
-        slaLabel: `${t.sla_hours || 2}h SLA`,
-        reminderAt: t.followup_reminder_at ? new Date(t.followup_reminder_at) : null,
-        reminderNote: t.progress_note || '',
+        slaHours: t.sla_due_at ? Math.max(1, Math.round((new Date(t.sla_due_at).getTime() - new Date(t.created_at).getTime()) / 3600000)) : 2,
+        slaLabel: t.sla_label || 'SLA',
+        reminderAt: t.reminder_at ? new Date(t.reminder_at) : null,
+        reminderNote: t.reminder_note || t.progress_note || '',
         rcCode: t.confirmed_rc_code || '',
         accountability: t.derived_accountability || '',
         resolutionSummary: t.resolution_summary || t.global_final_response || '',
-        parcelSnapshot: t.parcel_snapshot || null,
+        parcelSnapshot: null,
         opsLayers: isTrackA
           ? [
               {
                 layer: 'Layer 1 · Central Ops',
                 by: t.global_cm_assigned || 'Central Ops (MX)',
                 at: new Date(t.created_at),
-                text: t.global_layer1_response || `Submitted as ${t.global_issue_id || 'MX'} [${t.global_category || ''} › ${t.global_subcategory || ''}].`,
+                text: t.global_layer1_response || `Submitted as ${t.global_issue_id || 'MX'} [${t.global_category || ''} › ${t.global_sub_category || ''}].`,
               },
               {
                 layer: 'Layer 2 · Hub Supervisor',
-                by: t.global_layer2_response ? `${t.hub_name || 'Hub'} Lead` : 'Pending',
+                by: t.global_layer2_response ? `${t.delivery_hub || 'Hub'} Lead` : 'Pending',
                 at: t.global_layer2_response ? new Date(t.updated_at) : null,
                 text: t.global_layer2_response || 'Awaiting hub review.',
               },
@@ -381,32 +385,81 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
   return out;
 }
 
+function assertSaved(operation: string, error: { message: string } | null, count?: number | null) {
+  if (error) {
+    console.error(`[InboundIQ] ${operation} failed`, error);
+    window.dispatchEvent(new CustomEvent('inboundiq:persistence-error', { detail: { operation, message: error.message } }));
+    throw new Error(`${operation} failed: ${error.message}`);
+  }
+  if (count === 0) {
+    const message = 'No matching row was updated (it may be hidden by permissions or no longer exist).';
+    window.dispatchEvent(new CustomEvent('inboundiq:persistence-error', { detail: { operation, message } }));
+    throw new Error(`${operation} failed: ${message}`);
+  }
+}
+
+function dbTrack(track: string) {
+  return track === 'A' || track === 'GLOBAL_MX' ? 'GLOBAL_MX'
+    : track === 'B' || track === 'STAKEHOLDER_SHEET' ? 'STAKEHOLDER_SHEET' : 'DUAL_PUSH';
+}
+
+function dbPriorityScale(value: string) {
+  return ['P1', 'P2', 'P3', 'P4'].includes(value) ? value : 'P2';
+}
+
+function dbPriority(value: string) {
+  const scale = dbPriorityScale(value);
+  return scale === 'P1' ? 'Urgent' : scale === 'P2' ? 'High' : scale === 'P3' ? 'Medium' : 'Low';
+}
+
+function dbCallOutcome(value: string, direction: string) {
+  if (value === 'outgoing' || (direction === 'Outgoing' && value === 'Successfully Connected')) return 'Outgoing Call';
+  if (value === 'dropped') return 'Call Dropped After Answer';
+  if (value === 'callback') return 'Callback Requested';
+  if (value === 'no_answer') return 'No Answer / Unreachable';
+  if (value === 'connected' || value === 'Successfully Connected') return 'Successfully Connected';
+  return ['Successfully Connected', 'Call Dropped After Answer', 'Callback Requested', 'Outgoing Call', 'No Answer / Unreachable'].includes(value) ? value : 'Successfully Connected';
+}
+
 export async function persistCallLog(log: Record<string, any>, profileId?: string, teamId = 'Inbound Desk A') {
-  const norm = String(log.phone || '').replace(/\D/g, '').replace(/^8801/, '01');
-  const row: Record<string, any> = {
-    call_id: log.id,
+  const phone = String(log.phone || 'Unknown');
+  const norm = phone.replace(/\D/g, '').replace(/^8801/, '01') || phone;
+  const callType = ['Issue', 'Request', 'Inquiry', 'None'].includes(log.callType) ? log.callType : log.ticketId ? 'Issue' : 'Inquiry';
+  const row = {
+    call_ref: String(log.id || `CALL-${Date.now()}`),
     agent_id: profileId || null,
-    agent_name: log.agent,
+    agent_name: log.agent || 'Agent',
     team_id: teamId,
-    direction: log.direction,
-    call_outcome: log.outcome,
-    caller_phone_raw: log.phone,
-    caller_phone_norm: norm || log.phone,
-    caller_name: log.callerName,
-    user_type: log.callerType || 'Existing Merchant',
-    call_type: log.ticketId ? 'Issue' : 'Inquiry',
-    reason_label: log.reasonName,
-    specific_theme: log.theme || null,
-    sentiment: log.sentiment || 'Neutral',
-    duration_sec: log.durationSec || 0,
-    started_at: (log.startedAt instanceof Date ? log.startedAt : new Date()).toISOString(),
-    call_notes: log.note || '',
+    call_direction: log.direction === 'Outgoing' ? 'Outgoing' : 'Incoming',
+    call_outcome: dbCallOutcome(log.outcome || '', log.direction || 'Incoming'),
+    call_started_at: (log.startedAt instanceof Date ? log.startedAt : new Date(log.startedAt || Date.now())).toISOString(),
+    caller_phone_norm: norm,
+    caller_name: log.callerName || null,
+    user_type: ['Existing Merchant','New Merchant','Potential Merchant','Delivery Agent','Customer'].includes(String(log.callerType || '').replace(' (Unverified E-02)', '')) ? String(log.callerType || '').replace(' (Unverified E-02)', '') : 'Existing Merchant',
+    user_type_unverified: Boolean(log.userTypeUnverified),
+    merchant_id: log.merchantId || null,
+    merchant_tier: log.merchantTier || 'N/A',
+    assigned_kam: log.kam || null,
+    responsible_team: log.responsibleTeam || null,
+    sentiment: ['Positive','Neutral','Concerned','Dissatisfied'].includes(log.sentiment) ? log.sentiment : 'Neutral',
+    call_type: callType,
+    matrix_id: Number(log.matrixId || String(log.reasonCode || '').replace(/\D/g, '')) || null,
+    contact_reason: log.reasonName || 'Unclassified',
+    theme: log.theme || 'Other',
+    action_taken: log.actionTaken || 'Call logged',
+    routing_outcome: ['GLOBAL_API', 'STAKEHOLDER_SHEET', 'DUAL_PUSH', 'FCR_NO_TICKET', 'REDIRECT_TO_MERCHANT', 'LINKED_FOLLOWUP', 'LOG_ONLY_OUTCOME'].includes(log.routingOutcome)
+      ? log.routingOutcome
+      : log.ticketId ? 'GLOBAL_API' : 'LOG_ONLY_OUTCOME',
     linked_ticket_id: log.ticketId || null,
-    callback_due_at: log.callbackAt ? (log.callbackAt instanceof Date ? log.callbackAt.toISOString() : log.callbackAt) : null,
+    additional_context: log.note || '',
+    handle_time_seconds: Number(log.durationSec || 0),
+    threat_to_churn: Boolean(log.threatToChurn),
+    callback_scheduled_at: log.callbackAt ? new Date(log.callbackAt).toISOString() : null,
     callback_status: log.callbackStatus || null,
-    routing_override: Boolean(log.overrideUsed),
+    routing_overridden: Boolean(log.overrideUsed),
   };
-  await supabase.from('call_logs').upsert(row, { onConflict: 'call_id' });
+  const { error } = await supabase.from('call_logs').upsert(row, { onConflict: 'call_ref' });
+  assertSaved('Save call log', error);
 }
 
 export async function persistCallbackClaim(
@@ -422,127 +475,96 @@ export async function persistCallbackClaim(
     claimed_until: claimedUntil ? claimedUntil.toISOString() : null,
   };
   if (callbackStatus) updates.callback_status = callbackStatus;
-  await supabase.from('call_logs').update(updates).eq('call_id', callId);
+  const { error, count } = await supabase.from('call_logs').update(updates, { count: 'exact' }).eq('call_ref', callId);
+  assertSaved('Update callback claim', error, count);
 }
 
 export async function persistNewTicket(issue: Record<string, any>, profileId?: string, teamId = 'Inbound Desk A') {
-  const norm = String(issue.phone || '').replace(/\D/g, '').replace(/^8801/, '01');
-  const reasonNum = Number(String(issue.reasonCode || 'M#01').replace(/\D/g, '')) || 1;
-  const row: Record<string, any> = {
+  const phone = String(issue.phone || 'Unknown');
+  const norm = phone.replace(/\D/g, '').replace(/^8801/, '01') || phone;
+  const matrixId = Number(String(issue.reasonCode || 'M#01').replace(/\D/g, '')) || 1;
+  const track = dbTrack(issue.track);
+  const dueAt = issue.dueAt ? new Date(issue.dueAt).toISOString() : new Date(Date.now() + 2 * 3600000).toISOString();
+  const priorityScale = dbPriorityScale(issue.prio || 'P2');
+  const row = {
     ticket_id: issue.id,
     created_by: profileId || null,
     created_by_name: issue.timeline?.[0]?.by || 'Agent',
     team_id: teamId,
-    caller_phone: issue.phone,
-    caller_phone_norm: norm || issue.phone,
+    caller_phone_norm: norm,
+    caller_name: issue.callerName || null,
     user_type: String(issue.callerType || 'Existing Merchant').replace(' (Unverified E-02)', ''),
-    is_unverified: String(issue.callerType || '').includes('Unverified'),
-    business_name: issue.callerName,
-    assigned_kam: issue.kam || 'Complaint Management',
+    assigned_kam: issue.kam || null,
     consignment_id: issue.consignment || null,
     extra_consignment_ids: issue.extraConsignments || [],
-    hub_name: issue.hub || null,
-    zone: issue.zone || null,
-    parcel_snapshot: issue.parcelSnapshot || null,
+    delivery_hub: issue.hub || null,
+    delivery_zone: issue.zone || null,
     call_type: 'Issue',
-    reason_id: reasonNum,
-    reason_name: issue.reasonName,
-    specific_theme: issue.theme || 'Other',
+    matrix_id: matrixId,
+    contact_reason: issue.reasonName || 'Unclassified',
+    theme: issue.theme || 'Other',
+    contact_reason_theme: `${issue.reasonName || 'Unclassified'} › ${issue.theme || 'Other'}`,
     action_taken: issue.actionTaken || null,
-    issue_summary: issue.summary,
-    priority: issue.prio || 'P2',
+    issue_details: issue.summary || 'Issue raised from call desk',
+    priority: dbPriority(priorityScale),
+    priority_scale: priorityScale,
     threat_to_churn: Boolean(issue.threatChurn),
-    track: issue.track,
-    responsible_team: issue.owner,
-    routing_override: Boolean(issue.overrideReason),
+    track,
+    owner_queue: issue.owner || 'Operations',
+    routing_overridden: Boolean(issue.overrideReason),
     override_reason: issue.overrideReason || null,
     handover_status: 'Handed Over',
     handed_over_at: new Date().toISOString(),
     global_issue_id: issue.globalId || null,
     global_category: issue.gCat || null,
-    global_subcategory: issue.gSub || null,
+    global_sub_category: issue.gSub || null,
     global_issue_type: issue.gIssueType || null,
-    global_sync_status: issue.track === 'A' || issue.track === 'DUAL' ? 'PUSHED' : 'NOT_APPLICABLE',
-    global_ops_status: issue.track === 'A' || issue.track === 'DUAL' ? 'Open' : null,
-    sheet_sync_status: issue.track === 'B' || issue.track === 'DUAL' ? 'SYNCED' : 'NOT_APPLICABLE',
-    crm_status: 'Raised',
-    sla_hours: issue.slaHours || 2,
-    sla_due_at: issue.dueAt ? issue.dueAt.toISOString() : null,
-    followup_reminder_at: issue.reminderAt ? issue.reminderAt.toISOString() : null,
+    global_sync_status: track === 'GLOBAL_MX' || track === 'DUAL_PUSH' ? 'PENDING' : null,
+    global_ops_status: track === 'GLOBAL_MX' || track === 'DUAL_PUSH' ? 'Open' : null,
+    target_sheet_key: (track === 'STAKEHOLDER_SHEET' || track === 'DUAL_PUSH') ? mapOwnerToSheetKey(issue.owner || '') : null,
+    sheet_sync_status: (track === 'STAKEHOLDER_SHEET' || track === 'DUAL_PUSH') ? 'PENDING' : null,
+    crm_status: 'Open',
+    sla_due_at: dueAt,
+    sla_label: issue.slaLabel || '2h SLA',
+    reminder_at: issue.reminderAt ? new Date(issue.reminderAt).toISOString() : null,
+    reminder_note: issue.reminderNote || null,
+    idempotency_key: issue.idempotencyKey || `CRM-${issue.id}`,
   };
+  const { error } = await supabase.from('crm_tickets').upsert(row, { onConflict: 'ticket_id' });
+  assertSaved('Save ticket', error);
 
-  await supabase.from('crm_tickets').upsert(row, { onConflict: 'ticket_id' });
-
-  if (issue.timeline && issue.timeline.length > 0) {
-    const events = issue.timeline.map((ev: any) => ({
-      ticket_id: issue.id,
-      event_type: ev.kind === 'push' ? 'GLOBAL_PUSHED' : ev.kind === 'call' ? 'CALL_LOGGED' : 'TICKET_RAISED',
-      actor: ev.by,
-      note: ev.text,
-    }));
-    await supabase.from('crm_ticket_events').insert(events);
+  if (issue.timeline?.length) {
+    const events = issue.timeline.map((ev: any) => ({ ticket_id: issue.id, event_type: ev.kind === 'push' ? 'GLOBAL_PUSHED' : ev.kind === 'call' ? 'CALL_LOGGED' : 'TICKET_RAISED', actor: ev.by || 'Agent', note: ev.text || '' }));
+    const { error: eventError } = await supabase.from('crm_ticket_events').insert(events);
+    assertSaved('Save ticket timeline', eventError);
   }
 
-  // Enqueue in sync_outbox with idempotency_key for Cloudflare Worker Dual-Write
-  if (issue.track === 'A' || issue.track === 'DUAL') {
-    await supabase.from('sync_outbox').upsert(
-      {
-        idempotency_key: `${issue.id}:GLOBAL_API`,
-        ticket_id: issue.id,
-        target: 'GLOBAL_API',
-        payload: {
-          channel: 'MX',
-          issue_type: issue.gIssueType || 'Regular',
-          category: issue.gCat,
-          subcategory: issue.gSub,
-          hub: issue.hub,
-          zone: issue.zone,
-          consignment_id: issue.consignment,
-          summary: issue.summary,
-          merchant_phone: issue.phone,
-        },
-        status: 'queued',
-      },
-      { onConflict: 'idempotency_key' }
-    );
+  if (track === 'GLOBAL_MX' || track === 'DUAL_PUSH') {
+    const { error: outboxError } = await supabase.from('sync_outbox').upsert({
+      idempotency_key: `${issue.id}:GLOBAL_API`, ticket_id: issue.id, target: 'GLOBAL_API',
+      payload: { channel: 'MX', issue_type: issue.gIssueType || 'Regular', category: issue.gCat, subcategory: issue.gSub, hub: issue.hub, consignment_id: issue.consignment, summary: issue.summary, merchant_phone: issue.phone }, status: 'queued',
+    }, { onConflict: 'idempotency_key' });
+    assertSaved('Queue Global Tracker sync', outboxError);
   }
-  if (issue.track === 'B' || issue.track === 'DUAL') {
-    await supabase.from('sync_outbox').upsert(
-      {
-        idempotency_key: `${issue.id}:STAKEHOLDER_SHEET`,
-        ticket_id: issue.id,
-        target: 'STAKEHOLDER_SHEET',
-        payload: {
-          sheet_key: mapOwnerToSheetKey(issue.owner),
-          row_values: [
-            issue.id,
-            new Date().toISOString(),
-            issue.timeline?.[0]?.by || 'Agent',
-            issue.callerType,
-            issue.callerName,
-            issue.phone,
-            issue.kam,
-            issue.consignment || '',
-            issue.hub || '',
-            issue.zone || '',
-            issue.reasonCode,
-            issue.reasonName,
-            issue.theme,
-            issue.prio,
-            issue.summary,
-          ],
-        },
-        status: 'queued',
-      },
-      { onConflict: 'idempotency_key' }
-    );
+  if (track === 'STAKEHOLDER_SHEET' || track === 'DUAL_PUSH') {
+    const { error: outboxError } = await supabase.from('sync_outbox').upsert({
+      idempotency_key: `${issue.id}:STAKEHOLDER_SHEET`, ticket_id: issue.id, target: 'STAKEHOLDER_SHEET',
+      payload: { sheet_key: mapOwnerToSheetKey(issue.owner || ''), row_values: [issue.id, new Date().toISOString(), issue.timeline?.[0]?.by || 'Agent', issue.callerType, issue.callerName, issue.phone, issue.kam, issue.consignment || '', issue.hub || '', issue.zone || '', issue.reasonCode, issue.reasonName, issue.theme, issue.prio, issue.summary] }, status: 'queued',
+    }, { onConflict: 'idempotency_key' });
+    assertSaved('Queue stakeholder sheet sync', outboxError);
   }
 
-  // Trigger Worker outbox processor asynchronously
-  callWorkerApi('/api/outbox/process', {
-    method: 'POST',
-    body: JSON.stringify({ ticket_id: issue.id }),
-  }).catch(() => {});
+  callWorkerApi('/api/outbox/process', { method: 'POST', body: JSON.stringify({ ticket_id: issue.id }) }).then((response) => {
+    if (!response.ok) {
+      const message = `Outbox processing request failed: HTTP ${response.status}`;
+      console.error(`[InboundIQ] ${message}`);
+      window.dispatchEvent(new CustomEvent('inboundiq:persistence-error', { detail: { operation: 'Start external sync', message } }));
+    }
+  }).catch((error) => {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error('[InboundIQ] Outbox processor request failed', error);
+    window.dispatchEvent(new CustomEvent('inboundiq:persistence-error', { detail: { operation: 'Start external sync', message } }));
+  });
 }
 
 function mapOwnerToSheetKey(owner: string): string {
@@ -560,17 +582,23 @@ export async function persistTicketUpdate(
   updates: Record<string, any>,
   event?: { type: string; actor: string; note: string }
 ) {
-  await supabase
-    .from('crm_tickets')
-    .update({ ...updates, updated_at: new Date().toISOString() })
-    .eq('ticket_id', ticketId);
+  const mapped = { ...updates };
+  if ('responsible_team' in mapped) { mapped.owner_queue = mapped.responsible_team; delete mapped.responsible_team; }
+  if ('followup_reminder_at' in mapped) { mapped.reminder_at = mapped.followup_reminder_at; delete mapped.followup_reminder_at; }
+  if ('track' in mapped) mapped.track = dbTrack(mapped.track);
+  if ('priority' in mapped && !('priority_scale' in mapped)) {
+    const value = String(mapped.priority);
+    if (['P1', 'P2', 'P3', 'P4'].includes(value)) {
+      mapped.priority_scale = value;
+      mapped.priority = dbPriority(value);
+    }
+  }
+  if ('priority_scale' in mapped) mapped.priority = dbPriority(mapped.priority_scale);
+  const { error, count } = await supabase.from('crm_tickets').update({ ...mapped, updated_at: new Date().toISOString() }, { count: 'exact' }).eq('ticket_id', ticketId);
+  assertSaved('Update ticket', error, count);
   if (event) {
-    await supabase.from('crm_ticket_events').insert({
-      ticket_id: ticketId,
-      event_type: event.type,
-      actor: event.actor,
-      note: event.note,
-    });
+    const { error: eventError } = await supabase.from('crm_ticket_events').insert({ ticket_id: ticketId, event_type: event.type, actor: event.actor, note: event.note });
+    assertSaved('Save ticket event', eventError);
   }
 }
 
@@ -583,7 +611,7 @@ export async function persistKamMerchant(m: {
   completedTrips: number;
 }) {
   const norm = m.phone.replace(/\D/g, '').replace(/^8801/, '01');
-  await supabase.from('merchant_kam_directory').upsert(
+  const { error } = await supabase.from('merchant_kam_directory').upsert(
     {
       business_id: m.bizId,
       business_name: m.bizName,
@@ -595,6 +623,7 @@ export async function persistKamMerchant(m: {
     },
     { onConflict: 'reg_number_norm' }
   );
+  assertSaved('Save merchant directory entry', error);
 }
 
 export async function persistOverflowSimulation(ovf: {
@@ -604,7 +633,7 @@ export async function persistOverflowSimulation(ovf: {
   sheetRow: number;
   status: string;
 }) {
-  await supabase.from('global_overflow_watch').upsert(
+  const { error } = await supabase.from('global_overflow_watch').upsert(
     {
       overflow_id: ovf.id,
       global_issue_id: ovf.globalId,
@@ -615,6 +644,7 @@ export async function persistOverflowSimulation(ovf: {
     },
     { onConflict: 'overflow_id' }
   );
+  assertSaved('Save overflow monitor record', error);
 }
 
 export async function persistChurnWeights(weights: Record<string, { label: string; pts: number }>, actorName: string) {
@@ -629,12 +659,13 @@ export async function persistChurnWeights(weights: Record<string, { label: strin
   for (const [code, obj] of Object.entries(weights)) {
     const key = codeToKey[code];
     if (!key) continue;
-    await supabase
+    const { error } = await supabase
       .from('churn_score_config')
       .update({ points: obj.pts, updated_by_name: actorName, updated_at: new Date().toISOString() })
       .eq('signal_key', key);
+    assertSaved('Update churn score configuration', error);
   }
-  await supabase.from('audit_logs').insert({
+  const { error: auditError } = await supabase.from('audit_logs').insert({
     actor_name: actorName,
     actor_role: 'Admin',
     action: 'CONFIG_UPDATE',
@@ -644,10 +675,11 @@ export async function persistChurnWeights(weights: Record<string, { label: strin
         .map(([k, v]) => `${k}=+${v.pts}`)
         .join(', '),
   });
+  assertSaved('Write configuration audit event', auditError);
 }
 
 export async function logCsvExportAudit(scopeLabel: string, rowCount: number, filename: string) {
-  await callWorkerApi('/api/exports/audit', {
+  const response = await callWorkerApi('/api/exports/audit', {
     method: 'POST',
     body: JSON.stringify({
       scope: `${scopeLabel} (${rowCount} rows · UTF-8 BOM)`,
@@ -655,6 +687,7 @@ export async function logCsvExportAudit(scopeLabel: string, rowCount: number, fi
       filename,
     }),
   });
+  if (!response.ok) throw new Error(`Export audit failed: HTTP ${response.status}`);
 }
 
 export async function updateUserMenuAccess(userId: string, allowedTabs: string[] | null): Promise<{ ok: boolean; error?: string }> {
