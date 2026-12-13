@@ -2446,16 +2446,25 @@ import {
     renderCallDesk();
   }
 
-  function startOutgoingCallback(logId) {
+  async function startOutgoingCallback(logId) {
     const cb = CALL_LOGS.find(l => l.id === logId);
     if (!cb) return;
-    if (cb.claimedBy && cb.claimedUntil && cb.claimedUntil > nowDyn() && cb.claimedBy !== CURRENT_AGENT) {
-      showToast(`Callback locked by ${cb.claimedBy} until ${fmtTimeAMPM(cb.claimedUntil)} (10-min anti-double-dial lock).`);
+    if (!CURRENT_USER?.id) { showToast('Sign in again before claiming a callback.'); return; }
+    try {
+      const claim = await persistCallbackClaim(cb.id, CURRENT_AGENT, CURRENT_USER.id, minsAhead(10));
+      if (!claim.ok) {
+        const until = claim.claimed_until ? fmtTimeAMPM(new Date(claim.claimed_until)) : 'later';
+        showToast(claim.reason === 'locked'
+          ? `Callback is already claimed by ${claim.claimed_by_name || 'another agent'} until ${until}.`
+          : `Callback could not be claimed (${claim.reason || 'inactive'}). Refresh the queue and try again.`);
+        return;
+      }
+      cb.claimedBy = CURRENT_AGENT;
+      cb.claimedUntil = claim.claimed_until ? new Date(claim.claimed_until) : minsAhead(10);
+    } catch (error) {
+      showToast(`Callback claim failed: ${error instanceof Error ? error.message : 'database error'}`);
       return;
     }
-    cb.claimedBy = CURRENT_AGENT;
-    cb.claimedUntil = minsAhead(10);
-    persistCallbackClaim(cb.id, CURRENT_AGENT, CURRENT_USER?.id || null, cb.claimedUntil).catch(() => {});
     if (!canActAsAgent(STATE.role)) STATE.role = 'agent';
     STATE.tab = 'desk';
     document.querySelectorAll('#roleSwitcher button').forEach(x => x.classList.toggle('active', x.dataset.role === STATE.role));
@@ -2482,8 +2491,10 @@ import {
     if (c.linkedCallbackId && (c.outcome === 'connected' || c.outcome === 'outgoing')) {
       const prev = CALL_LOGS.find(x => x.id === c.linkedCallbackId);
       if (prev) {
-        prev.callbackStatus = 'Completed'; prev.claimedBy = null; prev.claimedUntil = null;
-        persistCallbackClaim(prev.id, null, null, null, 'Completed').catch(() => {});
+        persistCallbackClaim(prev.id, null, null, null, 'Completed').then(result => {
+          if (!result.ok) showToast(`Callback completion was rejected (${result.reason || 'not owned'}); refresh the queue.`);
+          else { prev.callbackStatus = 'Completed'; prev.claimedBy = null; prev.claimedUntil = null; }
+        }).catch(error => showToast(`Callback completion failed: ${error instanceof Error ? error.message : 'database error'}`));
       }
     }
 
@@ -2729,13 +2740,27 @@ import {
       );
     });
     document.querySelectorAll('[data-cb-dial]').forEach(b => b.addEventListener('click', () => startOutgoingCallback(b.dataset.cbDial)));
-    document.querySelectorAll('[data-cb-release]').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('[data-cb-release]').forEach(b => b.addEventListener('click', async () => {
       const cb = CALL_LOGS.find(x => x.id === b.dataset.cbRelease);
-      if (cb) { cb.claimedBy = null; cb.claimedUntil = null; persistCallbackClaim(cb.id, null, null, null).catch(() => {}); showToast(`Supervisor released 10-min callback lock on ${cb.callerName}.`); renderFollowUpBoard(); }
+      if (!cb) return;
+      try {
+        const result = await persistCallbackClaim(cb.id, null, null, null);
+        if (!result.ok) { showToast(`Callback lock was not released (${result.reason || 'not active'}).`); return; }
+        cb.claimedBy = null; cb.claimedUntil = null;
+        showToast(`Supervisor released 10-minute callback lock on ${cb.callerName}.`);
+        renderFollowUpBoard();
+      } catch (error) { showToast(`Could not release callback lock: ${error instanceof Error ? error.message : 'database error'}`); }
     }));
-    document.querySelectorAll('[data-cb-done]').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('[data-cb-done]').forEach(b => b.addEventListener('click', async () => {
       const cb = CALL_LOGS.find(x => x.id === b.dataset.cbDone);
-      if (cb) { cb.callbackStatus = 'Completed'; cb.claimedBy = null; cb.claimedUntil = null; persistCallbackClaim(cb.id, null, null, null, 'Completed').catch(() => {}); showToast(`Callback for ${cb.callerName} marked done.`); renderFollowUpBoard(); }
+      if (!cb) return;
+      try {
+        const result = await persistCallbackClaim(cb.id, null, null, null, 'Completed');
+        if (!result.ok) { showToast(`Callback completion was rejected (${result.reason || 'not owned'}).`); return; }
+        cb.callbackStatus = 'Completed'; cb.claimedBy = null; cb.claimedUntil = null;
+        showToast(`Callback for ${cb.callerName} marked done.`);
+        renderFollowUpBoard();
+      } catch (error) { showToast(`Could not complete callback: ${error instanceof Error ? error.message : 'database error'}`); }
     }));
     document.querySelectorAll('#teamStrip button').forEach(b => b.addEventListener('click', () => { STATE.boardFilter.team = b.dataset.team; renderFollowUpBoard(); }));
     document.getElementById('boardSearch').addEventListener('input', e => { STATE.boardFilter.q = e.target.value; renderFollowUpBoard(); const el = document.getElementById('boardSearch'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); });
