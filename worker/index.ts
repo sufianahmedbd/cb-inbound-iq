@@ -211,12 +211,20 @@ app.get('/api/admin/diagnostics/db', async (c) => {
     await verifyPoolerConnection(c.env);
     return c.json({ ok: true, check: 'supavisor_select_1' });
   } catch (error) {
+    const dbError = error as { name?: string; code?: string; errno?: string | number };
+    const diagnosticCode = /^[A-Za-z0-9_]{1,40}$/.test(String(dbError?.code || ''))
+      ? String(dbError.code)
+      : /^[A-Za-z0-9_]{1,40}$/.test(String(dbError?.name || ''))
+      ? String(dbError.name)
+      : 'UNKNOWN';
     console.error(JSON.stringify({
       event: 'supavisor_connectivity_check_failed',
       request_id: c.req.header('cf-ray') || crypto.randomUUID(),
-      error_type: error instanceof Error ? error.name : 'UnknownError',
+      error_type: dbError?.name || 'UnknownError',
+      error_code: diagnosticCode,
+      errno: typeof dbError?.errno === 'number' || typeof dbError?.errno === 'string' ? dbError.errno : undefined,
     }));
-    return c.json({ ok: false, error: 'Supavisor connectivity check failed; see server diagnostics.' }, 503);
+    return c.json({ ok: false, error: 'Supavisor connection failed.', diagnostic_code: diagnosticCode }, 503);
   }
 });
 
