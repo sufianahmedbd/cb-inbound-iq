@@ -462,21 +462,37 @@ export async function persistCallLog(log: Record<string, any>, profileId?: strin
   assertSaved('Save call log', error);
 }
 
+export interface CallbackMutationResult {
+  ok: boolean;
+  reason?: string;
+  claimed_by?: string | null;
+  claimed_by_name?: string | null;
+  claimed_until?: string | null;
+  callback_status?: string | null;
+}
+
 export async function persistCallbackClaim(
   callId: string,
   claimedByName: string | null,
   claimedById: string | null,
   claimedUntil: Date | null,
   callbackStatus?: string
-) {
-  const updates: Record<string, any> = {
-    claimed_by: claimedById,
-    claimed_by_name: claimedByName,
-    claimed_until: claimedUntil ? claimedUntil.toISOString() : null,
-  };
-  if (callbackStatus) updates.callback_status = callbackStatus;
-  const { error, count } = await supabase.from('call_logs').update(updates, { count: 'exact' }).eq('call_ref', callId);
-  assertSaved('Update callback claim', error, count);
+): Promise<CallbackMutationResult> {
+  const action = callbackStatus === 'Completed' ? 'complete' : claimedById && claimedUntil ? 'claim' : 'release';
+  const { data, error } = await supabase.rpc('fn_manage_callback', {
+    p_call_ref: callId,
+    p_action: action,
+    p_claimed_by_name: claimedByName,
+  });
+  if (error) {
+    assertSaved('Update callback', error);
+    return { ok: false, reason: error.message };
+  }
+  const result = data as CallbackMutationResult;
+  if (!result?.ok && result?.reason !== 'locked' && result?.reason !== 'not_found' && result?.reason !== 'not_active' && result?.reason !== 'not_claim_owner_or_inactive' && result?.reason !== 'not_claimed_or_inactive') {
+    assertSaved('Update callback', { message: 'Unexpected response from callback service.' });
+  }
+  return result;
 }
 
 export async function persistNewTicket(issue: Record<string, any>, profileId?: string, teamId = 'Inbound Desk A') {
