@@ -7,7 +7,11 @@ const clients = new Map<string, ReturnType<typeof postgres>>();
 
 function getClient(env: Env) {
   const url = env.SUPABASE_POOLER_URL;
-  if (!url) throw new Error('SUPABASE_POOLER_URL is not configured');
+  if (!url) {
+    const error = new Error('SUPABASE_POOLER_URL is not configured');
+    error.name = 'POOLER_CONFIG_MISSING';
+    throw error;
+  }
   let client = clients.get(url);
   if (!client) {
     client = postgres(url, {
