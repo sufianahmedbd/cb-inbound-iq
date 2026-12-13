@@ -237,7 +237,7 @@ app.get('/api/admin/diagnostics/db', async (c) => {
 const ROLE_MENU_TABS: Record<string, string[]> = {
   Agent: ['desk', 'followups', 'calllogs', 'stream'],
   'Call PIC': ['desk', 'sup_floor', 'followups', 'calllogs', 'stream'],
-  Supervisor: ['sup_floor', 'followups', 'calllogs', 'stream'],
+  Supervisor: ['desk', 'sup_floor', 'followups', 'calllogs', 'stream'],
   Management: ['mgmt_bi', 'mgmt_health', 'mgmt_team'],
   Admin: ['admin_kam', 'admin_sheets', 'admin_rules'],
 };

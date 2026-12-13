@@ -112,7 +112,7 @@ import {
      5 ROLE DEFINITIONS, CENTERED SUB-TABS & EXPLICIT RBAC SCOPE
      (Agent, Call PIC [Person In Charge], Supervisor, Management, Admin)
      ======================================================================== */
-  const canActAsAgent = r => r === 'agent' || r === 'call_pic';
+  const canActAsAgent = r => r === 'agent' || r === 'call_pic' || r === 'supervisor';
   const canActAsSupervisor = r => r === 'supervisor' || r === 'call_pic';
   const ROLE_DISPLAY = { agent: 'Agent', call_pic: 'Call PIC', supervisor: 'Supervisor', management: 'Management', admin: 'Admin' };
 
@@ -147,10 +147,11 @@ import {
     supervisor: {
       label: 'Supervisor Floor Command',
       persona: 'Sazzad.Haider · Shift Supervisor',
-      scope: 'Team Scope · Audited Export',
+      scope: 'Cross-Team Oversight + Agent Call Actions · Audited Export',
       canExport: true,
-      desc: 'Team SLA watch, escalations, callback locks, QA audit & log-only live desk activity',
+      desc: 'Cross-team visibility, agent call logging, callback handling, SLA rescue, escalation & QA audit',
       tabs: [
+        { id: 'desk', icon: 'phone', label: 'Call Desk' },
         { id: 'sup_floor', icon: 'shield', label: 'Floor Command & SLA Watch' },
         { id: 'followups', icon: 'clipboard', label: 'All Team Issues', badge: 'open' },
         { id: 'calllogs', icon: 'search', label: 'Full Call Log & QA Audit', badge: 'logs' },
