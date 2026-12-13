@@ -217,6 +217,11 @@ app.get('/api/admin/diagnostics/db', async (c) => {
       : /^[A-Za-z0-9_]{1,40}$/.test(String(dbError?.name || ''))
       ? String(dbError.name)
       : 'UNKNOWN';
+    const rawMessage = error instanceof Error ? error.message : '';
+    const diagnosticMessage = rawMessage
+      .replace(/postgres(?:ql)?:\/\/[^\s'\"<>]+/gi, '[connection URI redacted]')
+      .replace(/\b(password|passwd|pwd)\b[^,;]*/gi, '$1 [redacted]')
+      .slice(0, 180);
     console.error(JSON.stringify({
       event: 'supavisor_connectivity_check_failed',
       request_id: c.req.header('cf-ray') || crypto.randomUUID(),
@@ -224,7 +229,7 @@ app.get('/api/admin/diagnostics/db', async (c) => {
       error_code: diagnosticCode,
       errno: typeof dbError?.errno === 'number' || typeof dbError?.errno === 'string' ? dbError.errno : undefined,
     }));
-    return c.json({ ok: false, error: 'Supavisor connection failed.', diagnostic_code: diagnosticCode }, 503);
+    return c.json({ ok: false, error: 'Supavisor connection failed.', diagnostic_code: diagnosticCode, diagnostic_message: diagnosticMessage }, 503);
   }
 });
 

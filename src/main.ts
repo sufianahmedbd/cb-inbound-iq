@@ -4596,7 +4596,7 @@ import {
           headers: { Authorization: `Bearer ${session.access_token}` },
         });
         const payload = await response.json().catch(() => ({}));
-        if (!response.ok || !payload.ok) throw new Error(`${payload.error || `Request failed (${response.status}).`}${payload.diagnostic_code ? ` Code: ${payload.diagnostic_code}` : ''}`);
+        if (!response.ok || !payload.ok) throw new Error(`${payload.error || `Request failed (${response.status}).`}${payload.diagnostic_code ? ` Code: ${payload.diagnostic_code}` : ''}${payload.diagnostic_message ? ` · ${payload.diagnostic_message}` : ''}`);
         result.textContent = 'Connected: Worker reached Supavisor and SELECT 1 succeeded.';
         result.style.color = 'var(--good)';
       } catch (error) {
