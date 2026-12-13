@@ -2402,17 +2402,23 @@ import {
       if (!t) return;
       const now = nowDyn();
       pushEvent(t, 'chase', CURRENT_AGENT, `Repeat call linked (E-11). Chased ${t.owner} for immediate update.`);
-      CALL_LOGS.unshift({
-        id: 'CL-' + (2042 + CALL_LOGS.length), direction: STATE.call.direction, outcome: 'connected',
+      const chaseCall = {
+        id: `CL-${crypto.randomUUID()}`, direction: STATE.call.direction, outcome: 'connected',
         startedAt: STATE.call.startedAt || now, durationSec: STATE.call.secs || 45,
         agent: CURRENT_AGENT, callerType: t.callerType, callerName: t.callerName, phone: t.phone,
+        callType: 'Issue', routingOutcome: 'LINKED_FOLLOWUP',
         reasonName: `E-11 Repeat Follow-Up (${t.id})`, theme: 'Chasing unresolved ticket', overrideUsed: false,
         ticketId: t.id, sentiment: STATE.call.sentiment,
         callbackAt: null, callbackStatus: null, note: `Linked repeat call to open ticket ${t.id} & chased ${t.owner}.`
-      });
+      };
+      CALL_LOGS.unshift(chaseCall);
+      persistCallLog(chaseCall, CURRENT_USER?.id, CURRENT_USER?.team)
+        .then(() => persistTicketUpdate(t.id, {}, { type: 'FOLLOWUP_NOTE', actor: CURRENT_AGENT, note: chaseCall.note }))
+        .then(() => showToast(`Repeat call saved and linked to ${t.id}.`))
+        .catch(error => showToast(`Repeat call save failed: ${error instanceof Error ? error.message : 'database error'}`));
       stopCallTimer();
       STATE.call = newCallDraft();
-      STATE.lastSaved = { issueId: t.id, msg: `Linked repeat call (E-11) & chased ${t.id} — no duplicate ticket created.` };
+      STATE.lastSaved = { issueId: t.id, msg: `Saving repeat call linked to ${t.id}…` };
       renderCallDesk();
     }));
 
@@ -2486,17 +2492,10 @@ import {
     if (c.phone.replace(/\D/g, '').length < 10) { showToast('Enter a valid phone number first.'); return; }
 
     const callerName = c.merchant ? c.merchant.bizName : (c.knownPerson ? c.knownPerson.name : `Caller (${c.phone})`);
-    const logId = 'CL-' + (2042 + CALL_LOGS.length);
-
-    if (c.linkedCallbackId && (c.outcome === 'connected' || c.outcome === 'outgoing')) {
-      const prev = CALL_LOGS.find(x => x.id === c.linkedCallbackId);
-      if (prev) {
-        persistCallbackClaim(prev.id, null, null, null, 'Completed').then(result => {
-          if (!result.ok) showToast(`Callback completion was rejected (${result.reason || 'not owned'}); refresh the queue.`);
-          else { prev.callbackStatus = 'Completed'; prev.claimedBy = null; prev.claimedUntil = null; }
-        }).catch(error => showToast(`Callback completion failed: ${error instanceof Error ? error.message : 'database error'}`));
-      }
-    }
+    const logId = `CL-${crypto.randomUUID()}`;
+    const callbackToComplete = c.linkedCallbackId && (c.outcome === 'connected' || c.outcome === 'outgoing')
+      ? CALL_LOGS.find(x => x.id === c.linkedCallbackId) || null
+      : null;
 
     if (c.outcome === 'dropped' || c.outcome === 'callback' || c.outcome === 'no_answer' || c.callType === 'None') {
       const cbAt = c.outcome === 'callback' ? computeCallbackDate(c) : (c.outcome === 'dropped' && c.autoQueueDropCb ? minsAhead(15) : null);
@@ -2509,11 +2508,25 @@ import {
         reasonName: label, theme: '', overrideUsed: false, ticketId: null, sentiment: c.sentiment,
         callbackAt: cbAt, callbackStatus: cbAt ? 'Pending' : null, note: noteText
       });
-      persistCallLog(CALL_LOGS[0], CURRENT_USER?.id, CURRENT_USER?.team).catch(() => {});
+      const fastLog = CALL_LOGS[0];
+      const fastSaveMessage = `${logId} saved (${label} · Log Only)${cbAt ? ` — Callback queued for ${fmtStamp(cbAt)}` : ''}.`;
+      persistCallLog(fastLog, CURRENT_USER?.id, CURRENT_USER?.team)
+        .then(async () => {
+          if (callbackToComplete) {
+            const result = await persistCallbackClaim(callbackToComplete.id, null, null, null, 'Completed');
+            if (!result.ok) throw new Error(`Callback completion rejected (${result.reason || 'not owned'}).`);
+            callbackToComplete.callbackStatus = 'Completed'; callbackToComplete.claimedBy = null; callbackToComplete.claimedUntil = null;
+          }
+          STATE.lastSaved = { issueId: null, msg: fastSaveMessage };
+          showToast(fastSaveMessage);
+        })
+        .catch(error => showToast(callbackToComplete
+          ? `Call log saved, but callback completion failed: ${error instanceof Error ? error.message : 'database error'}`
+          : `Call log save failed: ${error instanceof Error ? error.message : 'database error'}`));
       GLOBAL_FEED.unshift({ issueId: logId, caller: callerName, kind: c.outcome === 'dropped' ? 'chase' : 'reminder', by: CURRENT_AGENT, at: now, text: `[${c.direction} · ${label} · Log Only] ${noteText}` });
       stopCallTimer();
       clearCallDraftStorage();
-      STATE.lastSaved = { issueId: null, msg: `${logId} saved (${label} · Log Only)${cbAt ? ` — Callback queued for ${fmtStamp(cbAt)}` : ''}.` };
+      STATE.lastSaved = { issueId: null, msg: `Saving ${logId} to CRM…` };
       STATE.call = newCallDraft();
       renderCallDesk();
       return;
@@ -2532,8 +2545,10 @@ import {
     }
 
     let createdIssueId = null;
+    let issueForPersistence: Record<string, any> | null = null;
     if (isTicketed) {
-      createdIssueId = rt.track === 'A' ? `INB-${905 + ISSUES.length}` : `SAMPLE-${String(ISSUES.length + 10).padStart(3, '0')}`;
+      const ticketDate = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+      createdIssueId = `INB-${ticketDate}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
       const globalId = (rt.track === 'A' || rt.track === 'DUAL') ? `CB-21-11-${String(430 + ISSUES.length).padStart(4, '0')}` : null;
       const ownerKey = rt.rawOwner || (rt.track === 'A' ? 'Global Ops (Track A)' : r.owner);
       const hub = c.trkHub || (c.parcel ? c.parcel.hub : 'Uttara Hub');
@@ -2569,7 +2584,7 @@ import {
       if (c.overrideEnabled) pushEvent(issueObj, 'chase', `${CURRENT_AGENT} (E-14)`, `Manual routing override logged: ${c.overrideReason.trim()}`);
       ISSUES.unshift(issueObj);
       STATE.selectedIssueId = createdIssueId;
-      persistNewTicket(issueObj, CURRENT_USER?.id, CURRENT_USER?.team).catch(() => {});
+      issueForPersistence = issueObj;
     } else {
       GLOBAL_FEED.unshift({ issueId: logId, caller: callerName, kind: 'call', by: CURRENT_AGENT, at: now, text: `[${c.direction} · Log Only · ${r.code}] ${noteClean}` });
     }
@@ -2582,11 +2597,43 @@ import {
       ticketId: createdIssueId, sentiment: c.sentiment,
       callbackAt: null, callbackStatus: null, note: noteClean
     });
-    persistCallLog(CALL_LOGS[0], CURRENT_USER?.id, CURRENT_USER?.team).catch(() => {});
+    const savedCallLog = CALL_LOGS[0];
+    const saveMessage = createdIssueId
+      ? `${logId} saved & ticket ${createdIssueId} routed to ${rt.owner}.`
+      : `${logId} saved as Non-Ticketed Call Log (${r.name}).`;
+    let callLogSaved = false;
+    let ticketSaved = !issueForPersistence;
+    const persistence = persistCallLog(savedCallLog, CURRENT_USER?.id, CURRENT_USER?.team)
+      .then(async callLogId => {
+        callLogSaved = true;
+        if (issueForPersistence) {
+          await persistNewTicket(issueForPersistence, CURRENT_USER?.id, CURRENT_USER?.team, callLogId);
+          ticketSaved = true;
+        }
+      })
+      .then(async () => {
+        if (callbackToComplete) {
+          const result = await persistCallbackClaim(callbackToComplete.id, null, null, null, 'Completed');
+          if (!result.ok) throw new Error(`Callback completion rejected (${result.reason || 'not owned'}).`);
+          callbackToComplete.callbackStatus = 'Completed'; callbackToComplete.claimedBy = null; callbackToComplete.claimedUntil = null;
+        }
+      });
+    persistence.then(() => {
+      STATE.lastSaved = { issueId: createdIssueId, msg: saveMessage };
+      showToast(saveMessage);
+    }).catch(error => {
+      const detail = error instanceof Error ? error.message : 'database error';
+      const message = !callLogSaved
+        ? `Call log save failed: ${detail}`
+        : !ticketSaved
+          ? `Call log saved, but ticket ${createdIssueId} failed: ${detail}`
+          : `Call/ticket saved, but callback completion failed: ${detail}`;
+      showToast(message);
+    });
 
     if (keepCallForAnother) {
       // Edge Case E-01: Keep phone, caller, timer & merchant context; reset only reason/parcel/note for 2nd issue on same call
-      STATE.lastSaved = { issueId: createdIssueId, msg: `E-01 Multi-Issue: ${createdIssueId} saved! Same call kept active — log the 2nd issue below.` };
+      STATE.lastSaved = { issueId: createdIssueId, msg: `Saving ${logId}${createdIssueId ? ` and ticket ${createdIssueId}` : ''}…` };
       STATE.call.reasonId = '';
       STATE.call.theme = '';
       STATE.call.actionTaken = '';
@@ -2603,7 +2650,7 @@ import {
 
     stopCallTimer();
     clearCallDraftStorage();
-    STATE.lastSaved = { issueId: createdIssueId, msg: createdIssueId ? `${logId} saved & ticket ${createdIssueId} routed to ${rt.owner}.` : `${logId} saved as Non-Ticketed Call Log (${r.name}).` };
+    STATE.lastSaved = { issueId: createdIssueId, msg: `Saving ${logId}${createdIssueId ? ` and ticket ${createdIssueId}` : ''}…` };
     STATE.call = newCallDraft();
     renderCallDesk();
   }
@@ -4038,16 +4085,19 @@ import {
       const m = CHURN_WATCHLIST[Number(b.dataset.watchCb)];
       if (!m) return;
       CALL_LOGS.unshift({
-        id: 'CL-' + (2042 + CALL_LOGS.length), direction: 'Outgoing', outcome: 'callback',
+        id: `CL-${crypto.randomUUID()}`, direction: 'Outgoing', outcome: 'callback',
         startedAt: nowDyn(), durationSec: 0, agent: CURRENT_AGENT,
         callerType: 'Existing Merchant', callerName: m.name, phone: m.phone,
+        callType: 'Inquiry', routingOutcome: 'LOG_ONLY_OUTCOME',
         reasonName: `Management Retention Callback (Churn Score ${m.score})`, theme: '', overrideUsed: false,
         ticketId: null, sentiment: 'Dissatisfied',
         callbackAt: minsAhead(30), callbackStatus: 'Pending',
         note: `Scheduled by Management BI (Score ${m.score}) for proactive retention check-in with ${m.owner}.`
       });
-      persistCallLog(CALL_LOGS[0], CURRENT_USER?.id, CURRENT_USER?.team).catch(() => {});
-      showToast(`Retention callback for ${m.name} added to Agent Callback Queue (${fmtTimeAMPM(minsAhead(30))})!`);
+      const retentionCallback = CALL_LOGS[0];
+      persistCallLog(retentionCallback, CURRENT_USER?.id, CURRENT_USER?.team)
+        .then(() => showToast(`Retention callback for ${m.name} added to Agent Callback Queue (${fmtTimeAMPM(retentionCallback.callbackAt)})!`))
+        .catch(error => showToast(`Could not save retention callback: ${error instanceof Error ? error.message : 'database error'}`));
       renderMgmtHealth();
     }));
   }

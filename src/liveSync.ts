@@ -421,7 +421,7 @@ function dbCallOutcome(value: string, direction: string) {
   return ['Successfully Connected', 'Call Dropped After Answer', 'Callback Requested', 'Outgoing Call', 'No Answer / Unreachable'].includes(value) ? value : 'Successfully Connected';
 }
 
-export async function persistCallLog(log: Record<string, any>, profileId?: string, teamId = 'Inbound Desk A') {
+export async function persistCallLog(log: Record<string, any>, profileId?: string, teamId = 'Inbound Desk A'): Promise<string> {
   const phone = String(log.phone || 'Unknown');
   const norm = phone.replace(/\D/g, '').replace(/^8801/, '01') || phone;
   const callType = ['Issue', 'Request', 'Inquiry', 'None'].includes(log.callType) ? log.callType : log.ticketId ? 'Issue' : 'Inquiry';
@@ -458,8 +458,10 @@ export async function persistCallLog(log: Record<string, any>, profileId?: strin
     callback_status: log.callbackStatus || null,
     routing_overridden: Boolean(log.overrideUsed),
   };
-  const { error } = await supabase.from('call_logs').upsert(row, { onConflict: 'call_ref' });
+  const { data, error } = await supabase.from('call_logs').upsert(row, { onConflict: 'call_ref' }).select('id').single();
   assertSaved('Save call log', error);
+  if (!data?.id) throw new Error('Save call log failed: Supabase did not return the call record ID.');
+  return data.id;
 }
 
 export interface CallbackMutationResult {
@@ -495,7 +497,7 @@ export async function persistCallbackClaim(
   return result;
 }
 
-export async function persistNewTicket(issue: Record<string, any>, profileId?: string, teamId = 'Inbound Desk A') {
+export async function persistNewTicket(issue: Record<string, any>, profileId?: string, teamId = 'Inbound Desk A', callLogId?: string): Promise<void> {
   const phone = String(issue.phone || 'Unknown');
   const norm = phone.replace(/\D/g, '').replace(/^8801/, '01') || phone;
   const matrixId = Number(String(issue.reasonCode || 'M#01').replace(/\D/g, '')) || 1;
@@ -504,6 +506,7 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
   const priorityScale = dbPriorityScale(issue.prio || 'P2');
   const row = {
     ticket_id: issue.id,
+    call_log_id: callLogId || null,
     created_by: profileId || null,
     created_by_name: issue.timeline?.[0]?.by || 'Agent',
     team_id: teamId,
@@ -550,8 +553,14 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
   assertSaved('Save ticket', error);
 
   if (issue.timeline?.length) {
-    const events = issue.timeline.map((ev: any) => ({ ticket_id: issue.id, event_type: ev.kind === 'push' ? 'GLOBAL_PUSHED' : ev.kind === 'call' ? 'CALL_LOGGED' : 'TICKET_RAISED', actor: ev.by || 'Agent', note: ev.text || '' }));
-    const { error: eventError } = await supabase.from('crm_ticket_events').insert(events);
+    const events = issue.timeline.map((ev: any, index: number) => ({
+      ticket_id: issue.id,
+      event_key: `${issue.id}:initial:${index}`,
+      event_type: ev.kind === 'push' ? 'GLOBAL_PUSHED' : ev.kind === 'call' ? 'CALL_LOGGED' : 'TICKET_RAISED',
+      actor: ev.by || 'Agent',
+      note: ev.text || '',
+    }));
+    const { error: eventError } = await supabase.from('crm_ticket_events').upsert(events, { onConflict: 'event_key', ignoreDuplicates: true });
     assertSaved('Save ticket timeline', eventError);
   }
 
@@ -613,7 +622,11 @@ export async function persistTicketUpdate(
   const { error, count } = await supabase.from('crm_tickets').update({ ...mapped, updated_at: new Date().toISOString() }, { count: 'exact' }).eq('ticket_id', ticketId);
   assertSaved('Update ticket', error, count);
   if (event) {
-    const { error: eventError } = await supabase.from('crm_ticket_events').insert({ ticket_id: ticketId, event_type: event.type, actor: event.actor, note: event.note });
+    const eventKey = `${ticketId}:event:${encodeURIComponent(`${event.type}|${event.actor}|${event.note}`)}`;
+    const { error: eventError } = await supabase.from('crm_ticket_events').upsert(
+      { ticket_id: ticketId, event_key: eventKey, event_type: event.type, actor: event.actor, note: event.note },
+      { onConflict: 'event_key', ignoreDuplicates: true }
+    );
     assertSaved('Save ticket event', eventError);
   }
 }
