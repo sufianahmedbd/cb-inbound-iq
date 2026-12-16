@@ -288,8 +288,10 @@ app.post('/api/admin/taxonomy/import-reference', async (c) => {
   const sb = c.get('supabaseAdmin');
   try {
     const token = await getGoogleAccessToken(c.env.GOOGLE_SERVICE_ACCOUNT_JSON);
-    // Use only the user-designated Updated tab; include column L (agent selection guidance).
-    const rows = await readSheetRange(token, '1OAW9VT6cS2ldJvlkSVE7LAor1rwftx4O1ZZyYRZRv_U', 'Updated!A3:L266');
+    // The linked source tab (gid 1835046296) is currently titled Category; it was
+    // previously referred to as Updated. Start at row 2 to include the first
+    // taxonomy entry, and include column L (agent selection guidance).
+    const rows = await readSheetRange(token, '1OAW9VT6cS2ldJvlkSVE7LAor1rwftx4O1ZZyYRZRv_U', 'Category!A2:L266');
     let category = '';
     const records = rows.map((r) => {
       const cell = (i: number) => String(r[i] ?? '').trim();
@@ -304,7 +306,7 @@ app.post('/api/admin/taxonomy/import-reference', async (c) => {
       else if (routeKey.includes('supply')) route_class = 'supply_sheet';
       else if (routeKey.includes('activation')) route_class = 'activation_sheet';
       else if (routeKey === 'inbound internal') route_class = 'internal';
-      else if (!rawRoute || rawRoute === '-') route_class = 'log_only';
+      else if (routeKey === 'log only' || !rawRoute || rawRoute === '-') route_class = 'log_only';
       return {
         category_name: category, subcategory_name: subcategory, lifecycle_status: 'active', route_class,
         resolution_rule: cell(9), priority: cell(5), sla_isd: cell(6), sla_osd: cell(7), sla_ctg: cell(8),
@@ -314,7 +316,9 @@ app.post('/api/admin/taxonomy/import-reference', async (c) => {
         updated_at: new Date().toISOString(),
       };
     }).filter((r): r is NonNullable<typeof r> => Boolean(r));
-    if (!records.length) return c.json({ error: 'No category/subcategory rows found in the reference range' }, 422);
+    if (records.length !== 232) {
+      return c.json({ error: `Expected 232 category/subcategory rows from the reference sheet; found ${records.length}. No rows imported.` }, 422);
+    }
     const { error } = await sb.from('issue_taxonomy_catalog').upsert(records, { onConflict: 'category_name,subcategory_name' });
     if (error) throw error;
     await sb.from('audit_logs').insert({ actor_id: actor.id, actor_name: actor.username, actor_role: actor.role, action: 'TAXONOMY_REFERENCE_IMPORT', scope: `Imported ${records.length} category/subcategory reference rows from tracker spreadsheet` });
