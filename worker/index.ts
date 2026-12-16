@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import type { Env, CallerProfile } from './types';
 import { getGoogleAccessToken, appendSheetRow, readSheetRange } from './sheets';
+import { verifyPoolerConnection } from './db';
 
 type AppVariables = {
   profile: CallerProfile;
@@ -202,6 +203,128 @@ app.use('/api/*', async (c, next) => {
   await next();
 });
 
+// Phase-0 Supavisor connectivity spike. Registered after JWT middleware so the
+// route requires an authenticated Admin; responses never expose driver details.
+app.get('/api/admin/diagnostics/db', async (c) => {
+  if (c.get('profile').role !== 'Admin') return c.json({ error: 'Admin role required' }, 403);
+  try {
+    await verifyPoolerConnection(c.env);
+    return c.json({ ok: true, check: 'supavisor_select_1' });
+  } catch (error) {
+    const dbError = error as { name?: string; code?: string; errno?: string | number };
+    const diagnosticCode = /^[A-Za-z0-9_]{1,40}$/.test(String(dbError?.code || ''))
+      ? String(dbError.code)
+      : /^[A-Za-z0-9_]{1,40}$/.test(String(dbError?.name || ''))
+      ? String(dbError.name)
+      : 'UNKNOWN';
+    const rawMessage = error instanceof Error ? error.message : '';
+    const diagnosticMessage = rawMessage
+      .replace(/postgres(?:ql)?:\/\/[^\s'\"<>]+/gi, '[connection URI redacted]')
+      .replace(/\b(password|passwd|pwd)\b[^,;]*/gi, '$1 [redacted]')
+      .slice(0, 180);
+    console.error(JSON.stringify({
+      event: 'supavisor_connectivity_check_failed',
+      request_id: c.req.header('cf-ray') || crypto.randomUUID(),
+      error_type: dbError?.name || 'UnknownError',
+      error_code: diagnosticCode,
+      errno: typeof dbError?.errno === 'number' || typeof dbError?.errno === 'string' ? dbError.errno : undefined,
+    }));
+    return c.json({ ok: false, error: 'Supavisor connection failed.', diagnostic_code: diagnosticCode, diagnostic_message: diagnosticMessage }, 503);
+  }
+});
+
+// Per-user menu allowlist. This controls visible navigation only; data authorization remains role/RLS enforced.
+const ROLE_MENU_TABS: Record<string, string[]> = {
+  Agent: ['desk', 'followups', 'calllogs', 'stream'],
+  'Call PIC': ['desk', 'sup_floor', 'followups', 'calllogs', 'stream'],
+  Supervisor: ['desk', 'sup_floor', 'followups', 'calllogs', 'stream'],
+  Management: ['mgmt_bi', 'mgmt_health', 'mgmt_team'],
+  Admin: ['admin_kam', 'admin_sheets', 'admin_rules', 'admin_taxonomy'],
+};
+
+app.put('/api/admin/user-menu-access', async (c) => {
+  const actor = c.get('profile');
+  if (actor.role !== 'Admin') return c.json({ error: 'Admin role required' }, 403);
+  if (!c.env.CRM_SUPABASE_SERVICE_ROLE_KEY) return c.json({ error: 'Service role is required for admin menu updates' }, 503);
+  const body = await c.req.json<{ user_id?: string; allowed_tabs?: string[] | null }>().catch((): { user_id?: string; allowed_tabs?: string[] | null } => ({}));
+  if (!body.user_id) return c.json({ error: 'Missing user_id' }, 400);
+  const sb = c.get('supabaseAdmin');
+  const { data: target, error: targetErr } = await sb.from('profiles').select('id, username, role').eq('id', body.user_id).single();
+  if (targetErr || !target) return c.json({ error: 'Target profile not found' }, 404);
+  const roleTabs = ROLE_MENU_TABS[target.role];
+  if (!roleTabs) return c.json({ error: 'Target profile has an unsupported role' }, 400);
+
+  if (body.allowed_tabs === undefined) return c.json({ error: 'Missing allowed_tabs' }, 400);
+  let allowedTabs: string[] | null = null;
+  if (body.allowed_tabs !== null) {
+    if (!Array.isArray(body.allowed_tabs) || body.allowed_tabs.length === 0) {
+      return c.json({ error: 'Select at least one menu tab, or send null to restore role defaults' }, 400);
+    }
+    allowedTabs = [...new Set<string>(body.allowed_tabs)];
+    if (allowedTabs.some((tab) => !roleTabs.includes(tab))) return c.json({ error: 'One or more tabs are not allowed for this role' }, 400);
+    if (target.role === 'Admin' && !allowedTabs.includes('admin_rules')) {
+      return c.json({ error: 'Admin accounts must retain the Admin access settings menu' }, 400);
+    }
+  }
+
+  const { error: updateErr } = await sb.from('profiles').update({ allowed_tabs: allowedTabs }).eq('id', target.id);
+  if (updateErr) return c.json({ error: updateErr.message }, 500);
+  await sb.from('audit_logs').insert({
+    actor_id: actor.id,
+    actor_name: actor.username,
+    actor_role: actor.role,
+    action: 'USER_MENU_ACCESS_UPDATED',
+    scope: `${target.username}: ${allowedTabs ? allowedTabs.join(', ') : 'role defaults'}`,
+    row_count: allowedTabs?.length ?? roleTabs.length,
+  });
+  return c.json({ ok: true, user_id: target.id, allowed_tabs: allowedTabs });
+});
+
+// Admin-only import of the linked proposed tracker taxonomy into CRM as reference rows.
+app.post('/api/admin/taxonomy/import-reference', async (c) => {
+  const actor = c.get('profile');
+  if (actor.role !== 'Admin') return c.json({ error: 'Admin role required' }, 403);
+  if (!c.env.GOOGLE_SERVICE_ACCOUNT_JSON) return c.json({ error: 'Google Sheets service account is not configured' }, 503);
+  const sb = c.get('supabaseAdmin');
+  try {
+    const token = await getGoogleAccessToken(c.env.GOOGLE_SERVICE_ACCOUNT_JSON);
+    // Use only the user-designated Updated tab; include column L (agent selection guidance).
+    const rows = await readSheetRange(token, '1OAW9VT6cS2ldJvlkSVE7LAor1rwftx4O1ZZyYRZRv_U', 'Updated!A3:L266');
+    let category = '';
+    const records = rows.map((r) => {
+      const cell = (i: number) => String(r[i] ?? '').trim();
+      if (cell(0)) category = cell(0);
+      const subcategory = cell(1);
+      if (!category || !subcategory) return null;
+      const rawRoute = cell(4);
+      const routeKey = rawRoute.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+      let route_class = 'unconfigured';
+      if (['lmh','fmh','ir','tech','accounts','tnl','central sort'].includes(routeKey)) route_class = 'tracker';
+      else if (routeKey.includes('business')) route_class = 'business_sheet';
+      else if (routeKey.includes('supply')) route_class = 'supply_sheet';
+      else if (routeKey.includes('activation')) route_class = 'activation_sheet';
+      else if (routeKey === 'inbound internal') route_class = 'internal';
+      else if (!rawRoute || rawRoute === '-') route_class = 'log_only';
+      return {
+        category_name: category, subcategory_name: subcategory, lifecycle_status: 'active', route_class,
+        resolution_rule: cell(9), priority: cell(5), sla_isd: cell(6), sla_osd: cell(7), sla_ctg: cell(8),
+        tracker_supported: false, source_reference: 'Issue Category Revamp - Updated (Proposed)',
+        responsible_end: cell(2), accountable_end: cell(3), routing_value: rawRoute, team_rest: cell(10),
+        when_to_select: cell(11),
+        updated_at: new Date().toISOString(),
+      };
+    }).filter((r): r is NonNullable<typeof r> => Boolean(r));
+    if (!records.length) return c.json({ error: 'No category/subcategory rows found in the reference range' }, 422);
+    const { error } = await sb.from('issue_taxonomy_catalog').upsert(records, { onConflict: 'category_name,subcategory_name' });
+    if (error) throw error;
+    await sb.from('audit_logs').insert({ actor_id: actor.id, actor_name: actor.username, actor_role: actor.role, action: 'TAXONOMY_REFERENCE_IMPORT', scope: `Imported ${records.length} category/subcategory reference rows from tracker spreadsheet` });
+    return c.json({ ok: true, imported: records.length, categories: new Set(records.map((r) => r.category_name)).size, source: 'tracker_reference', routable: false });
+  } catch (error) {
+    console.error('Taxonomy reference import failed', error);
+    return c.json({ error: 'Taxonomy reference import failed; no changes were confirmed.' }, 502);
+  }
+});
+
 // Audited Bulk CSV Export Guardrail (PRD §8.5 — Explicitly blocks Agent role with 403)
 app.post('/api/exports/audit', async (c) => {
   const profile = c.get('profile');
@@ -281,14 +404,13 @@ async function flushOutboxQueue(env: Env, sb: SupabaseClient, filterTicketId?: s
           week: p.week || getIsoWeekDhaka(),
         };
 
-        let globalIssueId = `CB-${new Date().getDate().toString().padStart(2, '0')}-${(
-          new Date().getMonth() + 1
-        )
-          .toString()
-          .padStart(2, '0')}-${Math.floor(1000 + Math.random() * 8999)}`;
+        if (!env.GLOBAL_TRACKER_API_URL) {
+          throw new Error('Global Tracker API is not configured; issue was not delivered.');
+        }
+        let globalIssueId: string | null = null;
         let overflowWarning = false;
 
-        if (env.GLOBAL_TRACKER_API_URL) {
+        {
           const resp = await fetch(`${env.GLOBAL_TRACKER_API_URL.replace(/\/$/, '')}/api/escalations`, {
             method: 'POST',
             headers: {
@@ -304,9 +426,10 @@ async function flushOutboxQueue(env: Env, sb: SupabaseClient, filterTicketId?: s
           if (!resp.ok) {
             throw new Error(`Global API ${resp.status}: ${JSON.stringify(resJson)}`);
           }
-          if (typeof resJson.issue_id === 'string') {
-            globalIssueId = resJson.issue_id;
+          if (typeof resJson.issue_id !== 'string' || !resJson.issue_id.trim()) {
+            throw new Error('Global Tracker API returned no issue_id; delivery is unconfirmed.');
           }
+          globalIssueId = resJson.issue_id;
           if (String(JSON.stringify(resJson)).includes('grid limits')) {
             overflowWarning = true;
           }

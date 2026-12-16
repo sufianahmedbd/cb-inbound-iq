@@ -6,6 +6,8 @@ export interface Env {
   CRM_SUPABASE_URL: string;
   CRM_SUPABASE_ANON_KEY: string;
   CRM_SUPABASE_SERVICE_ROLE_KEY?: string;
+  /** Supavisor transaction-mode connection string (port 6543); Worker secret only. */
+  SUPABASE_POOLER_URL?: string;
   GLOBAL_TRACKER_API_URL?: string;
   GLOBAL_TRACKER_API_TOKEN?: string;
   GLOBAL_SUPABASE_URL?: string;

@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1",
-    "hono": "^4.7.4"
+    "hono": "^4.7.4",
+    "postgres": "^3.4.11"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.0.5",

@@ -37,6 +37,7 @@ export interface LiveWorkspaceBundle {
   callLogs: Array<Record<string, any>>;
   issues: Array<Record<string, any>>;
   globalFeed: Array<{ issueId: string; caller: string; kind: string; by: string; at: Date; text: string }>;
+  issueTaxonomyCatalog?: Array<Record<string, any>>;
 }
 
 const PRE_PASSWORDS: Record<string, string> = {
@@ -100,6 +101,7 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
     clRes,
     tktRes,
     evRes,
+    taxonomyRes,
   ] = await Promise.all([
     supabase.from('profiles').select('*').order('created_at', { ascending: true }),
     supabase.from('merchant_kam_directory').select('*').order('business_id', { ascending: true }),
@@ -112,9 +114,11 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
     supabase.from('call_logs').select('*').order('started_at', { ascending: false }).limit(200),
     supabase.from('crm_tickets').select('*').order('created_at', { ascending: false }).limit(200),
     supabase.from('crm_ticket_events').select('*').order('created_at', { ascending: true }).limit(500),
+    supabase.from('issue_taxonomy_catalog').select('*').order('category_name').order('subcategory_name'),
   ]);
 
   const out: Partial<LiveWorkspaceBundle> = {};
+  if (!taxonomyRes.error && taxonomyRes.data) out.issueTaxonomyCatalog = taxonomyRes.data;
 
   if (profRes.data && profRes.data.length > 0) {
     out.profiles = profRes.data.map((p: any) => ({
@@ -460,9 +464,10 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
     global_category: issue.gCat || null,
     global_subcategory: issue.gSub || null,
     global_issue_type: issue.gIssueType || null,
-    global_sync_status: issue.track === 'A' || issue.track === 'DUAL' ? 'PUSHED' : 'NOT_APPLICABLE',
+    global_sync_status: issue.pushBlocked ? 'FAILED' : issue.track === 'A' || issue.track === 'DUAL' ? 'PENDING' : 'NOT_APPLICABLE',
+    global_validation: issue.pushBlocked || null,
     global_ops_status: issue.track === 'A' || issue.track === 'DUAL' ? 'Open' : null,
-    sheet_sync_status: issue.track === 'B' || issue.track === 'DUAL' ? 'SYNCED' : 'NOT_APPLICABLE',
+    sheet_sync_status: issue.routeClass === 'internal' ? 'NOT_APPLICABLE' : issue.track === 'B' || issue.track === 'DUAL' ? 'PENDING' : 'NOT_APPLICABLE',
     crm_status: 'Raised',
     sla_hours: issue.slaHours || 2,
     sla_due_at: issue.dueAt ? issue.dueAt.toISOString() : null,
@@ -482,7 +487,7 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
   }
 
   // Enqueue in sync_outbox with idempotency_key for Cloudflare Worker Dual-Write
-  if (issue.track === 'A' || issue.track === 'DUAL') {
+  if (!issue.pushBlocked && (issue.track === 'A' || issue.track === 'DUAL')) {
     await supabase.from('sync_outbox').upsert(
       {
         idempotency_key: `${issue.id}:GLOBAL_API`,
@@ -504,7 +509,7 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
       { onConflict: 'idempotency_key' }
     );
   }
-  if (issue.track === 'B' || issue.track === 'DUAL') {
+  if ((issue.track === 'B' || issue.track === 'DUAL') && issue.routeClass !== 'internal') {
     await supabase.from('sync_outbox').upsert(
       {
         idempotency_key: `${issue.id}:STAKEHOLDER_SHEET`,
@@ -673,4 +678,40 @@ export async function adminManageUser(payload: Record<string, any>): Promise<{ o
     return { ok: false, error: json.error || `HTTP ${resp.status}` };
   }
   return { ok: true, user_id: json.user_id };
+}
+
+
+export async function saveIssueTaxonomyEntry(entry: Record<string, any>) {
+  const payload = {
+    category_name: String(entry.category_name || '').trim(),
+    subcategory_name: String(entry.subcategory_name || '').trim(),
+    lifecycle_status: entry.lifecycle_status === 'active' ? 'active' : 'draft',
+    route_class: entry.route_class || 'unconfigured',
+    resolution_rule: String(entry.resolution_rule || '').trim(),
+    when_to_select: String(entry.when_to_select || '').trim(),
+    priority: entry.priority || '',
+    sla_isd: String(entry.sla_isd || ''), sla_osd: String(entry.sla_osd || ''), sla_ctg: String(entry.sla_ctg || ''),
+    tracker_supported: Boolean(entry.tracker_supported),
+    source_reference: 'CRM Admin', created_by: entry.created_by || null, updated_at: new Date().toISOString(),
+  };
+  if (!payload.category_name || !payload.subcategory_name) throw new Error('Category and subcategory are required.');
+  const { error } = await supabase.from('issue_taxonomy_catalog').upsert(payload, { onConflict: 'category_name,subcategory_name' });
+  if (error) throw new Error(`Could not save issue taxonomy catalog entry: ${error.message}`);
+  const { error: auditError } = await supabase.from('audit_logs').insert({ actor_name: String(entry.actor_name || 'CRM Admin'), actor_role: 'Admin', action: payload.lifecycle_status === 'active' ? 'TAXONOMY_ACTIVATE' : 'TAXONOMY_DRAFT', scope: `${payload.category_name} > ${payload.subcategory_name} · ${payload.route_class}` });
+  if (auditError) console.warn('Taxonomy saved but audit event did not persist:', auditError.message);
+}
+
+export async function updateUserMenuAccess(userId: string, allowedTabs: string[] | null): Promise<{ ok: boolean; error?: string }> {
+  const resp = await callWorkerApi('/api/admin/user-menu-access', {
+    method: 'PUT', body: JSON.stringify({ user_id: userId, allowed_tabs: allowedTabs }),
+  });
+  const json = (await resp.json().catch(() => ({}))) as { error?: string };
+  return resp.ok ? { ok: true } : { ok: false, error: json.error || `HTTP ${resp.status}` };
+}
+
+export async function importIssueTaxonomyReference(): Promise<{ imported: number; categories: number }> {
+  const response = await callWorkerApi('/api/admin/taxonomy/import-reference', { method: 'POST', body: JSON.stringify({}) });
+  const json = await response.json().catch(() => ({})) as { error?: string; imported?: number; categories?: number };
+  if (!response.ok) throw new Error(json.error || `HTTP ${response.status}`);
+  return { imported: Number(json.imported || 0), categories: Number(json.categories || 0) };
 }

@@ -14,6 +14,9 @@ import {
   persistChurnWeights,
   logCsvExportAudit,
   adminManageUser,
+  updateUserMenuAccess,
+  saveIssueTaxonomyEntry,
+  importIssueTaxonomyReference,
 } from './liveSync';
 
 (function() {
@@ -111,7 +114,7 @@ import {
      5 ROLE DEFINITIONS, CENTERED SUB-TABS & EXPLICIT RBAC SCOPE
      (Agent, Call PIC [Person In Charge], Supervisor, Management, Admin)
      ======================================================================== */
-  const canActAsAgent = r => r === 'agent' || r === 'call_pic';
+  const canActAsAgent = r => r === 'agent' || r === 'call_pic' || r === 'supervisor';
   const canActAsSupervisor = r => r === 'supervisor' || r === 'call_pic';
   const ROLE_DISPLAY = { agent: 'Agent', call_pic: 'Call PIC', supervisor: 'Supervisor', management: 'Management', admin: 'Admin' };
 
@@ -146,10 +149,11 @@ import {
     supervisor: {
       label: 'Supervisor Floor Command',
       persona: 'Sazzad.Haider · Shift Supervisor',
-      scope: 'Team Scope · Audited Export',
+      scope: 'Cross-Team Oversight + Agent Call Actions · Audited Export',
       canExport: true,
-      desc: 'Team SLA watch, escalations, callback locks, QA audit & log-only live desk activity',
+      desc: 'Cross-team visibility, agent call logging, callback handling, SLA rescue, escalation & QA audit',
       tabs: [
+        { id: 'desk', icon: 'phone', label: 'Call Desk' },
         { id: 'sup_floor', icon: 'shield', label: 'Floor Command & SLA Watch' },
         { id: 'followups', icon: 'clipboard', label: 'All Team Issues', badge: 'open' },
         { id: 'calllogs', icon: 'search', label: 'Full Call Log & QA Audit', badge: 'logs' },
@@ -177,10 +181,23 @@ import {
       tabs: [
         { id: 'admin_kam', icon: 'users', label: 'Merchant KAM Master (5-Col)' },
         { id: 'admin_sheets', icon: 'table', label: '8-Sheet Registry & Overflow' },
-        { id: 'admin_rules', icon: 'compass', label: 'Taxonomy v4 & Role Access' }
+        { id: 'admin_rules', icon: 'compass', label: 'Taxonomy v4 & Role Access' },
+        { id: 'admin_taxonomy', icon: 'tag', label: 'Issue Category Catalog' }
       ]
     }
   };
+
+  function visibleMenuTabs(user = CURRENT_USER, viewRole = STATE.role) {
+    const roleTabs = ROLES[viewRole]?.tabs || [];
+    if (!user || user.role !== viewRole || !Array.isArray(user.allowedTabs)) return roleTabs;
+    const allowed = roleTabs.filter(tab => user.allowedTabs.includes(tab.id));
+    if (user.role === 'admin') {
+      ['admin_rules', 'admin_taxonomy'].forEach(id => {
+        if (!allowed.some(tab => tab.id === id)) { const requiredTab = roleTabs.find(tab => tab.id === id); if (requiredTab) allowed.push(requiredTab); }
+      });
+    }
+    return allowed.length ? allowed : roleTabs;
+  }
 
   /* ========================================================================
      PRE-PROVISIONED TEAM CREDENTIALS & IN-CRM USER DIRECTORY (PRD §8.6)
@@ -238,11 +255,11 @@ import {
   const TEAMS = [
     { key: 'Global Ops (Track A)', short: 'Global Ops', color: 'var(--t-global)', track: 'A', slaDesc: 'Global Zone SLA (1–10d)' },
     { key: 'Business Team (KAM)', short: 'KAM Team', color: 'var(--t-kam)', track: 'B', slaDesc: '30m (Fri 2h 30m)' },
-    { key: 'Tech & Product', short: 'Tech & Product', color: 'var(--t-tech)', track: 'B', slaDesc: '2 hours' },
-    { key: 'Accounts', short: 'Accounts', color: 'var(--t-acc)', track: 'B', slaDesc: '2h (Fri 4h)' },
+    { key: 'Tech & Product', short: 'Tech & Product', color: 'var(--t-tech)', track: 'A', slaDesc: '2 hours' },
+    { key: 'Accounts', short: 'Accounts', color: 'var(--t-acc)', track: 'A', slaDesc: '2h (Fri 4h)' },
     { key: 'Activation', short: 'Activation', color: 'var(--t-act)', track: 'B', slaDesc: 'Next working day 6:00 PM' },
     { key: 'Supply & Safety', short: 'Supply & Safety', color: 'var(--t-sup)', track: 'B', slaDesc: 'Next working day (Safety Immediate)' },
-    { key: 'Issue Resolution', short: 'Issue Resolution', color: 'var(--t-ir)', track: 'B', slaDesc: 'Same-day (6:00 PM)' }
+    { key: 'Issue Resolution', short: 'Issue Resolution', color: 'var(--t-ir)', track: 'A', slaDesc: 'Same-day (6:00 PM)' }
   ];
   const teamColor = k => (TEAMS.find(t => t.key === k) || {}).color || 'var(--ink-4)';
 
@@ -315,6 +332,7 @@ import {
   ];
 
   // Verbatim Global Issue Tracker Catalog (6_Global_Ref / category_master) with exact ISD/OSD/CTG SLA days
+  const ISSUE_TAXONOMY_CATALOG = [];
   const GLOBAL_CATALOG = {
     'Execution Request': [
       { sub: 'Order Cancellation Request', type: 'Urgent', sla: { ISD: 1, OSD: 1, CTG: 1 } },
@@ -443,15 +461,15 @@ import {
     { id: 'M30', code: 'M#30', name: 'Payment Method / Bank / MFS Change', users: ['Existing Merchant'], callType: 'Request', track: 'A', owner: 'Global Ops (Track A)', prio: 'P2', slaKind: 'global', parcelReq: false, gCat: 'Execution Request', gSubs: ['Payment Info Update'], themes: ['Change bank account','Update bKash / Nagad MFS','Payment hold verification','Other'], actions: ['Verified merchant identity & pushed MX','Submitted Payment Info Update request'] },
     { id: 'M32', code: 'M#32', name: 'Account Access / OTP / Password Reset', users: ['Existing Merchant','New Merchant'], callType: 'Request', track: 'A', owner: 'Global Ops (Track A)', prio: 'P2', slaKind: 'global', parcelReq: false, gCat: 'Execution Request', gSubs: ['Profile Password Update'], themes: ['OTP not received','Password reset needed','Merchant account locked','Other'], actions: ['Pushed Profile Password Update to MX','Verified registered mobile & guided login'] },
     { id: 'M36', code: 'M#36', name: 'Store Approval / Registration Assistance (E-05)', users: ['New Merchant','Potential Merchant'], callType: 'Request', track: 'A', owner: 'Global Ops (Track A)', prio: 'P2', slaKind: 'global', parcelReq: false, gCat: 'Execution Request', gSubs: ['Store Approval'], themes: ['Store approval pending >24h','New store KYC submission','Store info update needed','Other'], actions: ['Pushed Store Approval to Global MX','Checked KYC docs & flagged Activation if incomplete'], edge: 'E-05' },
-    { id: 'M29', code: 'M#29', name: 'Payment When / How / Statement Inquiry (E-06)', users: ['Existing Merchant','New Merchant'], callType: 'Inquiry', track: 'B', owner: 'Accounts', prio: 'P3', slaKind: 'hours', sla: 2, friBuf: true, parcelReq: false, themes: ['When will payout arrive?','Need weekly statement / invoice','BEFTN / MFS cycle question','Other'], actions: ['Shared payout cycle on call','Logged Accounts Sheet follow-up (2h SLA)'] },
-    { id: 'M31', code: 'M#31', name: 'System / App Bug (Portal, Bulk CSV, API — E-07)', users: ['Existing Merchant','New Merchant','Delivery Agent'], callType: 'Issue', track: 'B', owner: 'Tech & Product', prio: 'P2', slaKind: 'hours', sla: 2, friBuf: false, parcelReq: false, themes: ['Bulk CSV Bangla/UTF-8 error','Merchant portal login/500 error','API webhook failing','Tracking link broken','Other'], actions: ['Routed to Tech & Product Sheet (2h SLA)','Captured error screenshot & gave workaround'], edge: 'E-07' },
+    { id: 'M29', code: 'M#29', name: 'Payment When / How / Statement Inquiry (E-06)', users: ['Existing Merchant','New Merchant'], callType: 'Inquiry', track: 'B', owner: 'Accounts', prio: 'P3', slaKind: 'hours', sla: 2, friBuf: true, parcelReq: false, themes: ['When will payout arrive?','Need weekly statement / invoice','BEFTN / MFS cycle question','Other'], actions: ['Shared payout cycle on call','Logged Accounts issue in the Issue Escalation Tracker (2h SLA)'] },
+    { id: 'M31', code: 'M#31', name: 'System / App Bug (Portal, Bulk CSV, API — E-07)', users: ['Existing Merchant','New Merchant','Delivery Agent'], callType: 'Issue', track: 'B', owner: 'Tech & Product', prio: 'P2', slaKind: 'hours', sla: 2, friBuf: false, parcelReq: false, themes: ['Bulk CSV Bangla/UTF-8 error','Merchant portal login/500 error','API webhook failing','Tracking link broken','Other'], actions: ['Routed to the Issue Escalation Tracker with Tech & Product ownership (2h SLA)','Captured error screenshot & gave workaround'], edge: 'E-07' },
     { id: 'M33', code: 'M#33', name: 'Merchant Seeking KAM / Wants KAM Contact or Change', users: ['Existing Merchant','New Merchant'], callType: 'Request', track: 'B', owner: 'Business Team (KAM)', prio: 'P2', slaKind: 'hours', sla: 0.5, friBuf: true, parcelReq: false, themes: ['Wants KAM callback','Custom rate slab request','Requesting KAM change','Nobody contacted me','Other'], actions: ['Routed to Business Team (KAM) · 30m SLA','Promised KAM callback & gave reference'] },
     { id: 'M34', code: 'M#34', name: 'Complaint Against KAM (Unresponsive / Wrong Info)', users: ['Existing Merchant','New Merchant'], callType: 'Issue', track: 'B', owner: 'Business Team (KAM)', prio: 'P1', slaKind: 'hours', sla: 0.5, friBuf: true, parcelReq: false, themes: ['KAM not responding','Wrong rate/info given by KAM','No handover after KAM change','Other'], actions: ['Escalated to KAM Lead via Business Sheet (30m SLA)','Flagged urgent callback for merchant'] },
     { id: 'M37', code: 'M#37', name: 'New Merchant Onboarding / Activation / KYC Help', users: ['New Merchant','Potential Merchant'], callType: 'Request', track: 'B', owner: 'Activation', prio: 'P3', slaKind: 'next_wd_6pm', parcelReq: false, themes: ['How to create first parcel','KYC document verification','Onboarding training call','Other'], actions: ['Guided on call & routed to Activation Sheet','Scheduled onboarding call (Next WD 6:00 PM)'] },
     { id: 'M38', code: 'M#38', name: 'Potential Merchant Joining Lead (Pricing / Coverage)', users: ['Potential Merchant'], callType: 'Inquiry', track: 'B', owner: 'Activation', prio: 'P3', slaKind: 'next_wd_6pm', parcelReq: false, themes: ['Wants to join CarryBee','Bulk pricing / coverage query','Sales callback requested','Other'], actions: ['Qualified lead & routed to Activation Sheet','Shared ISD/OSD rate card & booked callback'] },
     { id: 'M42', code: 'M#42', name: 'Delivery Agent Payment / Deduction Dispute (E-10)', users: ['Delivery Agent'], callType: 'Issue', track: 'B', owner: 'Supply & Safety', prio: 'P2', slaKind: 'next_wd_6pm', parcelReq: false, themes: ['Commission delayed','Wrong COD deduction','Hub cash mismatch','Other'], actions: ['Logged DA ID & Disputed Amount in Supply Sheet','Routed to Supply & Finance reconciliation'], edge: 'E-10' },
     { id: 'M44', code: 'M#44', name: 'Safety / Security Incident (Robbery, Threat, Accident — E-09)', users: ['Delivery Agent','Existing Merchant','Customer'], callType: 'Issue', track: 'DUAL', owner: 'Supply & Safety', prio: 'P1', slaKind: 'immediate', parcelReq: false, gCat: 'Lost', gSubs: ['Hijacking/Robbery'], themes: ['Parcel snatched / robbery','Physical threat / assault','Road accident during delivery','Other'], actions: ['Immediate Security escalation (Supply Sheet G-09)','Triggered E-09 Dual-Push (Global Lost › Hijacking/Robbery)'], edge: 'E-09' },
-    { id: 'M35', code: 'M#35', name: 'Follow-Up on Open Ticket / SLA Escalation (E-11)', users: ['Existing Merchant','New Merchant','Customer'], callType: 'Inquiry', track: 'B', owner: 'Issue Resolution', prio: 'P1', slaKind: 'same_day_6pm', parcelReq: false, themes: ['Chasing unresolved ticket','SLA breached — needs urgent fix','Threatening churn over repeat issue','Other'], actions: ['Linked existing ticket (E-11) or escalated to Issue Resolution','Notified Shift Supervisor for same-day closure'] },
+    { id: 'M35', code: 'M#35', name: 'Follow-Up on Open Ticket / SLA Escalation (E-11)', users: ['Existing Merchant','New Merchant','Customer'], callType: 'Inquiry', track: 'B', owner: 'Issue Resolution', prio: 'P1', slaKind: 'same_day_6pm', parcelReq: false, themes: ['Chasing unresolved ticket','SLA breached — needs urgent fix','Threatening churn over repeat issue','Other'], actions: ['Linked existing ticket (E-11) or escalated through the Issue Escalation Tracker to Issue Resolution','Notified Shift Supervisor for same-day closure'] },
     { id: 'M47', code: 'M#47', name: 'Merchant-Side Wrong/Defective Product — Redirect (E-08)', users: ['Customer'], callType: 'Inquiry', track: 'NONE', owner: 'Log Only — Redirect to Merchant', prio: 'P4', slaKind: 'none', parcelReq: false, themes: ['Wrong item / size inside sealed box','Defective product refund from merchant','Other'], actions: ['Explained CarryBee courier role & gave merchant contact','Logged Redirect to Merchant (G-13 · Zero Ops push)'], edge: 'E-08' },
     { id: 'M03', code: 'M#03', name: 'Parcel / Order Status & Rate Inquiry (FCR)', users: ['Existing Merchant','New Merchant','Potential Merchant','Customer','Delivery Agent'], callType: 'Inquiry', track: 'NONE', owner: 'Log Only — Resolved on Call', prio: 'P4', slaKind: 'none', parcelReq: false, themes: ['Where is my parcel? (Status OK)','Rate card / coverage area inquiry','Holiday / cutoff hours inquiry','Other'], actions: ['Resolved directly on call (FCR)','Shared live tracking / rate card — no ticket needed'] },
     { id: 'M49', code: 'M#49', name: 'Non-Service / Silent / Wrong Vertical / Abandoned (E-13)', users: ['Existing Merchant','New Merchant','Potential Merchant','Customer','Delivery Agent'], callType: 'None', track: 'NONE', owner: 'Log Only — No Ticket (None)', prio: 'P4', slaKind: 'none', parcelReq: false, themes: ['Silent / blank line','Wrong vertical (Food/Ride)','Wrong number / abandoned','Other'], actions: ['Transferred / closed with None (E-13)','Saved as Log-Only — zero ticket created'], edge: 'E-13' }
@@ -739,6 +757,8 @@ import {
       unverifiedType: false, // E-02
       callType: '',
       reasonId: '',
+      issueCategory: '',
+      issueSubcategory: '',
       theme: '',
       actionTaken: '',
       consignment: '',
@@ -848,6 +868,11 @@ import {
     showToast._t = setTimeout(() => { el.hidden = true; }, 3600);
   }
 
+  window.addEventListener('inboundiq:persistence-error', event => {
+    const detail = event.detail || {};
+    showToast(`${detail.operation || 'Save'} failed: ${detail.message || 'database error'}`);
+  });
+
   /* ========================================================================
      PRD v3.2 PRODUCTION REFINEMENTS:
      1) AUTO-SAVED LOCALSTORAGE DRAFT (NO PHONE NORMALIZATION)
@@ -865,10 +890,11 @@ import {
       const c = STATE.call;
       const snap = {
         direction: c.direction, outcome: c.outcome, phone: c.phone, callerType: c.callerType,
-        callType: c.callType, reasonId: c.reasonId, theme: c.theme, actionTaken: c.actionTaken,
+        callType: c.callType, reasonId: c.reasonId, issueCategory: c.issueCategory, issueSubcategory: c.issueSubcategory,
+        theme: c.theme, actionTaken: c.actionTaken,
         sentiment: c.sentiment, note: c.note, consignment: c.consignment, savedAt: Date.now()
       };
-      if (c.phone || c.note || c.reasonId) localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(snap));
+      if (c.phone || c.note || c.reasonId || c.issueCategory) localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(snap));
     } catch (e) {}
   }
 
@@ -881,11 +907,12 @@ import {
       const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
       if (!raw) return false;
       const d = JSON.parse(raw);
-      if (!d || (!d.phone && !d.note && !d.reasonId)) return false;
+      if (!d || (!d.phone && !d.note && !d.reasonId && !d.issueCategory)) return false;
       Object.assign(STATE.call, {
         direction: d.direction || 'Incoming', outcome: d.outcome || 'connected',
         phone: d.phone || '', callerType: d.callerType || '', callType: d.callType || '',
-        reasonId: d.reasonId || '', theme: d.theme || '', actionTaken: d.actionTaken || '',
+        reasonId: d.reasonId || '', issueCategory: d.issueCategory || '', issueSubcategory: d.issueSubcategory || '',
+        theme: d.theme || '', actionTaken: d.actionTaken || '',
         sentiment: d.sentiment || 'Neutral', note: d.note || '', consignment: d.consignment || ''
       });
       if (d.phone) lookupPhone(d.phone);
@@ -966,7 +993,7 @@ import {
     CURRENT_USER = user;
     CURRENT_AGENT = user.username;
     STATE.role = user.role;
-    STATE.tab = ROLES[user.role].tabs[0].id;
+    STATE.tab = visibleMenuTabs(user, user.role)[0].id;
     try { sessionStorage.setItem(SESSION_STORAGE_KEY, user.id); } catch (e) {}
 
     document.getElementById('authError').hidden = true;
@@ -978,6 +1005,10 @@ import {
     // Strict RBAC enforcement in header: Only Admin can preview other role views; non-Admins are locked to their role
     const rs = document.getElementById('roleSwitcher');
     const lrp = document.getElementById('lockedRolePill');
+    const dbLivePill = document.getElementById('dbLivePill');
+    const roleContext = document.getElementById('roleContext');
+    dbLivePill.hidden = user.role !== 'admin';
+    roleContext.hidden = user.role !== 'admin';
     if (user.role === 'admin') {
       rs.hidden = false;
       lrp.hidden = true;
@@ -1007,7 +1038,12 @@ import {
         USERS = bundle.profiles.map(p => ({
           ...p,
           password: localPassMap.get(p.email.toLowerCase()) || p.password || '••••••••••••',
+          allowedTabs: Array.isArray(p.allowedTabs) ? p.allowedTabs : null,
         }));
+        if (CURRENT_USER) {
+          const refreshedUser = USERS.find(u => u.id === CURRENT_USER.id || u.email.toLowerCase() === CURRENT_USER.email.toLowerCase());
+          if (refreshedUser) CURRENT_USER = refreshedUser;
+        }
       }
       if (bundle.kamDirectory && bundle.kamDirectory.length > 0) {
         KAM_DIRECTORY.splice(0, KAM_DIRECTORY.length, ...bundle.kamDirectory);
@@ -1043,6 +1079,7 @@ import {
           STATE.selectedIssueId = ISSUES[0].id;
         }
       }
+      if (bundle.issueTaxonomyCatalog) ISSUE_TAXONOMY_CATALOG.splice(0, ISSUE_TAXONOMY_CATALOG.length, ...bundle.issueTaxonomyCatalog);
       if (bundle.globalFeed && bundle.globalFeed.length > 0) {
         GLOBAL_FEED.splice(0, GLOBAL_FEED.length, ...bundle.globalFeed);
       }
@@ -1206,6 +1243,7 @@ import {
 
   function renderSubNav() {
     const roleDef = ROLES[STATE.role];
+    const roleTabs = visibleMenuTabs(CURRENT_USER, STATE.role);
     const openN = ISSUES.filter(t => t.status !== 'Closed').length;
     const cbN = pendingCallbacks().length;
     const notTickN = CALL_LOGS.filter(l => !l.ticketId).length;
@@ -1214,7 +1252,7 @@ import {
       : ISSUES.filter(t => t.status !== 'Closed' && (t.reminderAt || t.awaitingConfirm)).length + cbN;
 
     const tabsEl = document.getElementById('subTabs');
-    tabsEl.innerHTML = roleDef.tabs.map(t => {
+    tabsEl.innerHTML = roleTabs.map(t => {
       let badge = '';
       if (t.badge === 'follow') badge = `<span class="nbadge">${openN + cbN}</span>`;
       else if (t.badge === 'open') badge = `<span class="nbadge">${openN}</span>`;
@@ -1237,19 +1275,30 @@ import {
   }
 
   function render() {
-    document.getElementById('liveClock').textContent = fmtTimeAMPM(nowDyn());
-    renderSubNav();
-    if (STATE.tab === 'desk') renderCallDesk();
-    else if (STATE.tab === 'followups') renderFollowUpBoard();
-    else if (STATE.tab === 'calllogs') renderCallLogs();
-    else if (STATE.tab === 'stream') renderActivityStream();
-    else if (STATE.tab === 'sup_floor') renderSupervisorFloor();
-    else if (STATE.tab === 'mgmt_bi') renderMgmtBI();
-    else if (STATE.tab === 'mgmt_health') renderMgmtHealth();
-    else if (STATE.tab === 'mgmt_team') renderMgmtTeam();
-    else if (STATE.tab === 'admin_kam') renderAdminKAM();
-    else if (STATE.tab === 'admin_sheets') renderAdminSheets();
-    else if (STATE.tab === 'admin_rules') renderAdminRules();
+    const appEl = document.getElementById('app');
+    try {
+      document.getElementById('liveClock').textContent = fmtTimeAMPM(nowDyn());
+      const visibleTabs = visibleMenuTabs(CURRENT_USER, STATE.role);
+      if (visibleTabs.length && !visibleTabs.some(tab => tab.id === STATE.tab)) STATE.tab = visibleTabs[0].id;
+      renderSubNav();
+      if (STATE.tab === 'desk') renderCallDesk();
+      else if (STATE.tab === 'followups') renderFollowUpBoard();
+      else if (STATE.tab === 'calllogs') renderCallLogs();
+      else if (STATE.tab === 'stream') renderActivityStream();
+      else if (STATE.tab === 'sup_floor') renderSupervisorFloor();
+      else if (STATE.tab === 'mgmt_bi') renderMgmtBI();
+      else if (STATE.tab === 'mgmt_health') renderMgmtHealth();
+      else if (STATE.tab === 'mgmt_team') renderMgmtTeam();
+      else if (STATE.tab === 'admin_kam') renderAdminKAM();
+      else if (STATE.tab === 'admin_sheets') renderAdminSheets();
+      else if (STATE.tab === 'admin_rules') renderAdminRules();
+      else if (STATE.tab === 'admin_taxonomy') renderAdminTaxonomy();
+    } catch (error) {
+      console.error('InboundIQ view render failed', error);
+      const message = error instanceof Error ? error.message : String(error);
+      appEl.innerHTML = `<section class="dc s12" role="alert"><h2>Could not load this view</h2><p>The ${esc(STATE.tab)} screen hit an error while rendering.</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(message)}</pre><button type="button" class="btn" id="retryViewRender">Retry</button></section>`;
+      document.getElementById('retryViewRender')?.addEventListener('click', render);
+    }
   }
 
   /* ========================================================================
@@ -1286,12 +1335,90 @@ import {
     }
   }
 
+  function isConsignmentId(value) {
+    return /^(?:CB[0-9]{6,12}|[FER][A-Z0-9]{10})$/.test(String(value || '').trim().toUpperCase());
+  }
+
+  function suggestZoneForHub(hub) {
+    if (/agrabad|chatt?ogram|ctg/i.test(hub || '')) return 'CTG';
+    if (/bogura|sylhet/i.test(hub || '')) return 'OSD';
+    return 'ISD';
+  }
+
+  function pullHiveParcel() {
+    const c = STATE.call;
+    const requestedId = (c.consignment || '').trim().toUpperCase();
+    if (!isConsignmentId(requestedId)) {
+      showToast('Enter a valid consignment ID first.');
+      return;
+    }
+    c.parcelLoading = true;
+    renderCallDesk(true);
+    const requestId = crypto.randomUUID();
+    const timeout = window.setTimeout(() => {
+      window.removeEventListener('message', receive);
+      if (STATE.call.consignment === requestedId) {
+        STATE.call.parcelLoading = false;
+        renderCallDesk(true);
+        showToast('No extension response. Install/enable the InboundIQ browser extension, then capture the order in Hive.');
+      }
+    }, 2500);
+    function receive(event) {
+      if (event.source !== window || event.data?.source !== 'inboundiq-extension' || event.data?.type !== 'HIVE_PARCEL_RESULT' || event.data?.requestId !== requestId) return;
+      window.clearTimeout(timeout);
+      window.removeEventListener('message', receive);
+      if (STATE.call.consignment !== requestedId) return;
+      const snapshot = event.data.payload;
+      STATE.call.parcelLoading = false;
+      if (!snapshot || snapshot.consignment_id?.toUpperCase() !== requestedId) {
+        renderCallDesk(true);
+        showToast(snapshot ? `Hive has ${snapshot.consignment_id}, not ${requestedId}. Capture the matching order first.` : 'No Hive order saved in this browser yet.');
+        return;
+      }
+      const amount = Number(String(snapshot.parcel_amount || '').replace(/[^\d.]/g, '')) || 0;
+      const currentHub = snapshot.current_hub || '';
+      const zone = suggestZoneForHub(snapshot.lmh_hub || currentHub || snapshot.pickup_hub || '');
+      STATE.call.parcel = {
+        id: requestedId,
+        created_ago: snapshot.created_ago || '',
+        created_at: snapshot.created_at || '',
+        business_name: snapshot.business_name || '',
+        business_id: snapshot.business_id || '',
+        business_owner_number: snapshot.business_owner_number || '',
+        customer_name: snapshot.customer_name || '',
+        customer_number: snapshot.customer_number || '',
+        customer_address: snapshot.customer_address || '',
+        delivery_attempt_count: snapshot.delivery_attempt_count || '',
+        current_parcel_status: snapshot.current_parcel_status || '',
+        pickup_hub: snapshot.pickup_hub || '',
+        current_hub: currentHub,
+        lmh_hub: snapshot.lmh_hub || '',
+        parcel_amount: snapshot.parcel_amount || '',
+        cod_amount: snapshot.cod_amount || '',
+        // Internal aliases derive from the approved fields only for existing CRM routing.
+        status: snapshot.current_parcel_status || 'Status not shown',
+        hub: currentHub || 'Not shown',
+        zone,
+        merchant: snapshot.business_name || '',
+        cod: amount,
+        dest: snapshot.customer_address || ''
+      };
+      if (!c.trkEdited.hub) c.trkHub = snapshot.lmh_hub || currentHub || snapshot.pickup_hub || '';
+      // Leave Zone unselected so the agent chooses ISD/OSD/CTG using the LMH-based suggestion.
+      if (!c.trkEdited.zone) c.trkZone = '';
+      renderCallDesk(true);
+      showToast(`Pulled ${requestedId} from Hive order captured in this browser.`);
+    }
+    window.addEventListener('message', receive);
+    window.postMessage({ source: 'inboundiq-crm', type: 'GET_HIVE_PARCEL', requestId }, location.origin);
+  }
+
   function triggerParcelLookup(rawId) {
     const clean = rawId.trim().toUpperCase();
     const c = STATE.call;
     c.consignment = clean;
     c.parcel = null;
-    if (!/^CB\d{6,12}$/.test(clean)) { c.parcelLoading = false; renderCallDesk(true); return; }
+    if (!isConsignmentId(clean)) { c.parcelLoading = false; renderCallDesk(true); return; }
     c.parcelLoading = true;
     renderCallDesk(true);
     setTimeout(() => {
@@ -1299,29 +1426,52 @@ import {
       c.parcelLoading = false;
       if (PARCEL_MASTER[clean]) {
         c.parcel = JSON.parse(JSON.stringify(PARCEL_MASTER[clean]));
+        if (!c.trkEdited.hub) c.trkHub = c.parcel.hub;
+        if (!c.trkEdited.zone) c.trkZone = c.parcel.zone;
+        renderCallDesk(true);
+        showToast(`Loaded demo parcel ${clean}. Use Pull from Hive for live order details.`);
       } else {
-        const pickHub = HUBS[clean.charCodeAt(clean.length - 1) % HUBS.length];
-        const pickZone = pickHub.includes('Agrabad') ? 'CTG' : (pickHub.includes('Bogura') || pickHub.includes('Sylhet')) ? 'OSD' : 'ISD';
-        c.parcel = {
-          id: clean, status: 'In Transit', hub: pickHub, zone: pickZone,
-          rider: 'Ariful Islam', riderPhone: '01712-908811',
-          merchant: c.merchant ? c.merchant.bizName : 'CarryBee Partner Store',
-          cod: 1250, dest: pickHub.replace(' Hub', ''), lastScan: minsAgo(240),
-          scans: [
-            { at: minsAgo(880), text: 'Picked up from merchant' },
-            { at: minsAgo(480), text: 'Dispatched from Central Sorting Hub' },
-            { at: minsAgo(240), text: `Received at ${pickHub}` }
-          ]
-        };
+        c.parcel = null;
+        renderCallDesk(true);
+        showToast(`No demo data for ${clean}. Capture this order in Hive, then choose Pull from Hive.`);
       }
-      if (!c.trkEdited.hub) c.trkHub = c.parcel.hub;
-      if (!c.trkEdited.zone) c.trkZone = c.parcel.zone;
-      renderCallDesk(true);
-      showToast(`Chrome Extension pulled ${clean}: ${c.parcel.hub} (${c.parcel.zone})`);
     }, 340);
   }
 
   function selectedReason() { return TAXONOMY.find(r => r.id === STATE.call.reasonId) || null; }
+  function selectedCatalogEntry() {
+    const c = STATE.call;
+    return ISSUE_TAXONOMY_CATALOG.find(entry => entry.lifecycle_status === 'active' && entry.category_name === c.issueCategory && entry.subcategory_name === c.issueSubcategory) || null;
+  }
+
+  function routeFromCatalog(entry) {
+    const c = STATE.call;
+    const resolution = String(entry.resolution_rule || '').trim().toLowerCase();
+    const route = String(entry.routing_value || '').trim();
+    const zoneKey = String(c.trkZone || (c.parcel ? c.parcel.zone : 'ISD')).toUpperCase();
+    const slaDays = Number(entry[`sla_${zoneKey.toLowerCase()}`] || entry.sla_isd || 0);
+    const due = slaDays > 0 ? new Date(nowDyn().getTime() + slaDays * 86400000) : null;
+    const base = { due, slaText: slaDays > 0 ? `${slaDays}d ${zoneKey} SLA` : 'SLA not configured', rawOwner: route };
+    if (resolution.includes('on call resolve')) return { ...base, track: 'NONE', owner: 'Resolved on Call · Log Only', color: 'var(--good)', why: 'Resolution is On Call Resolve; keep this as an Inbound call log unless an Admin rule forces a route.' };
+    if (entry.route_class === 'log_only' || !route || route === '-') return { ...base, track: 'NONE', owner: 'Log Only', color: 'var(--ink-3)', due: null, slaText: 'Log Only', why: 'The sheet specifies no destination; retain as an Inbound call log.' };
+    if (entry.route_class === 'tracker') return { ...base, track: 'A', owner: `Issue Escalation Tracker · ${route}`, color: 'var(--t-global)', pushBlocked: entry.tracker_supported ? null : 'destination_unsupported', why: entry.tracker_supported ? `Route to Global Issue Tracker · ${route}.` : `Destination is Global Issue Tracker · ${route}, but this destination is not yet verified as push-supported; keep the ticket blocked, never report it as pushed.` };
+    if (['business_sheet','supply_sheet','activation_sheet'].includes(entry.route_class)) return { ...base, track: 'B', destinationClass: entry.route_class, owner: route, color: teamColor(route), why: `Route to the Inbound-owned ${route} response sheet.` };
+    if (entry.route_class === 'internal') return { ...base, track: 'B', destinationClass: 'internal', owner: 'Inbound Internal', color: 'var(--t-kam)', why: 'Route to the supervisor-owned Inbound Internal queue.' };
+    return { ...base, track: 'A', owner: 'Admin Routing Review', color: 'var(--warn)', pushBlocked: 'route_unconfigured', why: `Route value “${route}” is not mapped; blocked for Admin review.` };
+  }
+
+  function isStakeholderSheetOwner(owner) {
+    const normalized = String(owner || '').toLowerCase();
+    return normalized.includes('business team') || normalized.includes('activation') || normalized.includes('supply');
+  }
+
+  function hasTrackerPair(c, r) {
+    const category = c.overrideEnabled ? (c.trkGCat || (r && r.gCat)) : (r && r.gCat);
+    if (!category || !GLOBAL_CATALOG[category]) return false;
+    const validSubs = GLOBAL_CATALOG[category].map(item => item.sub);
+    const sub = c.overrideEnabled ? (c.trkGSub || (r && r.gSubs && r.gSubs[0])) : (r && r.gSubs && r.gSubs[0]);
+    return Boolean(sub && validSubs.includes(sub) && (!r || !r.gCat || r.gCat === category));
+  }
 
   function effectiveGlobalPair(c, r) {
     const gCat = c.trkGCat || (r && r.gCat) || 'Execution Request';
@@ -1341,23 +1491,31 @@ import {
     if (c.outcome === 'no_answer') return { track: 'LOG', owner: 'Call Log (No Answer)', color: 'var(--ink-3)', due: null, slaText: 'Log Only', why: '1-click log of unanswered attempt. Ready immediately for next call.' };
     if (c.callType === 'None') return { track: 'NONE', owner: 'Log Only — No Ticket (Call Type: None)', color: 'var(--ink-3)', due: null, slaText: 'None', why: 'Call Type = None (Silent / Dropped / Wrong Vertical E-13). Saved strictly as Log-Only with zero tickets.' };
 
+    const catalogEntry = selectedCatalogEntry();
+    if (catalogEntry) return routeFromCatalog(catalogEntry);
     const r = selectedReason();
     if (!r) return null;
 
     // E-14 Manual Routing Override
     if (c.overrideEnabled && c.overrideOwner) {
       const isGlob = c.overrideOwner === 'Global Ops (Track A)';
+      const isSheet = !isGlob && isStakeholderSheetOwner(c.overrideOwner);
+      const trackerRoute = isGlob || !isSheet;
       const z = c.trkZone || (c.parcel ? c.parcel.zone : 'ISD');
       const gp = effectiveGlobalPair(c, r);
       const due = isGlob ? new Date(nowDyn().getTime() + (gp.slaByZone[z] || 2) * 86400000) : sameDay6PM(nowDyn());
+      const pushBlocked = trackerRoute && !hasTrackerPair(c, r);
       return {
-        track: isGlob ? 'A' : 'B',
-        owner: c.overrideOwner + ' (E-14 Override)',
-        rawOwner: c.overrideOwner,
+        track: trackerRoute ? 'A' : 'B',
+        pushBlocked: pushBlocked ? 'category_unmapped' : null,
+        owner: isGlob ? 'Global Ops (Track A · MX Override)' : isSheet ? `${c.overrideOwner} (E-14 Override)` : `${c.overrideOwner} (Tracker · E-14 Override)`,
+        rawOwner: isGlob ? 'Global Ops (Track A)' : c.overrideOwner,
         color: teamColor(c.overrideOwner),
         due,
         slaText: isGlob ? `${gp.slaByZone[z]}d ${z} Global SLA` : (TEAMS.find(t => t.key === c.overrideOwner) || {}).slaDesc || 'Same-day 6:00 PM',
-        why: `E-14 Manual Override active (logged to QA audit): redirected from default ${r.owner} → ${c.overrideOwner}.`
+        why: pushBlocked
+          ? `E-14 retained the Tracker route, but this category has no verified Tracker mapping. Not sent: category_unmapped.`
+          : `E-14 Manual Override active (logged to QA audit): redirected from default ${r.owner} → ${c.overrideOwner}. ${trackerRoute ? 'Tracker is the destination.' : 'Stakeholder sheet is the destination.'}`
       };
     }
 
@@ -1399,9 +1557,21 @@ import {
       slaText = h < 1 ? `${Math.round(h * 60)}m SLA` : (h % 1 ? `${Math.floor(h)}h ${Math.round((h % 1) * 60)}m SLA` : `${h}h SLA`);
       if (STATE.fridayBuffer && r.friBuf) slaText += ' (+2h Fri)';
     }
+    if (isStakeholderSheetOwner(r.owner)) {
+      return {
+        track: 'B', owner: r.owner + kamSuffix, rawOwner: r.owner, color: teamColor(r.owner), due, slaText,
+        why: `Stakeholder-sheet exception: ${r.owner} is one of the approved Google Sheets destinations (Business, Activation, or Supply).`
+      };
+    }
+
+    const pushBlocked = !hasTrackerPair(c, r);
     return {
-      track: 'B', owner: r.owner + kamSuffix, rawOwner: r.owner, color: teamColor(r.owner), due, slaText,
-      why: `Dual-writes to ${r.owner} Individual Google Sheet (Primary) + Master Stakeholder Fallback Hub (All_Issues_Fallback).`
+      track: 'A', pushBlocked: pushBlocked ? 'category_unmapped' : null,
+      owner: `Issue Escalation Tracker${r.owner ? ` · ${r.owner}` : ''}`,
+      rawOwner: r.owner || 'Issue Escalation Tracker', color: 'var(--t-global)', due, slaText,
+      why: pushBlocked
+        ? `Tracker is the default destination. This taxonomy reason has no verified Tracker category/sub-category pair, so it is recorded as blocked and will not be sent until Admin maps it.`
+        : `Tracker is the default destination for escalatable issues outside the approved Business, Activation, and Supply sheet routes. ${r.owner} remains the operational owner.`
     };
   }
 
@@ -1643,11 +1813,20 @@ import {
     const callerTickets = digits.length >= 10 ? ISSUES.filter(t => t.phone.replace(/\D/g, '') === digits) : [];
     const callerCalls = digits.length >= 10 ? CALL_LOGS.filter(l => l.phone.replace(/\D/g, '') === digits).slice(0, 3) : [];
     const r = selectedReason();
+    const activeIssueCatalog = ISSUE_TAXONOMY_CATALOG.filter(entry => entry.lifecycle_status === 'active');
+    const issueCategories = [...new Set(activeIssueCatalog.map(entry => entry.category_name).filter(Boolean))].sort((a,b) => a.localeCompare(b));
+    const issueSubs = activeIssueCatalog.filter(entry => entry.category_name === c.issueCategory).sort((a,b) => a.subcategory_name.localeCompare(b.subcategory_name));
+    const selectedIssueEntry = issueSubs.find(entry => entry.subcategory_name === c.issueSubcategory);
     const rt = computeRouting();
     const isFast = c.outcome === 'dropped' || c.outcome === 'callback' || c.outcome === 'no_answer' || c.callType === 'None';
     const quickReasons = TAXONOMY.filter(x => (!c.callerType || x.users.includes(c.callerType)) && (!c.callType || x.callType === c.callType)).slice(0, 6);
     const pHint = parcelDiscrepancyHint(c.parcel, c.note, r);
     const gp = r ? effectiveGlobalPair(c, r) : null;
+    const hiveHubSuggestions = c.parcel ? [c.parcel.lmh_hub, c.parcel.current_hub, c.parcel.pickup_hub].filter(Boolean) : [];
+    const concernHubOptions = [...new Set([...hiveHubSuggestions, ...HUBS])];
+    const selectedConcernHub = c.trkHub || hiveHubSuggestions[0] || (c.parcel && c.parcel.hub) || HUBS[0];
+    const zoneSuggestionHub = selectedConcernHub || (c.parcel && (c.parcel.lmh_hub || c.parcel.current_hub || c.parcel.pickup_hub));
+    const suggestedConcernZone = zoneSuggestionHub ? suggestZoneForHub(zoneSuggestionHub) : '';
 
     // PRD v3.2 Validation Guards:
     // - 1-click fast save for Dropped / Callback / No Answer / Call Type = None
@@ -1707,33 +1886,38 @@ import {
         <input type="tel" class="phone-input" id="phoneInput" value="${esc(c.phone)}" placeholder="Enter IP Phone #" autocomplete="off">
         ${!c.startedAt ? `<button type="button" class="btn live sm" id="manualStartBtn">▶ Start Timer</button>` : ''}
 
-        <div class="preset-row">
-          <span>Test Caller:</span>
-          <button type="button" class="pchip" data-preset="01711223344">KAM Merchant</button>
-          <button type="button" class="pchip" data-preset="01722889900">Non-KAM (Fallback)</button>
-          <button type="button" class="pchip" data-preset="01915667788">New Merchant (0 trips)</button>
-          <button type="button" class="pchip" data-preset="01614778899">Churn / Reopened</button>
-          <button type="button" class="pchip" data-preset="01311998877">Customer</button>
-          <button type="button" class="pchip" data-preset="01555112233">Delivery Agent</button>
-        </div>
+        ${CURRENT_USER?.role === 'admin' ? `
+          <div class="preset-row">
+            <span>Test Caller:</span>
+            <button type="button" class="pchip" data-preset="01711223344">KAM Merchant</button>
+            <button type="button" class="pchip" data-preset="01722889900">Non-KAM (Fallback)</button>
+            <button type="button" class="pchip" data-preset="01915667788">New Merchant (0 trips)</button>
+            <button type="button" class="pchip" data-preset="01614778899">Churn / Reopened</button>
+            <button type="button" class="pchip" data-preset="01311998877">Customer</button>
+            <button type="button" class="pchip" data-preset="01555112233">Delivery Agent</button>
+          </div>
+        ` : ''}
       </div>
 
       ${cbs.length ? `
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 14px;background:var(--warn-soft);border:1px solid var(--warn-border);border-radius:10px;margin-bottom:14px;font-size:12.5px">
-          <b style="color:var(--warn)">${ic('calendar')} ${cbs.length} Pending Callback${cbs.length === 1 ? '' : 's'} in Queue:</b>
-          ${cbs.slice(0, 3).map(cb => `
-            <button type="button" class="btn xs" data-start-cb="${cb.id}">
-              ${ic('phone-out', 'sm')} Call ${esc(cb.callerName)} (${cb.callbackAt <= nowDyn() ? 'OVERDUE ' : ''}${fmtTimeAMPM(cb.callbackAt)})
-            </button>
-          `).join('')}
-        </div>
+        <details class="pending-callbacks-toggle">
+          <summary>${ic('calendar', 'sm')} ${cbs.length} Pending Callback${cbs.length === 1 ? '' : 's'} in Queue <span>Open to view quick-call buttons</span></summary>
+          <div class="pending-callbacks-content">
+            ${cbs.slice(0, 3).map(cb => `
+              <button type="button" class="btn xs" data-start-cb="${cb.id}">
+                ${ic('phone-out', 'sm')} Call ${esc(cb.callerName)} (${cb.callbackAt <= nowDyn() ? 'OVERDUE ' : ''}${fmtTimeAMPM(cb.callbackAt)})
+              </button>
+            `).join('')}
+          </div>
+        </details>
       ` : ''}
 
       <div class="live-grid">
         <!-- LEFT: Strict 5-Col Merchant KAM Master Lookup + E-04 completed_trips + 7-Day Repeat Guard -->
         <aside class="panel sticky">
-          <div class="panel-pad">
-            <div class="eyebrow" style="margin-bottom:10px">Caller &amp; 5-Col KAM Master Lookup</div>
+          <details class="desk-disclosure">
+            <summary>Caller &amp; 5-Col KAM Master Lookup <span>Open to view caller data and repeat guard</span></summary>
+            <div class="panel-pad">
             ${c.merchant ? `
               <div class="caller-head">
                 <div class="avatar ${c.merchantInKamMaster ? 'kam' : ''}">${esc(c.merchant.bizName[0])}</div>
@@ -1794,7 +1978,8 @@ import {
                 `).join('')}
               </div>
             ` : ''}
-          </div>
+            </div>
+          </details>
         </aside>
 
         <!-- CENTER: Outcome-Driven 5-Click Taxonomy v4 Entry -->
@@ -1873,7 +2058,28 @@ import {
               </div>
             </div>
 
-            <!-- Step 3: Exact 4 Call Types (Issue / Request / Inquiry / None) + Contact Reason + Cascading Theme & Action Taken -->
+            <!-- Issue taxonomy and caller guidance from the operational Tracker reference catalog -->
+            <div class="fsec">
+              <div class="fsec-head"><span class="eyebrow">Issue classification</span><span class="muted" style="font-size:11.5px">Select the closest matching issue</span></div>
+              <div class="cols2">
+                <label class="field"><span>Issue Category</span>
+                  <select id="issueCategorySelect"><option value="">Choose issue...</option>${issueCategories.map(name => `<option value="${esc(name)}" ${c.issueCategory===name?'selected':''}>${esc(name)}</option>`).join('')}</select>
+                </label>
+                <label class="field"><span>Sub Issue Category</span>
+                  <select id="issueSubcategorySelect" ${c.issueCategory?'':'disabled'}><option value="">Choose sub issue...</option>${issueSubs.map(entry => `<option value="${esc(entry.subcategory_name)}" ${c.issueSubcategory===entry.subcategory_name?'selected':''}>${esc(entry.subcategory_name)}</option>`).join('')}</select>
+                </label>
+              </div>
+              ${selectedIssueEntry ? `<div class="edge-box" style="margin-top:10px">
+                ${selectedIssueEntry.when_to_select ? `<div><b>When to Select this Sub Category</b><p style="margin:4px 0 8px">${esc(selectedIssueEntry.when_to_select)}</p></div>` : ''}
+                <div class="cols2" style="font-size:12px">
+                  <div><b>Responsible End:</b> ${esc(selectedIssueEntry.responsible_end || '—')}</div><div><b>Accountable End:</b> ${esc(selectedIssueEntry.accountable_end || '—')}</div>
+                  <div><b>Priority:</b> ${esc(selectedIssueEntry.priority || '—')}</div><div><b>SLA (ISD / OSD / CTG):</b> ${esc(selectedIssueEntry.sla_isd || '—')} / ${esc(selectedIssueEntry.sla_osd || '—')} / ${esc(selectedIssueEntry.sla_ctg || '—')}</div>
+                </div>
+                <div style="margin-top:8px"><b>Resolution</b><p style="margin:4px 0 0">${esc(selectedIssueEntry.resolution_rule || 'Resolution guidance has not been loaded for this subcategory yet.')}</p></div>
+              </div>` : ''}
+            </div>
+
+            <!-- Call type and optional legacy Contact Reason mapping -->
             <div class="fsec">
               <div class="fsec-head">
                 <span class="eyebrow">3 · Call Type, Contact Reason, Theme &amp; Action Taken</span>
@@ -1889,7 +2095,7 @@ import {
                   </div>
                 </label>
                 <label class="field">
-                  <span>Full Taxonomy v4 Contact Reason <span class="req">*</span></span>
+                  <span>Legacy Contact Reason (optional)</span>
                   <select id="reasonSelect">
                     <option value="">Choose contact reason...</option>
                     ${TAXONOMY.map(x => `<option value="${x.id}" ${c.reasonId === x.id ? 'selected' : ''}>${esc(x.code)} — ${esc(x.name)} (${x.track === 'NONE' ? 'Log Only' : x.track === 'A' ? 'Global MX: ' + x.gCat : x.owner})</option>`).join('')}
@@ -1913,22 +2119,6 @@ import {
                   `).join('')}
                 </div>
 
-                ${r ? `
-                  <div class="cols2" style="margin-top:10px">
-                    <label class="field">
-                      <span>Cascading Theme ${c.theme === 'Other' ? '<span class="pill warn" style="font-size:10px">QA tracks Other %</span>' : ''}</span>
-                      <select id="themeSelect">
-                        ${(r.themes || ['Other']).map(th => `<option value="${esc(th)}" ${c.theme === th ? 'selected' : ''}>${esc(th)}</option>`).join('')}
-                      </select>
-                    </label>
-                    <label class="field">
-                      <span>Action Taken on Call</span>
-                      <select id="actionSelect">
-                        ${(r.actions || ['Logged & routed']).map(ac => `<option value="${esc(ac)}" ${c.actionTaken === ac ? 'selected' : ''}>${esc(ac)}</option>`).join('')}
-                      </select>
-                    </label>
-                  </div>
-                ` : ''}
 
                 ${r && r.edge === 'E-09' ? `
                   <div class="edge-box danger">
@@ -1970,6 +2160,7 @@ import {
                 <div style="display:flex;gap:8px;margin-bottom:8px">
                   <input type="text" id="consInput" value="${esc(c.consignment)}" placeholder="Primary Consignment ID (e.g. CB2611004512)">
                   <button type="button" class="btn soft" id="lookupParcelBtn">${ic('search', 'sm')} Lookup</button>
+                  <button type="button" class="btn" id="pullHiveParcelBtn" title="Pull the matching order previously captured from Hive in this browser">Pull from Hive</button>
                   <button type="button" class="btn" id="addExtraConsBtn" title="Edge Case E-03: Attach additional consignment IDs to this issue">+ Multi-Parcel (E-03)</button>
                 </div>
                 ${c.extraConsignments.length ? `
@@ -1978,22 +2169,16 @@ import {
                     ${c.extraConsignments.map((ec, idx) => `<span class="tag-chip">${esc(ec)} <button type="button" data-rm-extra="${idx}">×</button></span>`).join('')}
                   </div>
                 ` : ''}
-                ${c.parcelLoading ? `<div class="parcel-card muted">Pulling live scan data from CarryBee Parcel Master...</div>` : ''}
+                ${c.parcelLoading ? `<div class="parcel-card muted">Loading the matching Hive search result from this browser...</div>` : ''}
                 ${c.parcel ? `
                   <div class="parcel-card">
-                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                      <b class="mono">${esc(c.parcel.id)}</b>
-                      <span class="pill ${c.parcel.status === 'Delivered' ? 'good' : 'warn'}">${esc(c.parcel.status)}</span>
-                      <span class="pill acc">${esc(c.parcel.zone)}</span>
-                      <span class="muted" style="margin-left:auto;font-size:11.5px">Live Extension Sync</span>
-                    </div>
-                    <div class="parcel-grid">
-                      <div><span>Concern Hub</span><b>${esc(c.parcel.hub)}</b></div>
-                      <div><span>Rider</span><b>${esc(c.parcel.rider)} (${esc(c.parcel.riderPhone)})</b></div>
-                      <div><span>COD · Destination</span><b>Tk ${c.parcel.cod} · ${esc(c.parcel.dest)}</b></div>
-                    </div>
-                    <div class="parcel-scans">
-                      ${c.parcel.scans.map(s => `<div><span class="mono muted" style="min-width:130px">${fmtStamp(new Date(s.at))}</span><span>${esc(s.text)}</span></div>`).join('')}
+                    <div class="parcel-sections">
+                      <section><h4>1. Consignment Info</h4><div class="parcel-grid"><div><span>Consignment ID</span><b>${esc(c.parcel.id)}</b></div><div><span>Created Ago</span><b>${esc(c.parcel.created_ago || '—')}</b></div><div><span>Created At</span><b>${esc(c.parcel.created_at || '—')}</b></div></div></section>
+                      <section><h4>2. Business Info</h4><div class="parcel-grid"><div><span>Business Name</span><b>${esc(c.parcel.business_name || '—')}</b></div><div><span>Business ID</span><b>${esc(c.parcel.business_id || '—')}</b></div><div><span>Business Owner Number</span><b>${esc(c.parcel.business_owner_number || '—')}</b></div></div></section>
+                      <section><h4>3. Receiver Info</h4><div class="parcel-grid"><div><span>Customer Name</span><b>${esc(c.parcel.customer_name || '—')}</b></div><div><span>Customer Number</span><b>${esc(c.parcel.customer_number || '—')}</b></div><div><span>Customer Address</span><b>${esc(c.parcel.customer_address || '—')}</b></div></div></section>
+                      <section><h4>4. Order Status</h4><div class="parcel-grid"><div><span>Delivery Attempt Count</span><b>${esc(c.parcel.delivery_attempt_count || '—')}</b></div><div><span>Current Parcel Status</span><b>${esc(c.parcel.current_parcel_status || '—')}</b></div></div></section>
+                      <section><h4>5. Hub Info</h4><div class="parcel-grid"><div><span>Pickup Hub</span><b>${esc(c.parcel.pickup_hub || '—')}</b></div><div><span>Current Hub</span><b>${esc(c.parcel.current_hub || '—')}</b></div><div><span>LMH Hub</span><b>${esc(c.parcel.lmh_hub || '—')}</b></div></div></section>
+                      <section><h4>6. COD &amp; Fees</h4><div class="parcel-grid"><div><span>Parcel Amount</span><b>${c.parcel.parcel_amount ? `৳${esc(c.parcel.parcel_amount)}` : '—'}</b></div><div><span>COD Amount</span><b>${c.parcel.cod_amount ? `৳${esc(c.parcel.cod_amount)}` : '—'}</b></div></div></section>
                     </div>
                     ${pHint ? `<div class="parcel-hint">${ic('alert', 'sm')} ${esc(pHint)}</div>` : ''}
                   </div>
@@ -2029,18 +2214,20 @@ import {
 
         <!-- RIGHT: Live Dual-Track Routing + Exact Global Category/Sub-Category + Preview Modal + E-14 Override -->
         <aside class="panel sticky">
-          <div class="panel-pad">
-            <div class="eyebrow" style="margin-bottom:10px">Where This Goes (Live Preview)</div>
+          <details class="desk-disclosure">
+            <summary>Routing Preview <span>Open to inspect destination and payload</span></summary>
+            <div class="panel-pad">
             ${rt ? `
               <div class="route-card" style="--rt:${rt.color}">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
                   <span class="pill ${rt.track === 'A' ? 'acc' : rt.track === 'B' ? 'purple' : rt.track === 'DUAL' ? 'bad' : 'good'}">
-                    ${rt.track === 'A' ? 'Track A · Global MX' : rt.track === 'B' ? 'Track B · Team Sheet' : rt.track === 'DUAL' ? 'Dual Push (A+B)' : 'Log Only · Not Ticketed'}
+                    ${rt.pushBlocked ? 'Tracker · Push Blocked' : rt.track === 'A' ? 'Issue Escalation Tracker' : rt.track === 'B' ? 'Stakeholder Google Sheet' : rt.track === 'DUAL' ? 'Dual Push (Tracker + Supply Sheet)' : 'Log Only · Not Ticketed'}
                   </span>
                   <span class="pill mute">${esc(rt.slaText)}</span>
                 </div>
                 <div class="who">${esc(rt.owner)}</div>
                 <p>${esc(rt.why)}</p>
+                ${rt.pushBlocked ? `<div style="margin-top:8px;padding:9px 10px;border:1px solid var(--warn-border);border-radius:8px;background:var(--warn-soft);color:var(--ink);font-size:12px"><b>Not sent:</b> Tracker category mapping is missing. Ticket will be saved locally as blocked; Admin must map the category before any push.</div>` : ''}
                 ${c.outcome === 'callback' ? `<p style="margin-top:8px;font-weight:650;color:var(--warn)">${ic('calendar', 'sm')} Callback: ${fmtStamp(computeCallbackDate(c))}</p>` : ''}
                 ${rt.due ? `
                   <div class="flow-chain"><span class="me">Inbound Logs</span>→<span>${esc((rt.rawOwner || rt.owner).split(' ·')[0])} Solves</span>→<span class="me">Inbound Confirms</span></div>
@@ -2048,7 +2235,7 @@ import {
                 ` : ''}
               </div>
 
-              ${(rt.track === 'A' || rt.track === 'DUAL') && gp ? `
+              ${(rt.track === 'A' || rt.track === 'DUAL') && !rt.pushBlocked && gp ? `
                 <div class="payload-box">
                   <div class="payload-head">
                     <span>Global Tracker Mapping (Verbatim)</span>
@@ -2071,16 +2258,18 @@ import {
                     </label>
                     <div class="cols2" style="gap:8px">
                       <label class="field">
-                        <span>Concern Hub <span class="src-tag ${c.trkEdited.hub ? 'ed' : ''}">${c.trkEdited.hub ? 'edited' : 'parcel'}</span></span>
+                        <span>Concern Hub <span class="src-tag ${c.trkEdited.hub ? 'ed' : ''}">${c.trkEdited.hub ? 'agent selected' : hiveHubSuggestions.length ? 'LMH default' : 'choose'}</span></span>
                         <select id="trkHubSel">
-                          ${HUBS.map(h => `<option ${(c.trkHub || (c.parcel && c.parcel.hub) || 'Uttara Hub') === h ? 'selected' : ''}>${h}</option>`).join('')}
+                          ${concernHubOptions.map(h => `<option value="${esc(h)}" ${selectedConcernHub === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}
                         </select>
                       </label>
                       <label class="field">
-                        <span>Zone <span class="src-tag ${c.trkEdited.zone ? 'ed' : ''}">${c.trkEdited.zone ? 'edited' : 'parcel'}</span></span>
+                        <span>Zone <span class="src-tag ${c.trkEdited.zone ? 'ed' : ''}">${c.trkEdited.zone ? 'agent selected' : 'manual selection'}</span></span>
                         <select id="trkZoneSel">
-                          ${ZONES.map(z => `<option ${(c.trkZone || (c.parcel && c.parcel.zone) || 'ISD') === z ? 'selected' : ''}>${z}</option>`).join('')}
+                          <option value="" disabled ${!c.trkZone ? 'selected' : ''}>Select zone for Concern Hub</option>
+                          ${ZONES.map(z => `<option value="${z}" ${c.trkZone === z ? 'selected' : ''}>${z}</option>`).join('')}
                         </select>
+                        ${suggestedConcernZone ? `<small class="muted">Suggested from LMH (${esc(zoneSuggestionHub)}): ${suggestedConcernZone} · select manually</small>` : ''}
                       </label>
                     </div>
                     <div class="payload-row"><span>Global Issue Type</span><b>${esc(gp.issueType)} (ISD ${gp.slaByZone.ISD}d / OSD ${gp.slaByZone.OSD}d / CTG ${gp.slaByZone.CTG}d)</b></div>
@@ -2137,7 +2326,8 @@ import {
                 <p>Choose an outcome or contact reason to preview exact routing, verbatim Global Category &gt; Sub-Category mapping, and AM/PM SLA target.</p>
               </div>
             `}
-          </div>
+            </div>
+          </details>
         </aside>
       </div>
     `;
@@ -2178,6 +2368,30 @@ import {
       if (e.target.checked) { STATE.call.prio = 'P1'; STATE.call.sentiment = 'Dissatisfied'; }
       renderCallDesk();
     });
+    const issueCategorySelect = document.getElementById('issueCategorySelect');
+    if (issueCategorySelect) issueCategorySelect.addEventListener('change', e => {
+      STATE.call.issueCategory = e.target.value;
+      STATE.call.issueSubcategory = '';
+      STATE.call.reasonId = '';
+      saveCallDraftToStorage();
+      renderCallDesk();
+    });
+    const issueSubcategorySelect = document.getElementById('issueSubcategorySelect');
+    if (issueSubcategorySelect) issueSubcategorySelect.addEventListener('change', e => {
+      STATE.call.issueSubcategory = e.target.value;
+      const selectedCatalog = selectedCatalogEntry();
+      if (selectedCatalog?.priority && !STATE.call.prioEdited) STATE.call.prio = selectedCatalog.priority;
+      const mappedLegacy = TAXONOMY.find(reason => reason.gCat === STATE.call.issueCategory && (reason.gSubs || []).includes(STATE.call.issueSubcategory));
+      if (mappedLegacy) {
+        STATE.call.reasonId = mappedLegacy.id;
+        STATE.call.callType = mappedLegacy.callType;
+        if (!STATE.call.prioEdited) STATE.call.prio = mappedLegacy.prio;
+      } else {
+        STATE.call.reasonId = '';
+      }
+      saveCallDraftToStorage();
+      renderCallDesk();
+    });
     document.querySelectorAll('[data-calltype]').forEach(b => b.addEventListener('click', () => {
       STATE.call.callType = b.dataset.calltype;
       if (b.dataset.calltype === 'None') STATE.call.reasonId = 'M49';
@@ -2210,6 +2424,8 @@ import {
     document.querySelectorAll('[data-sample-cb]').forEach(b => b.addEventListener('click', () => triggerParcelLookup(b.dataset.sampleCb)));
     const lBtn = document.getElementById('lookupParcelBtn');
     if (lBtn) lBtn.addEventListener('click', () => triggerParcelLookup(document.getElementById('consInput').value));
+    const hiveBtn = document.getElementById('pullHiveParcelBtn');
+    if (hiveBtn) hiveBtn.addEventListener('click', pullHiveParcel);
     const addEx = document.getElementById('addExtraConsBtn');
     if (addEx) addEx.addEventListener('click', () => {
       const nextId = `CB261100${Math.floor(1000 + Math.random() * 8999)}`;
@@ -2225,8 +2441,14 @@ import {
     const cInp = document.getElementById('consInput');
     if (cInp) cInp.addEventListener('input', e => {
       STATE.call.consignment = e.target.value.trim().toUpperCase();
-      if (/^CB\d{10}$/.test(STATE.call.consignment) && (!STATE.call.parcel || STATE.call.parcel.id !== STATE.call.consignment)) triggerParcelLookup(STATE.call.consignment);
-      else renderCallDesk(true);
+      if (PARCEL_MASTER[STATE.call.consignment] && (!STATE.call.parcel || STATE.call.parcel.id !== STATE.call.consignment)) {
+        triggerParcelLookup(STATE.call.consignment);
+      } else if (isConsignmentId(STATE.call.consignment) && (!STATE.call.parcel || STATE.call.parcel.id !== STATE.call.consignment)) {
+        renderCallDesk(true);
+        window.setTimeout(() => {
+          if (STATE.call.consignment === e.target.value.trim().toUpperCase() && (!STATE.call.parcel || STATE.call.parcel.id !== STATE.call.consignment)) pullHiveParcel();
+        }, 0);
+      } else renderCallDesk(true);
     });
 
     const gCatEl = document.getElementById('trkGCatSel');
@@ -2278,17 +2500,23 @@ import {
       if (!t) return;
       const now = nowDyn();
       pushEvent(t, 'chase', CURRENT_AGENT, `Repeat call linked (E-11). Chased ${t.owner} for immediate update.`);
-      CALL_LOGS.unshift({
-        id: 'CL-' + (2042 + CALL_LOGS.length), direction: STATE.call.direction, outcome: 'connected',
+      const chaseCall = {
+        id: `CL-${crypto.randomUUID()}`, direction: STATE.call.direction, outcome: 'connected',
         startedAt: STATE.call.startedAt || now, durationSec: STATE.call.secs || 45,
         agent: CURRENT_AGENT, callerType: t.callerType, callerName: t.callerName, phone: t.phone,
+        callType: 'Issue', routingOutcome: 'LINKED_FOLLOWUP',
         reasonName: `E-11 Repeat Follow-Up (${t.id})`, theme: 'Chasing unresolved ticket', overrideUsed: false,
         ticketId: t.id, sentiment: STATE.call.sentiment,
         callbackAt: null, callbackStatus: null, note: `Linked repeat call to open ticket ${t.id} & chased ${t.owner}.`
-      });
+      };
+      CALL_LOGS.unshift(chaseCall);
+      persistCallLog(chaseCall, CURRENT_USER?.id, CURRENT_USER?.team)
+        .then(() => persistTicketUpdate(t.id, {}, { type: 'FOLLOWUP_NOTE', actor: CURRENT_AGENT, note: chaseCall.note }))
+        .then(() => showToast(`Repeat call saved and linked to ${t.id}.`))
+        .catch(error => showToast(`Repeat call save failed: ${error instanceof Error ? error.message : 'database error'}`));
       stopCallTimer();
       STATE.call = newCallDraft();
-      STATE.lastSaved = { issueId: t.id, msg: `Linked repeat call (E-11) & chased ${t.id} — no duplicate ticket created.` };
+      STATE.lastSaved = { issueId: t.id, msg: `Saving repeat call linked to ${t.id}…` };
       renderCallDesk();
     }));
 
@@ -2322,16 +2550,25 @@ import {
     renderCallDesk();
   }
 
-  function startOutgoingCallback(logId) {
+  async function startOutgoingCallback(logId) {
     const cb = CALL_LOGS.find(l => l.id === logId);
     if (!cb) return;
-    if (cb.claimedBy && cb.claimedUntil && cb.claimedUntil > nowDyn() && cb.claimedBy !== CURRENT_AGENT) {
-      showToast(`Callback locked by ${cb.claimedBy} until ${fmtTimeAMPM(cb.claimedUntil)} (10-min anti-double-dial lock).`);
+    if (!CURRENT_USER?.id) { showToast('Sign in again before claiming a callback.'); return; }
+    try {
+      const claim = await persistCallbackClaim(cb.id, CURRENT_AGENT, CURRENT_USER.id, minsAhead(10));
+      if (!claim.ok) {
+        const until = claim.claimed_until ? fmtTimeAMPM(new Date(claim.claimed_until)) : 'later';
+        showToast(claim.reason === 'locked'
+          ? `Callback is already claimed by ${claim.claimed_by_name || 'another agent'} until ${until}.`
+          : `Callback could not be claimed (${claim.reason || 'inactive'}). Refresh the queue and try again.`);
+        return;
+      }
+      cb.claimedBy = CURRENT_AGENT;
+      cb.claimedUntil = claim.claimed_until ? new Date(claim.claimed_until) : minsAhead(10);
+    } catch (error) {
+      showToast(`Callback claim failed: ${error instanceof Error ? error.message : 'database error'}`);
       return;
     }
-    cb.claimedBy = CURRENT_AGENT;
-    cb.claimedUntil = minsAhead(10);
-    persistCallbackClaim(cb.id, CURRENT_AGENT, CURRENT_USER?.id || null, cb.claimedUntil).catch(() => {});
     if (!canActAsAgent(STATE.role)) STATE.role = 'agent';
     STATE.tab = 'desk';
     document.querySelectorAll('#roleSwitcher button').forEach(x => x.classList.toggle('active', x.dataset.role === STATE.role));
@@ -2353,15 +2590,10 @@ import {
     if (c.phone.replace(/\D/g, '').length < 10) { showToast('Enter a valid phone number first.'); return; }
 
     const callerName = c.merchant ? c.merchant.bizName : (c.knownPerson ? c.knownPerson.name : `Caller (${c.phone})`);
-    const logId = 'CL-' + (2042 + CALL_LOGS.length);
-
-    if (c.linkedCallbackId && (c.outcome === 'connected' || c.outcome === 'outgoing')) {
-      const prev = CALL_LOGS.find(x => x.id === c.linkedCallbackId);
-      if (prev) {
-        prev.callbackStatus = 'Completed'; prev.claimedBy = null; prev.claimedUntil = null;
-        persistCallbackClaim(prev.id, null, null, null, 'Completed').catch(() => {});
-      }
-    }
+    const logId = `CL-${crypto.randomUUID()}`;
+    const callbackToComplete = c.linkedCallbackId && (c.outcome === 'connected' || c.outcome === 'outgoing')
+      ? CALL_LOGS.find(x => x.id === c.linkedCallbackId) || null
+      : null;
 
     if (c.outcome === 'dropped' || c.outcome === 'callback' || c.outcome === 'no_answer' || c.callType === 'None') {
       const cbAt = c.outcome === 'callback' ? computeCallbackDate(c) : (c.outcome === 'dropped' && c.autoQueueDropCb ? minsAhead(15) : null);
@@ -2370,23 +2602,38 @@ import {
       CALL_LOGS.unshift({
         id: logId, direction: c.direction, outcome: c.outcome, startedAt: c.startedAt || now, durationSec: c.secs,
         agent: CURRENT_AGENT, callerType: c.callerType || 'Existing Merchant', callerName, phone: c.phone.trim(),
+        callType: c.callType === 'None' ? 'None' : 'Inquiry', routingOutcome: 'LOG_ONLY_OUTCOME',
         reasonName: label, theme: '', overrideUsed: false, ticketId: null, sentiment: c.sentiment,
         callbackAt: cbAt, callbackStatus: cbAt ? 'Pending' : null, note: noteText
       });
-      persistCallLog(CALL_LOGS[0], CURRENT_USER?.id, CURRENT_USER?.team).catch(() => {});
+      const fastLog = CALL_LOGS[0];
+      const fastSaveMessage = `${logId} saved (${label} · Log Only)${cbAt ? ` — Callback queued for ${fmtStamp(cbAt)}` : ''}.`;
+      persistCallLog(fastLog, CURRENT_USER?.id, CURRENT_USER?.team)
+        .then(async () => {
+          if (callbackToComplete) {
+            const result = await persistCallbackClaim(callbackToComplete.id, null, null, null, 'Completed');
+            if (!result.ok) throw new Error(`Callback completion rejected (${result.reason || 'not owned'}).`);
+            callbackToComplete.callbackStatus = 'Completed'; callbackToComplete.claimedBy = null; callbackToComplete.claimedUntil = null;
+          }
+          STATE.lastSaved = { issueId: null, msg: fastSaveMessage };
+          showToast(fastSaveMessage);
+        })
+        .catch(error => showToast(callbackToComplete
+          ? `Call log saved, but callback completion failed: ${error instanceof Error ? error.message : 'database error'}`
+          : `Call log save failed: ${error instanceof Error ? error.message : 'database error'}`));
       GLOBAL_FEED.unshift({ issueId: logId, caller: callerName, kind: c.outcome === 'dropped' ? 'chase' : 'reminder', by: CURRENT_AGENT, at: now, text: `[${c.direction} · ${label} · Log Only] ${noteText}` });
       stopCallTimer();
       clearCallDraftStorage();
-      STATE.lastSaved = { issueId: null, msg: `${logId} saved (${label} · Log Only)${cbAt ? ` — Callback queued for ${fmtStamp(cbAt)}` : ''}.` };
+      STATE.lastSaved = { issueId: null, msg: `Saving ${logId} to CRM…` };
       STATE.call = newCallDraft();
       renderCallDesk();
       return;
     }
 
-    const r = selectedReason(), rt = computeRouting();
+    const r = selectedReason(), catalogEntry = selectedCatalogEntry(), rt = computeRouting();
     const noteClean = c.note.trim();
     const isTicketed = rt && (rt.track === 'A' || rt.track === 'B' || rt.track === 'DUAL');
-    if (!r || !rt || noteClean.length < (isTicketed ? 30 : 15) || /^\d+$/.test(noteClean.replace(/\s+/g, ''))) {
+    if ((!r && !catalogEntry) || !rt || noteClean.length < (isTicketed ? 30 : 15) || /^\d+$/.test(noteClean.replace(/\s+/g, ''))) {
       showToast(`Enter ${isTicketed ? '30+' : '15+'} non-digit context characters before saving.`);
       return;
     }
@@ -2396,32 +2643,38 @@ import {
     }
 
     let createdIssueId = null;
+    let issueForPersistence: Record<string, any> | null = null;
     if (isTicketed) {
-      createdIssueId = rt.track === 'A' ? `INB-${905 + ISSUES.length}` : `SAMPLE-${String(ISSUES.length + 10).padStart(3, '0')}`;
-      const globalId = (rt.track === 'A' || rt.track === 'DUAL') ? `CB-21-11-${String(430 + ISSUES.length).padStart(4, '0')}` : null;
-      const ownerKey = rt.rawOwner || (rt.track === 'A' ? 'Global Ops (Track A)' : r.owner);
+      const ticketDate = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+      createdIssueId = `INB-${ticketDate}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+      const globalId = null; // Set only from the Tracker response; never fabricate external IDs.
+      const ownerKey = rt.rawOwner || (rt.track === 'A' ? 'Global Ops (Track A)' : (r?.owner || 'Inbound Internal'));
       const hub = c.trkHub || (c.parcel ? c.parcel.hub : 'Uttara Hub');
       const zone = c.trkZone || (c.parcel ? c.parcel.zone : 'ISD');
-      const gp = effectiveGlobalPair(c, r);
-      const extraMeta = r.edge === 'E-10' ? ` [E-10 DA: ${c.daId} · Disputed: Tk ${c.disputedAmount}]` : '';
+      const gp = catalogEntry ? { gCat: catalogEntry.category_name, gSub: catalogEntry.subcategory_name, issueType: 'Regular', slaByZone: { ISD: Number(catalogEntry.sla_isd) || 2, OSD: Number(catalogEntry.sla_osd) || 2, CTG: Number(catalogEntry.sla_ctg) || 2 } } : effectiveGlobalPair(c, r);
+      const extraMeta = r?.edge === 'E-10' ? ` [E-10 DA: ${c.daId} · Disputed: Tk ${c.disputedAmount}]` : '';
+      const catalogContext = catalogEntry ? `\nIssue: ${catalogEntry.category_name} › ${catalogEntry.subcategory_name}\nResponsible: ${catalogEntry.responsible_end || '—'} · Accountable: ${catalogEntry.accountable_end || '—'}\nRoute: ${catalogEntry.routing_value || '—'} · Priority: ${catalogEntry.priority || '—'} · SLA ISD/OSD/CTG: ${catalogEntry.sla_isd || '—'}/${catalogEntry.sla_osd || '—'}/${catalogEntry.sla_ctg || '—'}\nResolution: ${catalogEntry.resolution_rule || '—'}\nGuidance: ${catalogEntry.when_to_select || '—'}` : '';
       const issueObj = {
-        id: createdIssueId, globalId, track: rt.track, owner: ownerKey,
+        id: createdIssueId, globalId, track: rt.track, owner: ownerKey, routeClass: catalogEntry?.route_class || null,
         callerType: c.callerType + (c.unverifiedType ? ' (Unverified E-02)' : ''),
         callerName, phone: c.phone.trim(), kam: c.merchant ? c.merchant.kamName : 'Complaint Management',
-        reasonCode: r.code, reasonName: r.name, theme: c.theme, actionTaken: c.actionTaken,
+        reasonCode: r?.code || 'CATALOG', reasonName: catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : (r?.name || 'Unclassified'),
+        issueCategory: c.issueCategory || '', issueSubcategory: c.issueSubcategory || '',
+        theme: '', actionTaken: catalogEntry?.resolution_rule || c.actionTaken,
         gCat: (rt.track === 'A' || rt.track === 'DUAL') ? gp.gCat : null,
         gSub: (rt.track === 'A' || rt.track === 'DUAL') ? gp.gSub : null,
-        gIssueType: (rt.track === 'A' || rt.track === 'DUAL') ? gp.issueType : null,
-        opsMeta: (rt.track === 'A' || rt.track === 'DUAL') ? { validation: 'Pending', opsCategory: 'Pending Ops Triage', cmAssigned: 'Auto-assigning', duplicateOf: null, finalResponse: '' } : null,
+        gIssueType: (rt.track === 'A' || rt.track === 'DUAL') && !rt.pushBlocked ? gp.issueType : null,
+        pushBlocked: rt.pushBlocked || null,
+        opsMeta: (rt.track === 'A' || rt.track === 'DUAL') ? { validation: rt.pushBlocked || 'Pending', opsCategory: rt.pushBlocked ? 'Tracker mapping required' : 'Pending Ops Triage', cmAssigned: rt.pushBlocked ? 'Admin mapping queue' : 'Auto-assigning', duplicateOf: null, finalResponse: '' } : null,
         prio: c.prio, status: 'Raised', threatChurn: c.threatChurn,
         overrideReason: c.overrideEnabled ? c.overrideReason.trim() : '',
         consignment: c.consignment, extraConsignments: c.extraConsignments.slice(), hub, zone,
-        summary: noteClean + extraMeta,
+        summary: noteClean + extraMeta + catalogContext,
         createdAt: now, dueAt: rt.due, slaHours: rt.due ? (rt.due - now) / 3600000 : 2, slaLabel: rt.slaText,
         reminderAt: minsAhead(60), reminderNote: `First follow-up check with ${ownerKey}`,
         reopenCount: 0, feedbackAttempts: 0, rcCode: '', accountability: '', resolutionSummary: '',
         parcelSnapshot: c.parcel ? JSON.parse(JSON.stringify(c.parcel)) : null,
-        opsLayers: (rt.track === 'A' || rt.track === 'DUAL') ? [
+        opsLayers: (rt.track === 'A' || rt.track === 'DUAL') && !rt.pushBlocked ? [
           { layer: 'Layer 1 · Central Ops', by: 'Queued (MX)', at: now, text: `Submitted as ${globalId} [${gp.gCat} › ${gp.gSub}] (${hub}, ${zone}).` },
           { layer: 'Layer 2 · Hub Supervisor', by: 'Pending', at: null, text: 'Awaiting hub review.' },
           { layer: 'Layer 3 · Final Response', by: 'Pending', at: null, text: 'Awaiting Ops final_response.' }
@@ -2429,27 +2682,60 @@ import {
         timeline: []
       };
       pushEvent(issueObj, 'call', CURRENT_AGENT, `${c.direction} IP call (${mmss(c.secs)}): ${noteClean}${extraMeta}`);
-      pushEvent(issueObj, rt.track === 'A' ? 'push' : 'raise', 'CarryBee Router', `Routed to ${rt.owner}${globalId ? ` as ${globalId} [${gp.gCat} › ${gp.gSub}]` : ''}. Due ${rt.due ? fmtStamp(rt.due) : 'ASAP'}.`);
+      pushEvent(issueObj, rt.track === 'A' && !rt.pushBlocked ? 'push' : 'raise', 'CarryBee Router', `${rt.pushBlocked ? `Tracker push blocked: ${rt.pushBlocked}.` : `Routed to ${rt.owner}${globalId ? ` as ${globalId} [${gp.gCat} › ${gp.gSub}]` : ''}.`} Due ${rt.due ? fmtStamp(rt.due) : 'ASAP'}.`);
       if (c.overrideEnabled) pushEvent(issueObj, 'chase', `${CURRENT_AGENT} (E-14)`, `Manual routing override logged: ${c.overrideReason.trim()}`);
       ISSUES.unshift(issueObj);
       STATE.selectedIssueId = createdIssueId;
-      persistNewTicket(issueObj, CURRENT_USER?.id, CURRENT_USER?.team).catch(() => {});
+      issueForPersistence = issueObj;
     } else {
-      GLOBAL_FEED.unshift({ issueId: logId, caller: callerName, kind: 'call', by: CURRENT_AGENT, at: now, text: `[${c.direction} · Log Only · ${r.code}] ${noteClean}` });
+      GLOBAL_FEED.unshift({ issueId: logId, caller: callerName, kind: 'call', by: CURRENT_AGENT, at: now, text: `[${c.direction} · Log Only · ${catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : r?.code || 'UNCLASSIFIED'}] ${noteClean}` });
     }
 
     CALL_LOGS.unshift({
       id: logId, direction: c.direction, outcome: c.outcome, startedAt: c.startedAt || now, durationSec: c.secs,
       agent: CURRENT_AGENT, callerType: c.callerType, callerName, phone: c.phone.trim(),
-      reasonName: `${r.code} · ${r.name}`, theme: c.theme, overrideUsed: c.overrideEnabled,
+      callType: c.callType, routingOutcome: rt.destinationClass === 'internal' ? 'INBOUND_INTERNAL' : rt.track === 'A' ? 'GLOBAL_API' : rt.track === 'B' ? 'STAKEHOLDER_SHEET' : rt.track === 'DUAL' ? 'DUAL_PUSH' : 'FCR_NO_TICKET',
+      reasonName: catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : `${r.code} · ${r.name}`, theme: '', overrideUsed: c.overrideEnabled,
       ticketId: createdIssueId, sentiment: c.sentiment,
       callbackAt: null, callbackStatus: null, note: noteClean
     });
-    persistCallLog(CALL_LOGS[0], CURRENT_USER?.id, CURRENT_USER?.team).catch(() => {});
+    const savedCallLog = CALL_LOGS[0];
+    const saveMessage = createdIssueId
+      ? `${logId} saved & ticket ${createdIssueId} routed to ${rt.owner}.`
+      : `${logId} saved as Non-Ticketed Call Log (${catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : (r?.name || 'Unclassified')}).`;
+    let callLogSaved = false;
+    let ticketSaved = !issueForPersistence;
+    const persistence = persistCallLog(savedCallLog, CURRENT_USER?.id, CURRENT_USER?.team)
+      .then(async callLogId => {
+        callLogSaved = true;
+        if (issueForPersistence) {
+          await persistNewTicket(issueForPersistence, CURRENT_USER?.id, CURRENT_USER?.team, callLogId);
+          ticketSaved = true;
+        }
+      })
+      .then(async () => {
+        if (callbackToComplete) {
+          const result = await persistCallbackClaim(callbackToComplete.id, null, null, null, 'Completed');
+          if (!result.ok) throw new Error(`Callback completion rejected (${result.reason || 'not owned'}).`);
+          callbackToComplete.callbackStatus = 'Completed'; callbackToComplete.claimedBy = null; callbackToComplete.claimedUntil = null;
+        }
+      });
+    persistence.then(() => {
+      STATE.lastSaved = { issueId: createdIssueId, msg: saveMessage };
+      showToast(saveMessage);
+    }).catch(error => {
+      const detail = error instanceof Error ? error.message : 'database error';
+      const message = !callLogSaved
+        ? `Call log save failed: ${detail}`
+        : !ticketSaved
+          ? `Call log saved, but ticket ${createdIssueId} failed: ${detail}`
+          : `Call/ticket saved, but callback completion failed: ${detail}`;
+      showToast(message);
+    });
 
     if (keepCallForAnother) {
       // Edge Case E-01: Keep phone, caller, timer & merchant context; reset only reason/parcel/note for 2nd issue on same call
-      STATE.lastSaved = { issueId: createdIssueId, msg: `E-01 Multi-Issue: ${createdIssueId} saved! Same call kept active — log the 2nd issue below.` };
+      STATE.lastSaved = { issueId: createdIssueId, msg: `Saving ${logId}${createdIssueId ? ` and ticket ${createdIssueId}` : ''}…` };
       STATE.call.reasonId = '';
       STATE.call.theme = '';
       STATE.call.actionTaken = '';
@@ -2466,7 +2752,7 @@ import {
 
     stopCallTimer();
     clearCallDraftStorage();
-    STATE.lastSaved = { issueId: createdIssueId, msg: createdIssueId ? `${logId} saved & ticket ${createdIssueId} routed to ${rt.owner}.` : `${logId} saved as Non-Ticketed Call Log (${r.name}).` };
+    STATE.lastSaved = { issueId: createdIssueId, msg: `Saving ${logId}${createdIssueId ? ` and ticket ${createdIssueId}` : ''}…` };
     STATE.call = newCallDraft();
     renderCallDesk();
   }
@@ -2504,8 +2790,9 @@ import {
       </div>
 
       ${cbs.length ? `
-        <div class="eyebrow" style="margin-bottom:8px">${ic('calendar', 'sm')} Active Callback Follow-Up Queue (${cbs.length}) · 10-Min Agent Claim Lock</div>
-        <div class="cb-strip">
+        <details class="callback-queue-disclosure" open>
+          <summary>${ic('calendar', 'sm')} Active Callback Follow-Up Queue (${cbs.length}) · 10-Min Agent Claim Lock</summary>
+          <div class="cb-strip">
           ${cbs.map(cb => {
             const ov = cb.callbackAt <= nowDyn();
             const isClaimed = cb.claimedBy && cb.claimedUntil && cb.claimedUntil > nowDyn();
@@ -2526,10 +2813,13 @@ import {
               </div>
             `;
           }).join('')}
-        </div>
+          </div>
+        </details>
       ` : ''}
 
-      <div class="team-strip" id="teamStrip">
+      <details class="team-strip-disclosure" open>
+        <summary>Queues by Team</summary>
+        <div class="team-strip" id="teamStrip">
         ${[{ key: '', short: 'All Queues', color: 'var(--ink)' }].concat(TEAMS).map(tm => {
           const ts = tm.key ? ISSUES.filter(x => x.owner === tm.key) : ISSUES;
           const open = ts.filter(x => x.status !== 'Closed').length;
@@ -2539,7 +2829,8 @@ import {
             <small>open${act ? ` · <span style="color:var(--live);font-weight:650">${act} action</span>` : ''}</small>
           </button>`;
         }).join('')}
-      </div>
+        </div>
+      </details>
 
       <div class="toolbar">
         <input type="search" id="boardSearch" value="${esc(f.q)}" placeholder="Search ticket ID, merchant, phone, consignment, KAM...">
@@ -2598,13 +2889,27 @@ import {
       );
     });
     document.querySelectorAll('[data-cb-dial]').forEach(b => b.addEventListener('click', () => startOutgoingCallback(b.dataset.cbDial)));
-    document.querySelectorAll('[data-cb-release]').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('[data-cb-release]').forEach(b => b.addEventListener('click', async () => {
       const cb = CALL_LOGS.find(x => x.id === b.dataset.cbRelease);
-      if (cb) { cb.claimedBy = null; cb.claimedUntil = null; persistCallbackClaim(cb.id, null, null, null).catch(() => {}); showToast(`Supervisor released 10-min callback lock on ${cb.callerName}.`); renderFollowUpBoard(); }
+      if (!cb) return;
+      try {
+        const result = await persistCallbackClaim(cb.id, null, null, null);
+        if (!result.ok) { showToast(`Callback lock was not released (${result.reason || 'not active'}).`); return; }
+        cb.claimedBy = null; cb.claimedUntil = null;
+        showToast(`Supervisor released 10-minute callback lock on ${cb.callerName}.`);
+        renderFollowUpBoard();
+      } catch (error) { showToast(`Could not release callback lock: ${error instanceof Error ? error.message : 'database error'}`); }
     }));
-    document.querySelectorAll('[data-cb-done]').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('[data-cb-done]').forEach(b => b.addEventListener('click', async () => {
       const cb = CALL_LOGS.find(x => x.id === b.dataset.cbDone);
-      if (cb) { cb.callbackStatus = 'Completed'; cb.claimedBy = null; cb.claimedUntil = null; persistCallbackClaim(cb.id, null, null, null, 'Completed').catch(() => {}); showToast(`Callback for ${cb.callerName} marked done.`); renderFollowUpBoard(); }
+      if (!cb) return;
+      try {
+        const result = await persistCallbackClaim(cb.id, null, null, null, 'Completed');
+        if (!result.ok) { showToast(`Callback completion was rejected (${result.reason || 'not owned'}).`); return; }
+        cb.callbackStatus = 'Completed'; cb.claimedBy = null; cb.claimedUntil = null;
+        showToast(`Callback for ${cb.callerName} marked done.`);
+        renderFollowUpBoard();
+      } catch (error) { showToast(`Could not complete callback: ${error instanceof Error ? error.message : 'database error'}`); }
     }));
     document.querySelectorAll('#teamStrip button').forEach(b => b.addEventListener('click', () => { STATE.boardFilter.team = b.dataset.team; renderFollowUpBoard(); }));
     document.getElementById('boardSearch').addEventListener('input', e => { STATE.boardFilter.q = e.target.value; renderFollowUpBoard(); const el = document.getElementById('boardSearch'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); });
@@ -3882,16 +4187,19 @@ import {
       const m = CHURN_WATCHLIST[Number(b.dataset.watchCb)];
       if (!m) return;
       CALL_LOGS.unshift({
-        id: 'CL-' + (2042 + CALL_LOGS.length), direction: 'Outgoing', outcome: 'callback',
+        id: `CL-${crypto.randomUUID()}`, direction: 'Outgoing', outcome: 'callback',
         startedAt: nowDyn(), durationSec: 0, agent: CURRENT_AGENT,
         callerType: 'Existing Merchant', callerName: m.name, phone: m.phone,
+        callType: 'Inquiry', routingOutcome: 'LOG_ONLY_OUTCOME',
         reasonName: `Management Retention Callback (Churn Score ${m.score})`, theme: '', overrideUsed: false,
         ticketId: null, sentiment: 'Dissatisfied',
         callbackAt: minsAhead(30), callbackStatus: 'Pending',
         note: `Scheduled by Management BI (Score ${m.score}) for proactive retention check-in with ${m.owner}.`
       });
-      persistCallLog(CALL_LOGS[0], CURRENT_USER?.id, CURRENT_USER?.team).catch(() => {});
-      showToast(`Retention callback for ${m.name} added to Agent Callback Queue (${fmtTimeAMPM(minsAhead(30))})!`);
+      const retentionCallback = CALL_LOGS[0];
+      persistCallLog(retentionCallback, CURRENT_USER?.id, CURRENT_USER?.team)
+        .then(() => showToast(`Retention callback for ${m.name} added to Agent Callback Queue (${fmtTimeAMPM(retentionCallback.callbackAt)})!`))
+        .catch(error => showToast(`Could not save retention callback: ${error instanceof Error ? error.message : 'database error'}`));
       renderMgmtHealth();
     }));
   }
@@ -4206,6 +4514,47 @@ import {
     });
   }
 
+  function renderAdminTaxonomy() {
+    if (CURRENT_USER?.role !== 'admin') { showToast('Admin access required.'); STATE.tab = 'desk'; render(); return; }
+    const entries = ISSUE_TAXONOMY_CATALOG;
+    const categories = [...new Set(entries.map(e => e.category_name))].sort();
+    document.getElementById('app').innerHTML = `
+      <div class="view-head"><div><h1>Admin · Issue Category Catalog</h1><p>Reference catalog from the proposed Tracker sheet plus CRM-admin drafts. Reference rows mirror the source but are not marked pushable; additions remain drafts until their route is verified.</p></div><button class="btn" id="importTaxonomyReference">${ic('refresh', 'sm')} Import / Refresh Tracker Reference</button></div>
+      <div class="dash-grid">
+        <section class="dc s12"><h2>Add category or subcategory</h2><p class="muted">Choose an existing category to add a subcategory, or enter a new category. A draft cannot be pushed to Tracker.</p>
+          <form id="taxonomyAddForm" class="form-grid">
+            <label>Existing category<select id="taxExistingCategory"><option value="">— Create a new category —</option>${categories.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></label>
+            <label>Category name<input id="taxCategoryName" required maxlength="120" placeholder="New or existing category"></label>
+            <label>Subcategory name<input id="taxSubcategoryName" required maxlength="160" placeholder="Subcategory"></label>
+            <label>Route class<select id="taxRoute"><option value="unconfigured">Unconfigured · blocked</option><option value="tracker">Tracker</option><option value="business_sheet">Business sheet</option><option value="supply_sheet">Supply sheet</option><option value="activation_sheet">Activation sheet</option><option value="internal">Inbound internal</option><option value="log_only">Log only</option></select></label>
+            <label>Resolution rule<input id="taxResolution" placeholder="e.g. Call back Needed / On Call Resolve"></label>
+            <label>When to select this subcategory<textarea id="taxWhenToSelect" rows="2" placeholder="Agent guidance for choosing this issue"></textarea></label>
+            <label>Priority<select id="taxPriority"><option value="">Not set</option><option>Low</option><option>Regular</option><option>Urgent</option><option>Critical</option></select></label>
+            <label>ISD SLA (days)<input id="taxIsd" type="number" min="0" step="1"></label><label>OSD SLA (days)<input id="taxOsd" type="number" min="0" step="1"></label><label>CTG SLA (days)<input id="taxCtg" type="number" min="0" step="1"></label>
+            <label><input id="taxSupported" type="checkbox"> Destination verified as supported</label>
+            <div><button class="btn" type="submit">Save as draft</button></div>
+          </form>
+        </section>
+        <section class="dc s12"><h2>CRM-managed additions (${entries.length})</h2><p class="muted">Draft entries are not selectable for dispatch. Activation requires a route, resolution, priority, all three SLAs, and destination support confirmation.</p>
+          <div class="table-wrap"><table><thead><tr><th>Category</th><th>Subcategory</th><th>Status</th><th>Route</th><th>Priority</th><th>SLA ISD/OSD/CTG</th><th>Action</th></tr></thead><tbody>${entries.map(e=>`<tr><td>${esc(e.category_name)}</td><td>${esc(e.subcategory_name)}</td><td>${esc(e.lifecycle_status)}</td><td>${esc(e.route_class)}</td><td>${esc(e.priority||'—')}</td><td>${esc(e.sla_isd||'—')} / ${esc(e.sla_osd||'—')} / ${esc(e.sla_ctg||'—')}</td><td>${e.lifecycle_status==='draft'?`<button class="btn sm" data-tax-activate="${esc(e.id)}">Activate</button>`:'Active'}</td></tr>`).join('') || '<tr><td colspan="7">No admin-created entries yet.</td></tr>'}</tbody></table></div>
+        </section>
+      </div>`;
+    document.getElementById('importTaxonomyReference').addEventListener('click', async () => { const btn=document.getElementById('importTaxonomyReference'); btn.disabled=true; try { const result=await importIssueTaxonomyReference(); await hydrateFromSupabase(); showToast(`Imported ${result.imported} rows across ${result.categories} categories as non-pushable reference.`); } catch(err) { showToast(`Import failed: ${err.message}`); } finally { const current=document.getElementById('importTaxonomyReference'); if(current) current.disabled=false; } });
+    const existing = document.getElementById('taxExistingCategory');
+    existing.addEventListener('change',()=>{const v=existing.value;if(v)document.getElementById('taxCategoryName').value=v;});
+    document.getElementById('taxonomyAddForm').addEventListener('submit',async ev=>{
+      ev.preventDefault(); const category=document.getElementById('taxCategoryName').value.trim(); const subcategory=document.getElementById('taxSubcategoryName').value.trim();
+      if(entries.some(e=>e.category_name.toLowerCase()===category.toLowerCase() && e.subcategory_name.toLowerCase()===subcategory.toLowerCase())) { showToast('That category and subcategory already exist in the reference or CRM catalog.'); return; }
+      try { await saveIssueTaxonomyEntry({category_name:category,subcategory_name:document.getElementById('taxSubcategoryName').value,lifecycle_status:'draft',route_class:document.getElementById('taxRoute').value,resolution_rule:document.getElementById('taxResolution').value,when_to_select:document.getElementById('taxWhenToSelect').value,priority:document.getElementById('taxPriority').value,sla_isd:document.getElementById('taxIsd').value,sla_osd:document.getElementById('taxOsd').value,sla_ctg:document.getElementById('taxCtg').value,tracker_supported:document.getElementById('taxSupported').checked,created_by:CURRENT_USER?.id,actor_name:CURRENT_USER?.username}); await hydrateFromSupabase(); showToast('Saved as draft. This entry is not routable yet.'); }
+      catch(err){showToast(`Could not save catalog entry: ${err.message}`);}
+    });
+    document.querySelectorAll('[data-tax-activate]').forEach(btn=>btn.addEventListener('click',async()=>{
+      const e=entries.find(x=>x.id===btn.dataset.taxActivate); if(!e)return;
+      if(!e.route_class||e.route_class==='unconfigured'||!e.resolution_rule||!e.priority||!e.sla_isd||!e.sla_osd||!e.sla_ctg||!e.tracker_supported){showToast('Activation blocked: configure route, resolution, priority, ISD/OSD/CTG SLA, and confirm destination support first.');return;}
+      try{await saveIssueTaxonomyEntry({...e,lifecycle_status:'active'});await hydrateFromSupabase();showToast('Catalog entry activated.');}catch(err){showToast(`Activation failed: ${err.message}`);}
+    }));
+  }
+
   function renderAdminRules() {
     const activeCount = USERS.filter(u => u.active).length;
     document.getElementById('app').innerHTML = `
@@ -4214,8 +4563,12 @@ import {
           <h1>Admin · Team Provisioning, Role Access &amp; Taxonomy v4 Governance</h1>
           <p>Pre-provisioned fixed Login IDs &amp; Passwords (zero self-signup / zero email verification), in-CRM member onboarding, 4-Role RBAC (§8.5), live Churn Weights, and Audit Trail.</p>
         </div>
-        <button type="button" class="btn sm" id="exportUsersBtn">${ic('download', 'sm')} Export Team Roster (CSV)</button>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="btn sm soft" id="testPoolerBtn">Test Supavisor Connection</button>
+          <button type="button" class="btn sm" id="exportUsersBtn">${ic('download', 'sm')} Export Team Roster (CSV)</button>
+        </div>
       </div>
+      <p id="poolerTestResult" class="muted" role="status" aria-live="polite" style="margin:-8px 0 14px;font-size:12px">Phase 0 · Verify Worker → Supavisor transaction-pooler connectivity.</p>
 
       <div class="dash-grid">
         <section class="dc s12">
@@ -4269,6 +4622,7 @@ import {
                   <th>Assigned Password</th>
                   <th>Role</th>
                   <th>Team</th>
+                  <th>Menu Access</th>
                   <th>Status</th>
                   <th class="r">Admin Actions</th>
                 </tr>
@@ -4277,6 +4631,8 @@ import {
                 ${USERS.map(u => {
                   const showP = REVEALED_PASS_IDS.has(u.id);
                   const isSelf = CURRENT_USER && CURRENT_USER.id === u.id;
+                  const userRoleTabs = ROLES[u.role]?.tabs || [];
+                  const assignedTabIds = Array.isArray(u.allowedTabs) ? u.allowedTabs : userRoleTabs.map(tab => tab.id);
                   return `
                     <tr style="${u.active ? '' : 'opacity:0.58'}">
                       <td><b>${esc(u.username)}</b>${isSelf ? ' <span class="pill acc" style="font-size:10px">You</span>' : ''}<div class="mono muted" style="font-size:11px">${esc(u.id)}</div></td>
@@ -4291,6 +4647,16 @@ import {
                         </select>
                       </td>
                       <td style="font-size:12px">${esc(u.team)}</td>
+                      <td>
+                        <details class="user-menu-config">
+                          <summary>${Array.isArray(u.allowedTabs) ? `${assignedTabIds.length} assigned` : 'Role defaults'}</summary>
+                          <div class="user-menu-panel">
+                            <b>Visible menus for ${esc(u.username)}</b>
+                            ${userRoleTabs.map(tab => `<label><input type="checkbox" data-u-menu="${esc(u.id)}" data-menu-id="${esc(tab.id)}" ${assignedTabIds.includes(tab.id) ? 'checked' : ''} ${u.role === 'admin' && tab.id === 'admin_rules' ? 'disabled' : ''}> ${esc(tab.label)}</label>`).join('')}
+                            <button type="button" class="btn xs" data-u-menu-default="${esc(u.id)}">Use role defaults</button>
+                          </div>
+                        </details>
+                      </td>
                       <td><span class="pill ${u.active ? 'good' : 'bad'}">${u.active ? 'Active' : 'Deactivated'}</span></td>
                       <td class="r" style="white-space:nowrap">
                         <button type="button" class="btn xs" data-u-edit-email="${esc(u.id)}">Edit ID</button>
@@ -4444,7 +4810,46 @@ import {
       </div>
     `;
 
+    const poolerBtn = document.getElementById('testPoolerBtn');
+    poolerBtn.addEventListener('click', async () => {
+      poolerBtn.disabled = true;
+      poolerBtn.textContent = 'Testing…';
+      const result = document.getElementById('poolerTestResult');
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.access_token) throw new Error('Sign in again to run the connection test.');
+        const response = await fetch('/api/admin/diagnostics/db', {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || !payload.ok) throw new Error(`${payload.error || `Request failed (${response.status}).`}${payload.diagnostic_code ? ` Code: ${payload.diagnostic_code}` : ''}${payload.diagnostic_message ? ` · ${payload.diagnostic_message}` : ''}`);
+        result.textContent = 'Connected: Worker reached Supavisor and SELECT 1 succeeded.';
+        result.style.color = 'var(--good)';
+      } catch (error) {
+        result.textContent = error instanceof Error ? error.message : 'Connection check failed.';
+        result.style.color = 'var(--bad)';
+      } finally {
+        poolerBtn.disabled = false;
+        poolerBtn.textContent = 'Test Supavisor Connection';
+      }
+    });
+
     const actorName = CURRENT_USER ? CURRENT_USER.username : ROLES.admin.persona;
+    const persistMenuAssignment = async (user, allowedTabs) => {
+      const res = await updateUserMenuAccess(user.id, allowedTabs);
+      if (!res.ok) {
+        showToast(`Menu access was not saved for ${user.username}: ${res.error || 'request failed'}`);
+        renderAdminRules();
+        return false;
+      }
+      user.allowedTabs = allowedTabs;
+      saveUsers();
+      const labels = allowedTabs === null ? 'role defaults' : allowedTabs.map(id => (ROLES[user.role].tabs.find(tab => tab.id === id) || {}).label || id).join(', ');
+      AUDIT_LOGS.unshift({ at: nowDyn(), actor: actorName, role: 'ADMIN', action: 'USER_MENU_ACCESS_UPDATED', scope: `${user.username}: ${labels}` });
+      showToast(`Saved menu access for ${user.username}.`);
+      renderAdminRules();
+      return true;
+    };
 
     document.getElementById('genPassBtn').addEventListener('click', () => {
       const rand5 = Math.floor(10000 + Math.random() * 89999);
@@ -4516,14 +4921,44 @@ import {
       const u = USERS.find(x => x.id === sel.dataset.uRole);
       if (!u) return;
       const prev = u.role;
-      u.role = sel.value;
-      adminManageUser({ action: 'update', user_id: u.id, role: UI_TO_DB_ROLE[u.role] || 'Agent' }).catch(() => {});
-      AUDIT_LOGS.unshift({
-        at: nowDyn(), actor: actorName, role: 'ADMIN', action: 'USER_ROLE_CHANGED',
-        scope: `${u.username} (${u.email}): ${prev.toUpperCase()} -> ${u.role.toUpperCase()}`
+      const nextRole = sel.value;
+      adminManageUser({ action: 'update', user_id: u.id, role: UI_TO_DB_ROLE[nextRole] || 'Agent' }).then(async result => {
+        if (!result.ok) {
+          showToast(`Could not update role for ${u.username}: ${result.error || 'request failed'}`);
+          renderAdminRules();
+          return;
+        }
+        u.role = nextRole;
+        u.allowedTabs = null;
+        saveUsers();
+        const resetMenus = await updateUserMenuAccess(u.id, null);
+        if (!resetMenus.ok) showToast(`Role updated, but menu defaults were not reset: ${resetMenus.error || 'request failed'}`);
+        AUDIT_LOGS.unshift({
+          at: nowDyn(), actor: actorName, role: 'ADMIN', action: 'USER_ROLE_CHANGED',
+          scope: `${u.username} (${u.email}): ${prev.toUpperCase()} -> ${u.role.toUpperCase()}`
+        });
+        showToast(`Updated ${u.username} role to ${u.role.toUpperCase()}.`);
+        renderAdminRules();
       });
-      showToast(`Updated ${u.username} role to ${u.role.toUpperCase()}.`);
-      renderAdminRules();
+    }));
+
+    document.querySelectorAll('[data-u-menu]').forEach(input => input.addEventListener('change', () => {
+      const user = USERS.find(u => u.id === input.dataset.uMenu);
+      if (!user) return;
+      const roleTabs = ROLES[user.role]?.tabs || [];
+      const base = Array.isArray(user.allowedTabs) ? user.allowedTabs.slice() : roleTabs.map(tab => tab.id);
+      const next = input.checked ? [...new Set([...base, input.dataset.menuId])] : base.filter(id => id !== input.dataset.menuId);
+      if (!next.length || (user.role === 'admin' && !next.includes('admin_rules'))) {
+        showToast('Each user must retain at least one menu. Admins must retain Admin access settings.');
+        renderAdminRules();
+        return;
+      }
+      persistMenuAssignment(user, next);
+    }));
+
+    document.querySelectorAll('[data-u-menu-default]').forEach(button => button.addEventListener('click', () => {
+      const user = USERS.find(u => u.id === button.dataset.uMenuDefault);
+      if (user) persistMenuAssignment(user, null);
     }));
 
     document.querySelectorAll('[data-u-edit-email]').forEach(b => b.addEventListener('click', () => {
