@@ -1,8 +1,8 @@
 # Carrybee InboundIQ CRM — Product Requirements Document
 
-**Document version:** 3.3 (updated)  
-**Product:** Carrybee InboundIQ — “Smart Answers for Every Delivery”  
-**Status:** Current product baseline  
+**Document version:** 3.3 (updated)
+**Product:** Carrybee InboundIQ — “Smart Answers for Every Delivery”
+**Status:** Current product baseline
 **Last updated:** 2026-11-24
 
 ## 1. Product summary

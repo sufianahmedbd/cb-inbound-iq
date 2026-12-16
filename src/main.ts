@@ -15,6 +15,8 @@ import {
   logCsvExportAudit,
   adminManageUser,
   updateUserMenuAccess,
+  saveIssueTaxonomyEntry,
+  importIssueTaxonomyReference,
 } from './liveSync';
 
 (function() {
@@ -179,7 +181,8 @@ import {
       tabs: [
         { id: 'admin_kam', icon: 'users', label: 'Merchant KAM Master (5-Col)' },
         { id: 'admin_sheets', icon: 'table', label: '8-Sheet Registry & Overflow' },
-        { id: 'admin_rules', icon: 'compass', label: 'Taxonomy v4 & Role Access' }
+        { id: 'admin_rules', icon: 'compass', label: 'Taxonomy v4 & Role Access' },
+        { id: 'admin_taxonomy', icon: 'tag', label: 'Issue Category Catalog' }
       ]
     }
   };
@@ -188,9 +191,10 @@ import {
     const roleTabs = ROLES[viewRole]?.tabs || [];
     if (!user || user.role !== viewRole || !Array.isArray(user.allowedTabs)) return roleTabs;
     const allowed = roleTabs.filter(tab => user.allowedTabs.includes(tab.id));
-    if (user.role === 'admin' && !allowed.some(tab => tab.id === 'admin_rules')) {
-      const adminSettings = roleTabs.find(tab => tab.id === 'admin_rules');
-      if (adminSettings) allowed.push(adminSettings);
+    if (user.role === 'admin') {
+      ['admin_rules', 'admin_taxonomy'].forEach(id => {
+        if (!allowed.some(tab => tab.id === id)) { const requiredTab = roleTabs.find(tab => tab.id === id); if (requiredTab) allowed.push(requiredTab); }
+      });
     }
     return allowed.length ? allowed : roleTabs;
   }
@@ -251,11 +255,11 @@ import {
   const TEAMS = [
     { key: 'Global Ops (Track A)', short: 'Global Ops', color: 'var(--t-global)', track: 'A', slaDesc: 'Global Zone SLA (1–10d)' },
     { key: 'Business Team (KAM)', short: 'KAM Team', color: 'var(--t-kam)', track: 'B', slaDesc: '30m (Fri 2h 30m)' },
-    { key: 'Tech & Product', short: 'Tech & Product', color: 'var(--t-tech)', track: 'B', slaDesc: '2 hours' },
-    { key: 'Accounts', short: 'Accounts', color: 'var(--t-acc)', track: 'B', slaDesc: '2h (Fri 4h)' },
+    { key: 'Tech & Product', short: 'Tech & Product', color: 'var(--t-tech)', track: 'A', slaDesc: '2 hours' },
+    { key: 'Accounts', short: 'Accounts', color: 'var(--t-acc)', track: 'A', slaDesc: '2h (Fri 4h)' },
     { key: 'Activation', short: 'Activation', color: 'var(--t-act)', track: 'B', slaDesc: 'Next working day 6:00 PM' },
     { key: 'Supply & Safety', short: 'Supply & Safety', color: 'var(--t-sup)', track: 'B', slaDesc: 'Next working day (Safety Immediate)' },
-    { key: 'Issue Resolution', short: 'Issue Resolution', color: 'var(--t-ir)', track: 'B', slaDesc: 'Same-day (6:00 PM)' }
+    { key: 'Issue Resolution', short: 'Issue Resolution', color: 'var(--t-ir)', track: 'A', slaDesc: 'Same-day (6:00 PM)' }
   ];
   const teamColor = k => (TEAMS.find(t => t.key === k) || {}).color || 'var(--ink-4)';
 
@@ -328,6 +332,7 @@ import {
   ];
 
   // Verbatim Global Issue Tracker Catalog (6_Global_Ref / category_master) with exact ISD/OSD/CTG SLA days
+  const ISSUE_TAXONOMY_CATALOG = [];
   const GLOBAL_CATALOG = {
     'Execution Request': [
       { sub: 'Order Cancellation Request', type: 'Urgent', sla: { ISD: 1, OSD: 1, CTG: 1 } },
@@ -456,15 +461,15 @@ import {
     { id: 'M30', code: 'M#30', name: 'Payment Method / Bank / MFS Change', users: ['Existing Merchant'], callType: 'Request', track: 'A', owner: 'Global Ops (Track A)', prio: 'P2', slaKind: 'global', parcelReq: false, gCat: 'Execution Request', gSubs: ['Payment Info Update'], themes: ['Change bank account','Update bKash / Nagad MFS','Payment hold verification','Other'], actions: ['Verified merchant identity & pushed MX','Submitted Payment Info Update request'] },
     { id: 'M32', code: 'M#32', name: 'Account Access / OTP / Password Reset', users: ['Existing Merchant','New Merchant'], callType: 'Request', track: 'A', owner: 'Global Ops (Track A)', prio: 'P2', slaKind: 'global', parcelReq: false, gCat: 'Execution Request', gSubs: ['Profile Password Update'], themes: ['OTP not received','Password reset needed','Merchant account locked','Other'], actions: ['Pushed Profile Password Update to MX','Verified registered mobile & guided login'] },
     { id: 'M36', code: 'M#36', name: 'Store Approval / Registration Assistance (E-05)', users: ['New Merchant','Potential Merchant'], callType: 'Request', track: 'A', owner: 'Global Ops (Track A)', prio: 'P2', slaKind: 'global', parcelReq: false, gCat: 'Execution Request', gSubs: ['Store Approval'], themes: ['Store approval pending >24h','New store KYC submission','Store info update needed','Other'], actions: ['Pushed Store Approval to Global MX','Checked KYC docs & flagged Activation if incomplete'], edge: 'E-05' },
-    { id: 'M29', code: 'M#29', name: 'Payment When / How / Statement Inquiry (E-06)', users: ['Existing Merchant','New Merchant'], callType: 'Inquiry', track: 'B', owner: 'Accounts', prio: 'P3', slaKind: 'hours', sla: 2, friBuf: true, parcelReq: false, themes: ['When will payout arrive?','Need weekly statement / invoice','BEFTN / MFS cycle question','Other'], actions: ['Shared payout cycle on call','Logged Accounts Sheet follow-up (2h SLA)'] },
-    { id: 'M31', code: 'M#31', name: 'System / App Bug (Portal, Bulk CSV, API — E-07)', users: ['Existing Merchant','New Merchant','Delivery Agent'], callType: 'Issue', track: 'B', owner: 'Tech & Product', prio: 'P2', slaKind: 'hours', sla: 2, friBuf: false, parcelReq: false, themes: ['Bulk CSV Bangla/UTF-8 error','Merchant portal login/500 error','API webhook failing','Tracking link broken','Other'], actions: ['Routed to Tech & Product Sheet (2h SLA)','Captured error screenshot & gave workaround'], edge: 'E-07' },
+    { id: 'M29', code: 'M#29', name: 'Payment When / How / Statement Inquiry (E-06)', users: ['Existing Merchant','New Merchant'], callType: 'Inquiry', track: 'B', owner: 'Accounts', prio: 'P3', slaKind: 'hours', sla: 2, friBuf: true, parcelReq: false, themes: ['When will payout arrive?','Need weekly statement / invoice','BEFTN / MFS cycle question','Other'], actions: ['Shared payout cycle on call','Logged Accounts issue in the Issue Escalation Tracker (2h SLA)'] },
+    { id: 'M31', code: 'M#31', name: 'System / App Bug (Portal, Bulk CSV, API — E-07)', users: ['Existing Merchant','New Merchant','Delivery Agent'], callType: 'Issue', track: 'B', owner: 'Tech & Product', prio: 'P2', slaKind: 'hours', sla: 2, friBuf: false, parcelReq: false, themes: ['Bulk CSV Bangla/UTF-8 error','Merchant portal login/500 error','API webhook failing','Tracking link broken','Other'], actions: ['Routed to the Issue Escalation Tracker with Tech & Product ownership (2h SLA)','Captured error screenshot & gave workaround'], edge: 'E-07' },
     { id: 'M33', code: 'M#33', name: 'Merchant Seeking KAM / Wants KAM Contact or Change', users: ['Existing Merchant','New Merchant'], callType: 'Request', track: 'B', owner: 'Business Team (KAM)', prio: 'P2', slaKind: 'hours', sla: 0.5, friBuf: true, parcelReq: false, themes: ['Wants KAM callback','Custom rate slab request','Requesting KAM change','Nobody contacted me','Other'], actions: ['Routed to Business Team (KAM) · 30m SLA','Promised KAM callback & gave reference'] },
     { id: 'M34', code: 'M#34', name: 'Complaint Against KAM (Unresponsive / Wrong Info)', users: ['Existing Merchant','New Merchant'], callType: 'Issue', track: 'B', owner: 'Business Team (KAM)', prio: 'P1', slaKind: 'hours', sla: 0.5, friBuf: true, parcelReq: false, themes: ['KAM not responding','Wrong rate/info given by KAM','No handover after KAM change','Other'], actions: ['Escalated to KAM Lead via Business Sheet (30m SLA)','Flagged urgent callback for merchant'] },
     { id: 'M37', code: 'M#37', name: 'New Merchant Onboarding / Activation / KYC Help', users: ['New Merchant','Potential Merchant'], callType: 'Request', track: 'B', owner: 'Activation', prio: 'P3', slaKind: 'next_wd_6pm', parcelReq: false, themes: ['How to create first parcel','KYC document verification','Onboarding training call','Other'], actions: ['Guided on call & routed to Activation Sheet','Scheduled onboarding call (Next WD 6:00 PM)'] },
     { id: 'M38', code: 'M#38', name: 'Potential Merchant Joining Lead (Pricing / Coverage)', users: ['Potential Merchant'], callType: 'Inquiry', track: 'B', owner: 'Activation', prio: 'P3', slaKind: 'next_wd_6pm', parcelReq: false, themes: ['Wants to join CarryBee','Bulk pricing / coverage query','Sales callback requested','Other'], actions: ['Qualified lead & routed to Activation Sheet','Shared ISD/OSD rate card & booked callback'] },
     { id: 'M42', code: 'M#42', name: 'Delivery Agent Payment / Deduction Dispute (E-10)', users: ['Delivery Agent'], callType: 'Issue', track: 'B', owner: 'Supply & Safety', prio: 'P2', slaKind: 'next_wd_6pm', parcelReq: false, themes: ['Commission delayed','Wrong COD deduction','Hub cash mismatch','Other'], actions: ['Logged DA ID & Disputed Amount in Supply Sheet','Routed to Supply & Finance reconciliation'], edge: 'E-10' },
     { id: 'M44', code: 'M#44', name: 'Safety / Security Incident (Robbery, Threat, Accident — E-09)', users: ['Delivery Agent','Existing Merchant','Customer'], callType: 'Issue', track: 'DUAL', owner: 'Supply & Safety', prio: 'P1', slaKind: 'immediate', parcelReq: false, gCat: 'Lost', gSubs: ['Hijacking/Robbery'], themes: ['Parcel snatched / robbery','Physical threat / assault','Road accident during delivery','Other'], actions: ['Immediate Security escalation (Supply Sheet G-09)','Triggered E-09 Dual-Push (Global Lost › Hijacking/Robbery)'], edge: 'E-09' },
-    { id: 'M35', code: 'M#35', name: 'Follow-Up on Open Ticket / SLA Escalation (E-11)', users: ['Existing Merchant','New Merchant','Customer'], callType: 'Inquiry', track: 'B', owner: 'Issue Resolution', prio: 'P1', slaKind: 'same_day_6pm', parcelReq: false, themes: ['Chasing unresolved ticket','SLA breached — needs urgent fix','Threatening churn over repeat issue','Other'], actions: ['Linked existing ticket (E-11) or escalated to Issue Resolution','Notified Shift Supervisor for same-day closure'] },
+    { id: 'M35', code: 'M#35', name: 'Follow-Up on Open Ticket / SLA Escalation (E-11)', users: ['Existing Merchant','New Merchant','Customer'], callType: 'Inquiry', track: 'B', owner: 'Issue Resolution', prio: 'P1', slaKind: 'same_day_6pm', parcelReq: false, themes: ['Chasing unresolved ticket','SLA breached — needs urgent fix','Threatening churn over repeat issue','Other'], actions: ['Linked existing ticket (E-11) or escalated through the Issue Escalation Tracker to Issue Resolution','Notified Shift Supervisor for same-day closure'] },
     { id: 'M47', code: 'M#47', name: 'Merchant-Side Wrong/Defective Product — Redirect (E-08)', users: ['Customer'], callType: 'Inquiry', track: 'NONE', owner: 'Log Only — Redirect to Merchant', prio: 'P4', slaKind: 'none', parcelReq: false, themes: ['Wrong item / size inside sealed box','Defective product refund from merchant','Other'], actions: ['Explained CarryBee courier role & gave merchant contact','Logged Redirect to Merchant (G-13 · Zero Ops push)'], edge: 'E-08' },
     { id: 'M03', code: 'M#03', name: 'Parcel / Order Status & Rate Inquiry (FCR)', users: ['Existing Merchant','New Merchant','Potential Merchant','Customer','Delivery Agent'], callType: 'Inquiry', track: 'NONE', owner: 'Log Only — Resolved on Call', prio: 'P4', slaKind: 'none', parcelReq: false, themes: ['Where is my parcel? (Status OK)','Rate card / coverage area inquiry','Holiday / cutoff hours inquiry','Other'], actions: ['Resolved directly on call (FCR)','Shared live tracking / rate card — no ticket needed'] },
     { id: 'M49', code: 'M#49', name: 'Non-Service / Silent / Wrong Vertical / Abandoned (E-13)', users: ['Existing Merchant','New Merchant','Potential Merchant','Customer','Delivery Agent'], callType: 'None', track: 'NONE', owner: 'Log Only — No Ticket (None)', prio: 'P4', slaKind: 'none', parcelReq: false, themes: ['Silent / blank line','Wrong vertical (Food/Ride)','Wrong number / abandoned','Other'], actions: ['Transferred / closed with None (E-13)','Saved as Log-Only — zero ticket created'], edge: 'E-13' }
@@ -752,6 +757,8 @@ import {
       unverifiedType: false, // E-02
       callType: '',
       reasonId: '',
+      issueCategory: '',
+      issueSubcategory: '',
       theme: '',
       actionTaken: '',
       consignment: '',
@@ -883,10 +890,11 @@ import {
       const c = STATE.call;
       const snap = {
         direction: c.direction, outcome: c.outcome, phone: c.phone, callerType: c.callerType,
-        callType: c.callType, reasonId: c.reasonId, theme: c.theme, actionTaken: c.actionTaken,
+        callType: c.callType, reasonId: c.reasonId, issueCategory: c.issueCategory, issueSubcategory: c.issueSubcategory,
+        theme: c.theme, actionTaken: c.actionTaken,
         sentiment: c.sentiment, note: c.note, consignment: c.consignment, savedAt: Date.now()
       };
-      if (c.phone || c.note || c.reasonId) localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(snap));
+      if (c.phone || c.note || c.reasonId || c.issueCategory) localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(snap));
     } catch (e) {}
   }
 
@@ -899,11 +907,12 @@ import {
       const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
       if (!raw) return false;
       const d = JSON.parse(raw);
-      if (!d || (!d.phone && !d.note && !d.reasonId)) return false;
+      if (!d || (!d.phone && !d.note && !d.reasonId && !d.issueCategory)) return false;
       Object.assign(STATE.call, {
         direction: d.direction || 'Incoming', outcome: d.outcome || 'connected',
         phone: d.phone || '', callerType: d.callerType || '', callType: d.callType || '',
-        reasonId: d.reasonId || '', theme: d.theme || '', actionTaken: d.actionTaken || '',
+        reasonId: d.reasonId || '', issueCategory: d.issueCategory || '', issueSubcategory: d.issueSubcategory || '',
+        theme: d.theme || '', actionTaken: d.actionTaken || '',
         sentiment: d.sentiment || 'Neutral', note: d.note || '', consignment: d.consignment || ''
       });
       if (d.phone) lookupPhone(d.phone);
@@ -1070,6 +1079,7 @@ import {
           STATE.selectedIssueId = ISSUES[0].id;
         }
       }
+      if (bundle.issueTaxonomyCatalog) ISSUE_TAXONOMY_CATALOG.splice(0, ISSUE_TAXONOMY_CATALOG.length, ...bundle.issueTaxonomyCatalog);
       if (bundle.globalFeed && bundle.globalFeed.length > 0) {
         GLOBAL_FEED.splice(0, GLOBAL_FEED.length, ...bundle.globalFeed);
       }
@@ -1282,6 +1292,7 @@ import {
       else if (STATE.tab === 'admin_kam') renderAdminKAM();
       else if (STATE.tab === 'admin_sheets') renderAdminSheets();
       else if (STATE.tab === 'admin_rules') renderAdminRules();
+      else if (STATE.tab === 'admin_taxonomy') renderAdminTaxonomy();
     } catch (error) {
       console.error('InboundIQ view render failed', error);
       const message = error instanceof Error ? error.message : String(error);
@@ -1428,6 +1439,39 @@ import {
   }
 
   function selectedReason() { return TAXONOMY.find(r => r.id === STATE.call.reasonId) || null; }
+  function selectedCatalogEntry() {
+    const c = STATE.call;
+    return ISSUE_TAXONOMY_CATALOG.find(entry => entry.lifecycle_status === 'active' && entry.category_name === c.issueCategory && entry.subcategory_name === c.issueSubcategory) || null;
+  }
+
+  function routeFromCatalog(entry) {
+    const c = STATE.call;
+    const resolution = String(entry.resolution_rule || '').trim().toLowerCase();
+    const route = String(entry.routing_value || '').trim();
+    const zoneKey = String(c.trkZone || (c.parcel ? c.parcel.zone : 'ISD')).toUpperCase();
+    const slaDays = Number(entry[`sla_${zoneKey.toLowerCase()}`] || entry.sla_isd || 0);
+    const due = slaDays > 0 ? new Date(nowDyn().getTime() + slaDays * 86400000) : null;
+    const base = { due, slaText: slaDays > 0 ? `${slaDays}d ${zoneKey} SLA` : 'SLA not configured', rawOwner: route };
+    if (resolution.includes('on call resolve')) return { ...base, track: 'NONE', owner: 'Resolved on Call · Log Only', color: 'var(--good)', why: 'Resolution is On Call Resolve; keep this as an Inbound call log unless an Admin rule forces a route.' };
+    if (entry.route_class === 'log_only' || !route || route === '-') return { ...base, track: 'NONE', owner: 'Log Only', color: 'var(--ink-3)', due: null, slaText: 'Log Only', why: 'The sheet specifies no destination; retain as an Inbound call log.' };
+    if (entry.route_class === 'tracker') return { ...base, track: 'A', owner: `Issue Escalation Tracker · ${route}`, color: 'var(--t-global)', pushBlocked: entry.tracker_supported ? null : 'destination_unsupported', why: entry.tracker_supported ? `Route to Global Issue Tracker · ${route}.` : `Destination is Global Issue Tracker · ${route}, but this destination is not yet verified as push-supported; keep the ticket blocked, never report it as pushed.` };
+    if (['business_sheet','supply_sheet','activation_sheet'].includes(entry.route_class)) return { ...base, track: 'B', destinationClass: entry.route_class, owner: route, color: teamColor(route), why: `Route to the Inbound-owned ${route} response sheet.` };
+    if (entry.route_class === 'internal') return { ...base, track: 'B', destinationClass: 'internal', owner: 'Inbound Internal', color: 'var(--t-kam)', why: 'Route to the supervisor-owned Inbound Internal queue.' };
+    return { ...base, track: 'A', owner: 'Admin Routing Review', color: 'var(--warn)', pushBlocked: 'route_unconfigured', why: `Route value “${route}” is not mapped; blocked for Admin review.` };
+  }
+
+  function isStakeholderSheetOwner(owner) {
+    const normalized = String(owner || '').toLowerCase();
+    return normalized.includes('business team') || normalized.includes('activation') || normalized.includes('supply');
+  }
+
+  function hasTrackerPair(c, r) {
+    const category = c.overrideEnabled ? (c.trkGCat || (r && r.gCat)) : (r && r.gCat);
+    if (!category || !GLOBAL_CATALOG[category]) return false;
+    const validSubs = GLOBAL_CATALOG[category].map(item => item.sub);
+    const sub = c.overrideEnabled ? (c.trkGSub || (r && r.gSubs && r.gSubs[0])) : (r && r.gSubs && r.gSubs[0]);
+    return Boolean(sub && validSubs.includes(sub) && (!r || !r.gCat || r.gCat === category));
+  }
 
   function effectiveGlobalPair(c, r) {
     const gCat = c.trkGCat || (r && r.gCat) || 'Execution Request';
@@ -1447,23 +1491,31 @@ import {
     if (c.outcome === 'no_answer') return { track: 'LOG', owner: 'Call Log (No Answer)', color: 'var(--ink-3)', due: null, slaText: 'Log Only', why: '1-click log of unanswered attempt. Ready immediately for next call.' };
     if (c.callType === 'None') return { track: 'NONE', owner: 'Log Only — No Ticket (Call Type: None)', color: 'var(--ink-3)', due: null, slaText: 'None', why: 'Call Type = None (Silent / Dropped / Wrong Vertical E-13). Saved strictly as Log-Only with zero tickets.' };
 
+    const catalogEntry = selectedCatalogEntry();
+    if (catalogEntry) return routeFromCatalog(catalogEntry);
     const r = selectedReason();
     if (!r) return null;
 
     // E-14 Manual Routing Override
     if (c.overrideEnabled && c.overrideOwner) {
       const isGlob = c.overrideOwner === 'Global Ops (Track A)';
+      const isSheet = !isGlob && isStakeholderSheetOwner(c.overrideOwner);
+      const trackerRoute = isGlob || !isSheet;
       const z = c.trkZone || (c.parcel ? c.parcel.zone : 'ISD');
       const gp = effectiveGlobalPair(c, r);
       const due = isGlob ? new Date(nowDyn().getTime() + (gp.slaByZone[z] || 2) * 86400000) : sameDay6PM(nowDyn());
+      const pushBlocked = trackerRoute && !hasTrackerPair(c, r);
       return {
-        track: isGlob ? 'A' : 'B',
-        owner: c.overrideOwner + ' (E-14 Override)',
-        rawOwner: c.overrideOwner,
+        track: trackerRoute ? 'A' : 'B',
+        pushBlocked: pushBlocked ? 'category_unmapped' : null,
+        owner: isGlob ? 'Global Ops (Track A · MX Override)' : isSheet ? `${c.overrideOwner} (E-14 Override)` : `${c.overrideOwner} (Tracker · E-14 Override)`,
+        rawOwner: isGlob ? 'Global Ops (Track A)' : c.overrideOwner,
         color: teamColor(c.overrideOwner),
         due,
         slaText: isGlob ? `${gp.slaByZone[z]}d ${z} Global SLA` : (TEAMS.find(t => t.key === c.overrideOwner) || {}).slaDesc || 'Same-day 6:00 PM',
-        why: `E-14 Manual Override active (logged to QA audit): redirected from default ${r.owner} → ${c.overrideOwner}.`
+        why: pushBlocked
+          ? `E-14 retained the Tracker route, but this category has no verified Tracker mapping. Not sent: category_unmapped.`
+          : `E-14 Manual Override active (logged to QA audit): redirected from default ${r.owner} → ${c.overrideOwner}. ${trackerRoute ? 'Tracker is the destination.' : 'Stakeholder sheet is the destination.'}`
       };
     }
 
@@ -1505,9 +1557,21 @@ import {
       slaText = h < 1 ? `${Math.round(h * 60)}m SLA` : (h % 1 ? `${Math.floor(h)}h ${Math.round((h % 1) * 60)}m SLA` : `${h}h SLA`);
       if (STATE.fridayBuffer && r.friBuf) slaText += ' (+2h Fri)';
     }
+    if (isStakeholderSheetOwner(r.owner)) {
+      return {
+        track: 'B', owner: r.owner + kamSuffix, rawOwner: r.owner, color: teamColor(r.owner), due, slaText,
+        why: `Stakeholder-sheet exception: ${r.owner} is one of the approved Google Sheets destinations (Business, Activation, or Supply).`
+      };
+    }
+
+    const pushBlocked = !hasTrackerPair(c, r);
     return {
-      track: 'B', owner: r.owner + kamSuffix, rawOwner: r.owner, color: teamColor(r.owner), due, slaText,
-      why: `Dual-writes to ${r.owner} Individual Google Sheet (Primary) + Master Stakeholder Fallback Hub (All_Issues_Fallback).`
+      track: 'A', pushBlocked: pushBlocked ? 'category_unmapped' : null,
+      owner: `Issue Escalation Tracker${r.owner ? ` · ${r.owner}` : ''}`,
+      rawOwner: r.owner || 'Issue Escalation Tracker', color: 'var(--t-global)', due, slaText,
+      why: pushBlocked
+        ? `Tracker is the default destination. This taxonomy reason has no verified Tracker category/sub-category pair, so it is recorded as blocked and will not be sent until Admin maps it.`
+        : `Tracker is the default destination for escalatable issues outside the approved Business, Activation, and Supply sheet routes. ${r.owner} remains the operational owner.`
     };
   }
 
@@ -1749,6 +1813,10 @@ import {
     const callerTickets = digits.length >= 10 ? ISSUES.filter(t => t.phone.replace(/\D/g, '') === digits) : [];
     const callerCalls = digits.length >= 10 ? CALL_LOGS.filter(l => l.phone.replace(/\D/g, '') === digits).slice(0, 3) : [];
     const r = selectedReason();
+    const activeIssueCatalog = ISSUE_TAXONOMY_CATALOG.filter(entry => entry.lifecycle_status === 'active');
+    const issueCategories = [...new Set(activeIssueCatalog.map(entry => entry.category_name).filter(Boolean))].sort((a,b) => a.localeCompare(b));
+    const issueSubs = activeIssueCatalog.filter(entry => entry.category_name === c.issueCategory).sort((a,b) => a.subcategory_name.localeCompare(b.subcategory_name));
+    const selectedIssueEntry = issueSubs.find(entry => entry.subcategory_name === c.issueSubcategory);
     const rt = computeRouting();
     const isFast = c.outcome === 'dropped' || c.outcome === 'callback' || c.outcome === 'no_answer' || c.callType === 'None';
     const quickReasons = TAXONOMY.filter(x => (!c.callerType || x.users.includes(c.callerType)) && (!c.callType || x.callType === c.callType)).slice(0, 6);
@@ -1990,7 +2058,28 @@ import {
               </div>
             </div>
 
-            <!-- Step 3: Exact 4 Call Types (Issue / Request / Inquiry / None) + Contact Reason + Cascading Theme & Action Taken -->
+            <!-- Issue taxonomy and caller guidance from the operational Tracker reference catalog -->
+            <div class="fsec">
+              <div class="fsec-head"><span class="eyebrow">Issue classification</span><span class="muted" style="font-size:11.5px">Select the closest matching issue</span></div>
+              <div class="cols2">
+                <label class="field"><span>Issue Category</span>
+                  <select id="issueCategorySelect"><option value="">Choose issue...</option>${issueCategories.map(name => `<option value="${esc(name)}" ${c.issueCategory===name?'selected':''}>${esc(name)}</option>`).join('')}</select>
+                </label>
+                <label class="field"><span>Sub Issue Category</span>
+                  <select id="issueSubcategorySelect" ${c.issueCategory?'':'disabled'}><option value="">Choose sub issue...</option>${issueSubs.map(entry => `<option value="${esc(entry.subcategory_name)}" ${c.issueSubcategory===entry.subcategory_name?'selected':''}>${esc(entry.subcategory_name)}</option>`).join('')}</select>
+                </label>
+              </div>
+              ${selectedIssueEntry ? `<div class="edge-box" style="margin-top:10px">
+                ${selectedIssueEntry.when_to_select ? `<div><b>When to Select this Sub Category</b><p style="margin:4px 0 8px">${esc(selectedIssueEntry.when_to_select)}</p></div>` : ''}
+                <div class="cols2" style="font-size:12px">
+                  <div><b>Responsible End:</b> ${esc(selectedIssueEntry.responsible_end || '—')}</div><div><b>Accountable End:</b> ${esc(selectedIssueEntry.accountable_end || '—')}</div>
+                  <div><b>Priority:</b> ${esc(selectedIssueEntry.priority || '—')}</div><div><b>SLA (ISD / OSD / CTG):</b> ${esc(selectedIssueEntry.sla_isd || '—')} / ${esc(selectedIssueEntry.sla_osd || '—')} / ${esc(selectedIssueEntry.sla_ctg || '—')}</div>
+                </div>
+                <div style="margin-top:8px"><b>Resolution</b><p style="margin:4px 0 0">${esc(selectedIssueEntry.resolution_rule || 'Resolution guidance has not been loaded for this subcategory yet.')}</p></div>
+              </div>` : ''}
+            </div>
+
+            <!-- Call type and optional legacy Contact Reason mapping -->
             <div class="fsec">
               <div class="fsec-head">
                 <span class="eyebrow">3 · Call Type, Contact Reason, Theme &amp; Action Taken</span>
@@ -2006,7 +2095,7 @@ import {
                   </div>
                 </label>
                 <label class="field">
-                  <span>Full Taxonomy v4 Contact Reason <span class="req">*</span></span>
+                  <span>Legacy Contact Reason (optional)</span>
                   <select id="reasonSelect">
                     <option value="">Choose contact reason...</option>
                     ${TAXONOMY.map(x => `<option value="${x.id}" ${c.reasonId === x.id ? 'selected' : ''}>${esc(x.code)} — ${esc(x.name)} (${x.track === 'NONE' ? 'Log Only' : x.track === 'A' ? 'Global MX: ' + x.gCat : x.owner})</option>`).join('')}
@@ -2030,22 +2119,6 @@ import {
                   `).join('')}
                 </div>
 
-                ${r ? `
-                  <div class="cols2" style="margin-top:10px">
-                    <label class="field">
-                      <span>Cascading Theme ${c.theme === 'Other' ? '<span class="pill warn" style="font-size:10px">QA tracks Other %</span>' : ''}</span>
-                      <select id="themeSelect">
-                        ${(r.themes || ['Other']).map(th => `<option value="${esc(th)}" ${c.theme === th ? 'selected' : ''}>${esc(th)}</option>`).join('')}
-                      </select>
-                    </label>
-                    <label class="field">
-                      <span>Action Taken on Call</span>
-                      <select id="actionSelect">
-                        ${(r.actions || ['Logged & routed']).map(ac => `<option value="${esc(ac)}" ${c.actionTaken === ac ? 'selected' : ''}>${esc(ac)}</option>`).join('')}
-                      </select>
-                    </label>
-                  </div>
-                ` : ''}
 
                 ${r && r.edge === 'E-09' ? `
                   <div class="edge-box danger">
@@ -2148,12 +2221,13 @@ import {
               <div class="route-card" style="--rt:${rt.color}">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
                   <span class="pill ${rt.track === 'A' ? 'acc' : rt.track === 'B' ? 'purple' : rt.track === 'DUAL' ? 'bad' : 'good'}">
-                    ${rt.track === 'A' ? 'Track A · Global MX' : rt.track === 'B' ? 'Track B · Team Sheet' : rt.track === 'DUAL' ? 'Dual Push (A+B)' : 'Log Only · Not Ticketed'}
+                    ${rt.pushBlocked ? 'Tracker · Push Blocked' : rt.track === 'A' ? 'Issue Escalation Tracker' : rt.track === 'B' ? 'Stakeholder Google Sheet' : rt.track === 'DUAL' ? 'Dual Push (Tracker + Supply Sheet)' : 'Log Only · Not Ticketed'}
                   </span>
                   <span class="pill mute">${esc(rt.slaText)}</span>
                 </div>
                 <div class="who">${esc(rt.owner)}</div>
                 <p>${esc(rt.why)}</p>
+                ${rt.pushBlocked ? `<div style="margin-top:8px;padding:9px 10px;border:1px solid var(--warn-border);border-radius:8px;background:var(--warn-soft);color:var(--ink);font-size:12px"><b>Not sent:</b> Tracker category mapping is missing. Ticket will be saved locally as blocked; Admin must map the category before any push.</div>` : ''}
                 ${c.outcome === 'callback' ? `<p style="margin-top:8px;font-weight:650;color:var(--warn)">${ic('calendar', 'sm')} Callback: ${fmtStamp(computeCallbackDate(c))}</p>` : ''}
                 ${rt.due ? `
                   <div class="flow-chain"><span class="me">Inbound Logs</span>→<span>${esc((rt.rawOwner || rt.owner).split(' ·')[0])} Solves</span>→<span class="me">Inbound Confirms</span></div>
@@ -2161,7 +2235,7 @@ import {
                 ` : ''}
               </div>
 
-              ${(rt.track === 'A' || rt.track === 'DUAL') && gp ? `
+              ${(rt.track === 'A' || rt.track === 'DUAL') && !rt.pushBlocked && gp ? `
                 <div class="payload-box">
                   <div class="payload-head">
                     <span>Global Tracker Mapping (Verbatim)</span>
@@ -2292,6 +2366,30 @@ import {
     if (chEl) chEl.addEventListener('change', e => {
       STATE.call.threatChurn = e.target.checked;
       if (e.target.checked) { STATE.call.prio = 'P1'; STATE.call.sentiment = 'Dissatisfied'; }
+      renderCallDesk();
+    });
+    const issueCategorySelect = document.getElementById('issueCategorySelect');
+    if (issueCategorySelect) issueCategorySelect.addEventListener('change', e => {
+      STATE.call.issueCategory = e.target.value;
+      STATE.call.issueSubcategory = '';
+      STATE.call.reasonId = '';
+      saveCallDraftToStorage();
+      renderCallDesk();
+    });
+    const issueSubcategorySelect = document.getElementById('issueSubcategorySelect');
+    if (issueSubcategorySelect) issueSubcategorySelect.addEventListener('change', e => {
+      STATE.call.issueSubcategory = e.target.value;
+      const selectedCatalog = selectedCatalogEntry();
+      if (selectedCatalog?.priority && !STATE.call.prioEdited) STATE.call.prio = selectedCatalog.priority;
+      const mappedLegacy = TAXONOMY.find(reason => reason.gCat === STATE.call.issueCategory && (reason.gSubs || []).includes(STATE.call.issueSubcategory));
+      if (mappedLegacy) {
+        STATE.call.reasonId = mappedLegacy.id;
+        STATE.call.callType = mappedLegacy.callType;
+        if (!STATE.call.prioEdited) STATE.call.prio = mappedLegacy.prio;
+      } else {
+        STATE.call.reasonId = '';
+      }
+      saveCallDraftToStorage();
       renderCallDesk();
     });
     document.querySelectorAll('[data-calltype]').forEach(b => b.addEventListener('click', () => {
@@ -2532,10 +2630,10 @@ import {
       return;
     }
 
-    const r = selectedReason(), rt = computeRouting();
+    const r = selectedReason(), catalogEntry = selectedCatalogEntry(), rt = computeRouting();
     const noteClean = c.note.trim();
     const isTicketed = rt && (rt.track === 'A' || rt.track === 'B' || rt.track === 'DUAL');
-    if (!r || !rt || noteClean.length < (isTicketed ? 30 : 15) || /^\d+$/.test(noteClean.replace(/\s+/g, ''))) {
+    if ((!r && !catalogEntry) || !rt || noteClean.length < (isTicketed ? 30 : 15) || /^\d+$/.test(noteClean.replace(/\s+/g, ''))) {
       showToast(`Enter ${isTicketed ? '30+' : '15+'} non-digit context characters before saving.`);
       return;
     }
@@ -2549,30 +2647,34 @@ import {
     if (isTicketed) {
       const ticketDate = new Date().toISOString().slice(0, 10).replaceAll('-', '');
       createdIssueId = `INB-${ticketDate}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
-      const globalId = (rt.track === 'A' || rt.track === 'DUAL') ? `CB-21-11-${String(430 + ISSUES.length).padStart(4, '0')}` : null;
-      const ownerKey = rt.rawOwner || (rt.track === 'A' ? 'Global Ops (Track A)' : r.owner);
+      const globalId = null; // Set only from the Tracker response; never fabricate external IDs.
+      const ownerKey = rt.rawOwner || (rt.track === 'A' ? 'Global Ops (Track A)' : (r?.owner || 'Inbound Internal'));
       const hub = c.trkHub || (c.parcel ? c.parcel.hub : 'Uttara Hub');
       const zone = c.trkZone || (c.parcel ? c.parcel.zone : 'ISD');
-      const gp = effectiveGlobalPair(c, r);
-      const extraMeta = r.edge === 'E-10' ? ` [E-10 DA: ${c.daId} · Disputed: Tk ${c.disputedAmount}]` : '';
+      const gp = catalogEntry ? { gCat: catalogEntry.category_name, gSub: catalogEntry.subcategory_name, issueType: 'Regular', slaByZone: { ISD: Number(catalogEntry.sla_isd) || 2, OSD: Number(catalogEntry.sla_osd) || 2, CTG: Number(catalogEntry.sla_ctg) || 2 } } : effectiveGlobalPair(c, r);
+      const extraMeta = r?.edge === 'E-10' ? ` [E-10 DA: ${c.daId} · Disputed: Tk ${c.disputedAmount}]` : '';
+      const catalogContext = catalogEntry ? `\nIssue: ${catalogEntry.category_name} › ${catalogEntry.subcategory_name}\nResponsible: ${catalogEntry.responsible_end || '—'} · Accountable: ${catalogEntry.accountable_end || '—'}\nRoute: ${catalogEntry.routing_value || '—'} · Priority: ${catalogEntry.priority || '—'} · SLA ISD/OSD/CTG: ${catalogEntry.sla_isd || '—'}/${catalogEntry.sla_osd || '—'}/${catalogEntry.sla_ctg || '—'}\nResolution: ${catalogEntry.resolution_rule || '—'}\nGuidance: ${catalogEntry.when_to_select || '—'}` : '';
       const issueObj = {
-        id: createdIssueId, globalId, track: rt.track, owner: ownerKey,
+        id: createdIssueId, globalId, track: rt.track, owner: ownerKey, routeClass: catalogEntry?.route_class || null,
         callerType: c.callerType + (c.unverifiedType ? ' (Unverified E-02)' : ''),
         callerName, phone: c.phone.trim(), kam: c.merchant ? c.merchant.kamName : 'Complaint Management',
-        reasonCode: r.code, reasonName: r.name, theme: c.theme, actionTaken: c.actionTaken,
+        reasonCode: r?.code || 'CATALOG', reasonName: catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : (r?.name || 'Unclassified'),
+        issueCategory: c.issueCategory || '', issueSubcategory: c.issueSubcategory || '',
+        theme: '', actionTaken: catalogEntry?.resolution_rule || c.actionTaken,
         gCat: (rt.track === 'A' || rt.track === 'DUAL') ? gp.gCat : null,
         gSub: (rt.track === 'A' || rt.track === 'DUAL') ? gp.gSub : null,
-        gIssueType: (rt.track === 'A' || rt.track === 'DUAL') ? gp.issueType : null,
-        opsMeta: (rt.track === 'A' || rt.track === 'DUAL') ? { validation: 'Pending', opsCategory: 'Pending Ops Triage', cmAssigned: 'Auto-assigning', duplicateOf: null, finalResponse: '' } : null,
+        gIssueType: (rt.track === 'A' || rt.track === 'DUAL') && !rt.pushBlocked ? gp.issueType : null,
+        pushBlocked: rt.pushBlocked || null,
+        opsMeta: (rt.track === 'A' || rt.track === 'DUAL') ? { validation: rt.pushBlocked || 'Pending', opsCategory: rt.pushBlocked ? 'Tracker mapping required' : 'Pending Ops Triage', cmAssigned: rt.pushBlocked ? 'Admin mapping queue' : 'Auto-assigning', duplicateOf: null, finalResponse: '' } : null,
         prio: c.prio, status: 'Raised', threatChurn: c.threatChurn,
         overrideReason: c.overrideEnabled ? c.overrideReason.trim() : '',
         consignment: c.consignment, extraConsignments: c.extraConsignments.slice(), hub, zone,
-        summary: noteClean + extraMeta,
+        summary: noteClean + extraMeta + catalogContext,
         createdAt: now, dueAt: rt.due, slaHours: rt.due ? (rt.due - now) / 3600000 : 2, slaLabel: rt.slaText,
         reminderAt: minsAhead(60), reminderNote: `First follow-up check with ${ownerKey}`,
         reopenCount: 0, feedbackAttempts: 0, rcCode: '', accountability: '', resolutionSummary: '',
         parcelSnapshot: c.parcel ? JSON.parse(JSON.stringify(c.parcel)) : null,
-        opsLayers: (rt.track === 'A' || rt.track === 'DUAL') ? [
+        opsLayers: (rt.track === 'A' || rt.track === 'DUAL') && !rt.pushBlocked ? [
           { layer: 'Layer 1 · Central Ops', by: 'Queued (MX)', at: now, text: `Submitted as ${globalId} [${gp.gCat} › ${gp.gSub}] (${hub}, ${zone}).` },
           { layer: 'Layer 2 · Hub Supervisor', by: 'Pending', at: null, text: 'Awaiting hub review.' },
           { layer: 'Layer 3 · Final Response', by: 'Pending', at: null, text: 'Awaiting Ops final_response.' }
@@ -2580,27 +2682,27 @@ import {
         timeline: []
       };
       pushEvent(issueObj, 'call', CURRENT_AGENT, `${c.direction} IP call (${mmss(c.secs)}): ${noteClean}${extraMeta}`);
-      pushEvent(issueObj, rt.track === 'A' ? 'push' : 'raise', 'CarryBee Router', `Routed to ${rt.owner}${globalId ? ` as ${globalId} [${gp.gCat} › ${gp.gSub}]` : ''}. Due ${rt.due ? fmtStamp(rt.due) : 'ASAP'}.`);
+      pushEvent(issueObj, rt.track === 'A' && !rt.pushBlocked ? 'push' : 'raise', 'CarryBee Router', `${rt.pushBlocked ? `Tracker push blocked: ${rt.pushBlocked}.` : `Routed to ${rt.owner}${globalId ? ` as ${globalId} [${gp.gCat} › ${gp.gSub}]` : ''}.`} Due ${rt.due ? fmtStamp(rt.due) : 'ASAP'}.`);
       if (c.overrideEnabled) pushEvent(issueObj, 'chase', `${CURRENT_AGENT} (E-14)`, `Manual routing override logged: ${c.overrideReason.trim()}`);
       ISSUES.unshift(issueObj);
       STATE.selectedIssueId = createdIssueId;
       issueForPersistence = issueObj;
     } else {
-      GLOBAL_FEED.unshift({ issueId: logId, caller: callerName, kind: 'call', by: CURRENT_AGENT, at: now, text: `[${c.direction} · Log Only · ${r.code}] ${noteClean}` });
+      GLOBAL_FEED.unshift({ issueId: logId, caller: callerName, kind: 'call', by: CURRENT_AGENT, at: now, text: `[${c.direction} · Log Only · ${catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : r?.code || 'UNCLASSIFIED'}] ${noteClean}` });
     }
 
     CALL_LOGS.unshift({
       id: logId, direction: c.direction, outcome: c.outcome, startedAt: c.startedAt || now, durationSec: c.secs,
       agent: CURRENT_AGENT, callerType: c.callerType, callerName, phone: c.phone.trim(),
-      callType: c.callType, routingOutcome: rt.track === 'A' ? 'GLOBAL_API' : rt.track === 'B' ? 'STAKEHOLDER_SHEET' : rt.track === 'DUAL' ? 'DUAL_PUSH' : 'FCR_NO_TICKET',
-      reasonName: `${r.code} · ${r.name}`, theme: c.theme, overrideUsed: c.overrideEnabled,
+      callType: c.callType, routingOutcome: rt.destinationClass === 'internal' ? 'INBOUND_INTERNAL' : rt.track === 'A' ? 'GLOBAL_API' : rt.track === 'B' ? 'STAKEHOLDER_SHEET' : rt.track === 'DUAL' ? 'DUAL_PUSH' : 'FCR_NO_TICKET',
+      reasonName: catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : `${r.code} · ${r.name}`, theme: '', overrideUsed: c.overrideEnabled,
       ticketId: createdIssueId, sentiment: c.sentiment,
       callbackAt: null, callbackStatus: null, note: noteClean
     });
     const savedCallLog = CALL_LOGS[0];
     const saveMessage = createdIssueId
       ? `${logId} saved & ticket ${createdIssueId} routed to ${rt.owner}.`
-      : `${logId} saved as Non-Ticketed Call Log (${r.name}).`;
+      : `${logId} saved as Non-Ticketed Call Log (${catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : (r?.name || 'Unclassified')}).`;
     let callLogSaved = false;
     let ticketSaved = !issueForPersistence;
     const persistence = persistCallLog(savedCallLog, CURRENT_USER?.id, CURRENT_USER?.team)
@@ -4410,6 +4512,47 @@ import {
       showToast(`Simulated OSD row ${row} overflow — ${gid} safely persisted in Supabase!`);
       renderAdminSheets();
     });
+  }
+
+  function renderAdminTaxonomy() {
+    if (CURRENT_USER?.role !== 'admin') { showToast('Admin access required.'); STATE.tab = 'desk'; render(); return; }
+    const entries = ISSUE_TAXONOMY_CATALOG;
+    const categories = [...new Set(entries.map(e => e.category_name))].sort();
+    document.getElementById('app').innerHTML = `
+      <div class="view-head"><div><h1>Admin · Issue Category Catalog</h1><p>Reference catalog from the proposed Tracker sheet plus CRM-admin drafts. Reference rows mirror the source but are not marked pushable; additions remain drafts until their route is verified.</p></div><button class="btn" id="importTaxonomyReference">${ic('refresh', 'sm')} Import / Refresh Tracker Reference</button></div>
+      <div class="dash-grid">
+        <section class="dc s12"><h2>Add category or subcategory</h2><p class="muted">Choose an existing category to add a subcategory, or enter a new category. A draft cannot be pushed to Tracker.</p>
+          <form id="taxonomyAddForm" class="form-grid">
+            <label>Existing category<select id="taxExistingCategory"><option value="">— Create a new category —</option>${categories.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></label>
+            <label>Category name<input id="taxCategoryName" required maxlength="120" placeholder="New or existing category"></label>
+            <label>Subcategory name<input id="taxSubcategoryName" required maxlength="160" placeholder="Subcategory"></label>
+            <label>Route class<select id="taxRoute"><option value="unconfigured">Unconfigured · blocked</option><option value="tracker">Tracker</option><option value="business_sheet">Business sheet</option><option value="supply_sheet">Supply sheet</option><option value="activation_sheet">Activation sheet</option><option value="internal">Inbound internal</option><option value="log_only">Log only</option></select></label>
+            <label>Resolution rule<input id="taxResolution" placeholder="e.g. Call back Needed / On Call Resolve"></label>
+            <label>When to select this subcategory<textarea id="taxWhenToSelect" rows="2" placeholder="Agent guidance for choosing this issue"></textarea></label>
+            <label>Priority<select id="taxPriority"><option value="">Not set</option><option>Low</option><option>Regular</option><option>Urgent</option><option>Critical</option></select></label>
+            <label>ISD SLA (days)<input id="taxIsd" type="number" min="0" step="1"></label><label>OSD SLA (days)<input id="taxOsd" type="number" min="0" step="1"></label><label>CTG SLA (days)<input id="taxCtg" type="number" min="0" step="1"></label>
+            <label><input id="taxSupported" type="checkbox"> Destination verified as supported</label>
+            <div><button class="btn" type="submit">Save as draft</button></div>
+          </form>
+        </section>
+        <section class="dc s12"><h2>CRM-managed additions (${entries.length})</h2><p class="muted">Draft entries are not selectable for dispatch. Activation requires a route, resolution, priority, all three SLAs, and destination support confirmation.</p>
+          <div class="table-wrap"><table><thead><tr><th>Category</th><th>Subcategory</th><th>Status</th><th>Route</th><th>Priority</th><th>SLA ISD/OSD/CTG</th><th>Action</th></tr></thead><tbody>${entries.map(e=>`<tr><td>${esc(e.category_name)}</td><td>${esc(e.subcategory_name)}</td><td>${esc(e.lifecycle_status)}</td><td>${esc(e.route_class)}</td><td>${esc(e.priority||'—')}</td><td>${esc(e.sla_isd||'—')} / ${esc(e.sla_osd||'—')} / ${esc(e.sla_ctg||'—')}</td><td>${e.lifecycle_status==='draft'?`<button class="btn sm" data-tax-activate="${esc(e.id)}">Activate</button>`:'Active'}</td></tr>`).join('') || '<tr><td colspan="7">No admin-created entries yet.</td></tr>'}</tbody></table></div>
+        </section>
+      </div>`;
+    document.getElementById('importTaxonomyReference').addEventListener('click', async () => { const btn=document.getElementById('importTaxonomyReference'); btn.disabled=true; try { const result=await importIssueTaxonomyReference(); await hydrateFromSupabase(); showToast(`Imported ${result.imported} rows across ${result.categories} categories as non-pushable reference.`); } catch(err) { showToast(`Import failed: ${err.message}`); } finally { const current=document.getElementById('importTaxonomyReference'); if(current) current.disabled=false; } });
+    const existing = document.getElementById('taxExistingCategory');
+    existing.addEventListener('change',()=>{const v=existing.value;if(v)document.getElementById('taxCategoryName').value=v;});
+    document.getElementById('taxonomyAddForm').addEventListener('submit',async ev=>{
+      ev.preventDefault(); const category=document.getElementById('taxCategoryName').value.trim(); const subcategory=document.getElementById('taxSubcategoryName').value.trim();
+      if(entries.some(e=>e.category_name.toLowerCase()===category.toLowerCase() && e.subcategory_name.toLowerCase()===subcategory.toLowerCase())) { showToast('That category and subcategory already exist in the reference or CRM catalog.'); return; }
+      try { await saveIssueTaxonomyEntry({category_name:category,subcategory_name:document.getElementById('taxSubcategoryName').value,lifecycle_status:'draft',route_class:document.getElementById('taxRoute').value,resolution_rule:document.getElementById('taxResolution').value,when_to_select:document.getElementById('taxWhenToSelect').value,priority:document.getElementById('taxPriority').value,sla_isd:document.getElementById('taxIsd').value,sla_osd:document.getElementById('taxOsd').value,sla_ctg:document.getElementById('taxCtg').value,tracker_supported:document.getElementById('taxSupported').checked,created_by:CURRENT_USER?.id,actor_name:CURRENT_USER?.username}); await hydrateFromSupabase(); showToast('Saved as draft. This entry is not routable yet.'); }
+      catch(err){showToast(`Could not save catalog entry: ${err.message}`);}
+    });
+    document.querySelectorAll('[data-tax-activate]').forEach(btn=>btn.addEventListener('click',async()=>{
+      const e=entries.find(x=>x.id===btn.dataset.taxActivate); if(!e)return;
+      if(!e.route_class||e.route_class==='unconfigured'||!e.resolution_rule||!e.priority||!e.sla_isd||!e.sla_osd||!e.sla_ctg||!e.tracker_supported){showToast('Activation blocked: configure route, resolution, priority, ISD/OSD/CTG SLA, and confirm destination support first.');return;}
+      try{await saveIssueTaxonomyEntry({...e,lifecycle_status:'active'});await hydrateFromSupabase();showToast('Catalog entry activated.');}catch(err){showToast(`Activation failed: ${err.message}`);}
+    }));
   }
 
   function renderAdminRules() {

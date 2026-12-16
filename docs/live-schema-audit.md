@@ -1,6 +1,6 @@
 # Live Supabase schema audit
 
-**Project:** `cvgrryozzonwfnwpjxuf`  
+**Project:** `cvgrryozzonwfnwpjxuf`
 **Scope:** Read-only inspection of live table metadata, keys, indexes, and row counts; no schema or data changes were made during this audit.
 
 ## Live state
