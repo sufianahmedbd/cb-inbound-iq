@@ -39,6 +39,7 @@ export interface LiveWorkspaceBundle {
   issues: Array<Record<string, any>>;
   globalFeed: Array<{ issueId: string; caller: string; kind: string; by: string; at: Date; text: string }>;
   issueTaxonomyCatalog?: Array<Record<string, any>>;
+  issueTaxonomyLoadError?: string;
 }
 
 const PRE_PASSWORDS: Record<string, string> = {
@@ -123,7 +124,13 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
   if (evRes.error) throw new Error(`Could not load ticket events: ${evRes.error.message}`);
 
   const out: Partial<LiveWorkspaceBundle> = {};
-  if (!taxonomyRes.error && taxonomyRes.data) out.issueTaxonomyCatalog = taxonomyRes.data;
+  if (taxonomyRes.error) {
+    out.issueTaxonomyLoadError = taxonomyRes.error.message;
+    console.error('Could not load issue taxonomy catalog:', taxonomyRes.error);
+  } else {
+    out.issueTaxonomyCatalog = taxonomyRes.data || [];
+    out.issueTaxonomyLoadError = '';
+  }
 
   if (profRes.data && profRes.data.length > 0) {
     out.profiles = profRes.data.map((p: any) => ({

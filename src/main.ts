@@ -333,6 +333,7 @@ import {
 
   // Verbatim Global Issue Tracker Catalog (6_Global_Ref / category_master) with exact ISD/OSD/CTG SLA days
   const ISSUE_TAXONOMY_CATALOG = [];
+  let ISSUE_TAXONOMY_LOAD_ERROR = '';
   const GLOBAL_CATALOG = {
     'Execution Request': [
       { sub: 'Order Cancellation Request', type: 'Urgent', sla: { ISD: 1, OSD: 1, CTG: 1 } },
@@ -1080,6 +1081,7 @@ import {
         }
       }
       if (bundle.issueTaxonomyCatalog) ISSUE_TAXONOMY_CATALOG.splice(0, ISSUE_TAXONOMY_CATALOG.length, ...bundle.issueTaxonomyCatalog);
+      if (typeof bundle.issueTaxonomyLoadError === 'string') ISSUE_TAXONOMY_LOAD_ERROR = bundle.issueTaxonomyLoadError;
       if (bundle.globalFeed && bundle.globalFeed.length > 0) {
         GLOBAL_FEED.splice(0, GLOBAL_FEED.length, ...bundle.globalFeed);
       }
@@ -2069,6 +2071,11 @@ import {
                   <select id="issueSubcategorySelect" ${c.issueCategory?'':'disabled'}><option value="">Choose sub issue...</option>${issueSubs.map(entry => `<option value="${esc(entry.subcategory_name)}" ${c.issueSubcategory===entry.subcategory_name?'selected':''}>${esc(entry.subcategory_name)}</option>`).join('')}</select>
                 </label>
               </div>
+              ${ISSUE_TAXONOMY_CATALOG.filter(entry => entry.lifecycle_status === 'active').length === 0 ? `<div class="edge-box" role="status" style="margin-top:10px">
+                <b>${ISSUE_TAXONOMY_LOAD_ERROR ? 'Issue categories could not be loaded.' : 'No active issue categories were returned.'}</b>
+                <p style="margin:4px 0 8px">${ISSUE_TAXONOMY_LOAD_ERROR ? esc(ISSUE_TAXONOMY_LOAD_ERROR) : 'The database read succeeded, but returned no active taxonomy entries.'}</p>
+                <button type="button" class="btn btn-sm" id="retryIssueTaxonomy">Retry loading</button>
+              </div>` : ''}
               ${selectedIssueEntry ? `<div class="edge-box" style="margin-top:10px">
                 ${selectedIssueEntry.when_to_select ? `<div><b>When to Select this Sub Category</b><p style="margin:4px 0 8px">${esc(selectedIssueEntry.when_to_select)}</p></div>` : ''}
                 <div class="cols2" style="font-size:12px">
@@ -2367,6 +2374,16 @@ import {
       STATE.call.threatChurn = e.target.checked;
       if (e.target.checked) { STATE.call.prio = 'P1'; STATE.call.sentiment = 'Dissatisfied'; }
       renderCallDesk();
+    });
+    const retryIssueTaxonomy = document.getElementById('retryIssueTaxonomy');
+    if (retryIssueTaxonomy) retryIssueTaxonomy.addEventListener('click', async () => {
+      retryIssueTaxonomy.disabled = true;
+      retryIssueTaxonomy.textContent = 'Loading…';
+      await hydrateFromSupabase();
+      if (!ISSUE_TAXONOMY_CATALOG.some(entry => entry.lifecycle_status === 'active')) {
+        const retryButton = document.getElementById('retryIssueTaxonomy');
+        if (retryButton) { retryButton.disabled = false; retryButton.textContent = 'Retry loading'; }
+      }
     });
     const issueCategorySelect = document.getElementById('issueCategorySelect');
     if (issueCategorySelect) issueCategorySelect.addEventListener('change', e => {
