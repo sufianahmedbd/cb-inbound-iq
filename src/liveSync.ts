@@ -124,11 +124,23 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
   if (evRes.error) throw new Error(`Could not load ticket events: ${evRes.error.message}`);
 
   const out: Partial<LiveWorkspaceBundle> = {};
-  if (taxonomyRes.error) {
-    out.issueTaxonomyLoadError = taxonomyRes.error.message;
-    console.error('Could not load issue taxonomy catalog:', taxonomyRes.error);
+  if (taxonomyRes.error || !taxonomyRes.data?.length) {
+    try {
+      const response = await callWorkerApi('/api/taxonomy/catalog');
+      if (!response.ok) throw new Error(`Catalog API returned HTTP ${response.status}`);
+      const payload = await response.json() as { rows?: Array<Record<string, any>>; count?: number };
+      out.issueTaxonomyCatalog = Array.isArray(payload.rows) ? payload.rows : [];
+      out.issueTaxonomyLoadError = out.issueTaxonomyCatalog.length
+        ? ''
+        : `Both Supabase reads returned no active taxonomy rows (direct read: ${taxonomyRes.error?.message || '0 rows'}).`;
+      console.info(`Loaded ${out.issueTaxonomyCatalog.length} active issue taxonomy entries via Worker API.`);
+    } catch (fallbackError) {
+      out.issueTaxonomyCatalog = taxonomyRes.data || [];
+      out.issueTaxonomyLoadError = `${taxonomyRes.error?.message || 'Direct Supabase read returned 0 rows.'} Worker fallback failed: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}`;
+      console.error('Could not load issue taxonomy catalog:', out.issueTaxonomyLoadError);
+    }
   } else {
-    out.issueTaxonomyCatalog = taxonomyRes.data || [];
+    out.issueTaxonomyCatalog = taxonomyRes.data;
     out.issueTaxonomyLoadError = '';
   }
 
