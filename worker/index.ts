@@ -172,7 +172,7 @@ app.post('/api/webhooks/stakeholder-sheet', async (c) => {
 
 // JWT Auth Middleware for /api/* (except /api/health and /api/webhooks/*)
 app.use('/api/*', async (c, next) => {
-  if (c.req.path === '/api/health' || c.req.path.startsWith('/api/webhooks/')) {
+  if (c.req.path === '/api/health' || c.req.path === '/api/taxonomy/catalog' || c.req.path.startsWith('/api/webhooks/')) {
     return next();
   }
   const authHeader = c.req.header('Authorization') || '';
@@ -201,6 +201,22 @@ app.use('/api/*', async (c, next) => {
   c.set('profile', profile as CallerProfile);
   c.set('supabaseAdmin', sb);
   await next();
+});
+
+// Public read-only catalog endpoint: taxonomy is non-sensitive reference data.
+// This also gives the Call Desk a stable path if direct browser PostgREST reads are RLS-blocked.
+app.get('/api/taxonomy/catalog', async (c) => {
+  const { data, error } = await createSupabaseAdmin(c.env)
+    .from('issue_taxonomy_catalog')
+    .select('id, category_name, subcategory_name, lifecycle_status, route_class, resolution_rule, priority, sla_isd, sla_osd, sla_ctg, tracker_supported, responsible_end, accountable_end, routing_value, team_rest, when_to_select')
+    .eq('lifecycle_status', 'active')
+    .order('category_name')
+    .order('subcategory_name');
+  if (error) {
+    console.error('Public taxonomy catalog read failed', error.message);
+    return c.json({ error: 'Taxonomy catalog is temporarily unavailable.' }, 503);
+  }
+  return c.json({ rows: data || [], count: data?.length || 0 });
 });
 
 // Phase-0 Supavisor connectivity spike. Registered after JWT middleware so the
