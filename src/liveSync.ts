@@ -131,11 +131,11 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
     try {
       const response = await callWorkerApi('/api/taxonomy/catalog');
       if (!response.ok) throw new Error(`Catalog API returned HTTP ${response.status}`);
-      const payload = await response.json() as { rows?: Array<Record<string, any>>; count?: number };
+      const payload = await response.json() as { rows?: Array<Record<string, any>>; count?: number; project?: string };
       out.issueTaxonomyCatalog = Array.isArray(payload.rows) ? payload.rows : [];
       out.issueTaxonomyLoadError = out.issueTaxonomyCatalog.length
         ? ''
-        : `Both Supabase reads returned no active taxonomy rows (direct read: ${taxonomyRes.error?.message || '0 rows'}).`;
+        : `The Worker connected to Supabase project ${payload.project || 'unknown'} but returned 0 active rows. Direct browser read: ${taxonomyRes.error?.message || '0 rows'}. Expected 232 active rows in project cvgrryozzonwfnwpjxuf.`;
       console.info(`Loaded ${out.issueTaxonomyCatalog.length} active issue taxonomy entries via Worker API.`);
     } catch (fallbackError) {
       out.issueTaxonomyCatalog = taxonomyRes.data || [];
