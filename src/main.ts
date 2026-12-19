@@ -1826,7 +1826,6 @@ import {
     const selectedIssueEntry = issueSubs.find(entry => entry.subcategory_name === c.issueSubcategory);
     const rt = computeRouting();
     const isFast = c.outcome === 'dropped' || c.outcome === 'callback' || c.outcome === 'no_answer' || c.callType === 'None';
-    const quickReasons = TAXONOMY.filter(x => (!c.callerType || x.users.includes(c.callerType)) && (!c.callType || x.callType === c.callType)).slice(0, 6);
     const pHint = parcelDiscrepancyHint(c.parcel, c.note, r);
     const gp = r ? effectiveGlobalPair(c, r) : null;
     const hiveHubSuggestions = c.parcel ? [c.parcel.lmh_hub, c.parcel.current_hub, c.parcel.pickup_hub].filter(Boolean) : [];
@@ -2099,27 +2098,20 @@ import {
               </div>` : ''}
             </div>
 
-            <!-- Call type and optional legacy Contact Reason mapping -->
-            <div class="fsec">
-              <div class="fsec-head">
-                <span class="eyebrow">Call Type</span>
-                <span class="muted" style="font-size:11.5px">Exact Taxonomy v4</span>
-              </div>
-              <div class="cols2" style="margin-bottom:10px">
-                <label class="field">
+              <!-- Call Type selector; legacy contact-reason UI is intentionally removed. -->
+              <div class="fsec">
+                <div class="fsec-head">
+                  <span class="eyebrow">Call Type</span>
+                  <span class="muted" style="font-size:11.5px">Auto-selected from the chosen subcategory</span>
+                </div>
+                <div style="margin-bottom:10px">
+                  <label class="field">
                   <span>Call Type <span class="req">*</span></span>
                   <div class="seg-ctl">
                     ${['Issue','Request','Inquiry','Complaint','None'].map(k => `
                       <button type="button" data-calltype="${k}" class="${c.callType === k ? 'on' : ''}" style="min-height:38px;padding:0 12px;font-size:12.5px">${k}</button>
                     `).join('')}
                   </div>
-                </label>
-                <label class="field">
-                  <span>Legacy Contact Reason (optional)</span>
-                  <select id="reasonSelect">
-                    <option value="">Choose contact reason...</option>
-                    ${TAXONOMY.map(x => `<option value="${x.id}" ${c.reasonId === x.id ? 'selected' : ''}>${esc(x.code)} — ${esc(x.name)} (${x.track === 'NONE' ? 'Log Only' : x.track === 'A' ? 'Global MX: ' + x.gCat : x.owner})</option>`).join('')}
-                  </select>
                 </label>
               </div>
 
@@ -2130,16 +2122,6 @@ import {
                   <input type="text" id="noteInput" value="${esc(c.note)}" placeholder="Optional 1-line note (e.g. Wrong vertical — transferred to Food)">
                 </div>
               ` : `
-                <div class="qchips">
-                  ${quickReasons.map(x => `
-                    <button type="button" class="qchip ${c.reasonId === x.id ? 'on' : ''}" data-rid="${x.id}">
-                      <small>${esc(x.code)} · ${x.track === 'NONE' ? 'Log Only' : x.track === 'A' ? `Global: ${x.gCat}` : x.owner}</small>
-                      <b>${esc(x.name)}</b>
-                    </button>
-                  `).join('')}
-                </div>
-
-
                 ${r && r.edge === 'E-09' ? `
                   <div class="edge-box danger">
                     <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:var(--bad)">
@@ -2462,10 +2444,6 @@ import {
       if (b.dataset.calltype === 'None') STATE.call.reasonId = 'M49';
       renderCallDesk();
     }));
-    document.querySelectorAll('[data-rid]').forEach(b => b.addEventListener('click', () => pickReason(b.dataset.rid)));
-    const rSel = document.getElementById('reasonSelect');
-    if (rSel) rSel.addEventListener('change', e => pickReason(e.target.value));
-
     const thSel = document.getElementById('themeSelect');
     if (thSel) thSel.addEventListener('change', e => {
       STATE.call.theme = e.target.value;
@@ -2603,22 +2581,6 @@ import {
       const target = document.getElementById(activeId);
       if (target) { target.focus(); if (selStart !== null && target.setSelectionRange) { try { target.setSelectionRange(selStart, selStart); } catch(_) {} } }
     }
-  }
-
-  function pickReason(rid) {
-    const r = TAXONOMY.find(x => x.id === rid);
-    STATE.call.reasonId = rid;
-    if (r) {
-      STATE.call.callType = r.callType;
-      STATE.call.theme = (r.themes && r.themes[0]) || 'Other';
-      STATE.call.actionTaken = (r.actions && r.actions[0]) || '';
-      if (r.gCat) {
-        STATE.call.trkGCat = r.gCat;
-        STATE.call.trkGSub = (r.gSubs && r.gSubs[0]) || '';
-      }
-      if (!STATE.call.prioEdited) STATE.call.prio = r.prio;
-    }
-    renderCallDesk();
   }
 
   async function startOutgoingCallback(logId) {
