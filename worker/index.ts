@@ -206,7 +206,15 @@ app.use('/api/*', async (c, next) => {
 // Public read-only catalog endpoint: taxonomy is non-sensitive reference data.
 // This also gives the Call Desk a stable path if direct browser PostgREST reads are RLS-blocked.
 app.get('/api/taxonomy/catalog', async (c) => {
-  const { data, error } = await createSupabaseAdmin(c.env)
+  // The browser fallback calls this route with the signed-in user's JWT. Use
+  // that authenticated context so the catalog's authenticated-read RLS policy
+  // works even when no service-role secret is configured on the Worker.
+  const authorization = c.req.header('Authorization') || '';
+  const bearer = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
+  const catalogClient = bearer
+    ? createSupabaseUserClient(c.env, bearer)
+    : createSupabaseAdmin(c.env);
+  const { data, error } = await catalogClient
     .from('issue_taxonomy_catalog')
     .select('id, category_name, subcategory_name, lifecycle_status, route_class, resolution_rule, priority, sla_isd, sla_osd, sla_ctg, tracker_supported, responsible_end, accountable_end, routing_value, team_rest, when_to_select, call_type, priority_scale_inbound_cc, priority_category_inbound_cc')
     .eq('lifecycle_status', 'active')

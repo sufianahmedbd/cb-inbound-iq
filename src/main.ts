@@ -2066,7 +2066,7 @@ import {
 
             <!-- Issue taxonomy and caller guidance from the operational Tracker reference catalog -->
             <div class="fsec">
-              <div class="fsec-head"><span class="eyebrow">Issue classification</span><span class="muted" style="font-size:11.5px">Select the closest matching issue</span></div>
+              <div class="fsec-head"><span class="eyebrow">Issue classification</span><span class="muted" style="font-size:11.5px">${activeIssueCatalog.length} active subcategories loaded · Select the closest matching issue</span></div>
               <div class="cols2">
                 <label class="field"><span>Issue Category</span>
                   <select id="issueCategorySelect"><option value="">Choose issue...</option>${issueCategories.map(name => `<option value="${esc(name)}" ${c.issueCategory===name?'selected':''}>${esc(name)}</option>`).join('')}</select>
