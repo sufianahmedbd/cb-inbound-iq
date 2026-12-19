@@ -119,9 +119,12 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
     supabase.from('issue_taxonomy_catalog').select('*').order('category_name').order('subcategory_name'),
   ]);
 
-  if (clRes.error) throw new Error(`Could not load call logs: ${clRes.error.message}`);
-  if (tktRes.error) throw new Error(`Could not load tickets: ${tktRes.error.message}`);
-  if (evRes.error) throw new Error(`Could not load ticket events: ${evRes.error.message}`);
+  // Keep failures in adjacent CRM feeds from aborting independent reference data.
+  // In particular, the Call Desk taxonomy must still hydrate if a ticket/event
+  // query fails because of an unrelated schema or policy issue.
+  if (clRes.error) console.warn('Could not load call logs:', clRes.error.message);
+  if (tktRes.error) console.warn('Could not load tickets:', tktRes.error.message);
+  if (evRes.error) console.warn('Could not load ticket events:', evRes.error.message);
 
   const out: Partial<LiveWorkspaceBundle> = {};
   if (taxonomyRes.error || !taxonomyRes.data?.length) {
