@@ -346,6 +346,7 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
         gCat: t.global_category || null,
         gSub: t.global_sub_category || null,
         gIssueType: t.global_issue_type || null,
+        trackerPushEnabled: t.tracker_push_enabled !== false,
         opsMeta: isTrackA
           ? {
               validation: t.global_validation || 'Pending',
@@ -356,6 +357,8 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
             }
           : null,
         prio: t.priority_scale || 'P2',
+        inboundCcPriorityScale: t.inbound_cc_priority_scale || '',
+        inboundCcPriorityCategory: t.inbound_cc_priority_category || '',
         status: uiStatus,
         awaitingConfirm: isAwaiting,
         reopened: Boolean(t.reopen_count > 0 && t.crm_status !== 'Closed'),
@@ -544,7 +547,9 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
     extra_consignment_ids: issue.extraConsignments || [],
     delivery_hub: issue.hub || null,
     delivery_zone: issue.zone || null,
-    call_type: 'Issue',
+    call_type: issue.callType || 'Issue',
+    inbound_cc_priority_scale: issue.inboundCcPriorityScale || null,
+    inbound_cc_priority_category: issue.inboundCcPriorityCategory || null,
     matrix_id: matrixId,
     contact_reason: issue.reasonName || 'Unclassified',
     theme: issue.theme || 'Other',
@@ -564,9 +569,10 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
     global_category: issue.gCat || null,
     global_sub_category: issue.gSub || null,
     global_issue_type: issue.gIssueType || null,
-    global_sync_status: issue.pushBlocked ? 'FAILED' : track === 'GLOBAL_MX' || track === 'DUAL_PUSH' ? 'PENDING' : null,
+    tracker_push_enabled: issue.trackerPushEnabled !== false,
+    global_sync_status: issue.pushBlocked ? 'FAILED' : (track === 'GLOBAL_MX' || track === 'DUAL_PUSH') ? (issue.trackerPushEnabled === false ? 'SKIPPED' : 'PENDING') : null,
     global_validation: issue.pushBlocked || null,
-    global_ops_status: track === 'GLOBAL_MX' || track === 'DUAL_PUSH' ? 'Open' : null,
+    global_ops_status: (track === 'GLOBAL_MX' || track === 'DUAL_PUSH') && issue.trackerPushEnabled !== false ? 'Open' : null,
     target_sheet_key: issue.routeClass !== 'internal' && (track === 'STAKEHOLDER_SHEET' || track === 'DUAL_PUSH') ? mapOwnerToSheetKey(issue.owner || '') : null,
     sheet_sync_status: issue.routeClass === 'internal' ? null : (track === 'STAKEHOLDER_SHEET' || track === 'DUAL_PUSH') ? 'PENDING' : null,
     crm_status: 'Open',
@@ -591,7 +597,7 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
     assertSaved('Save ticket timeline', eventError);
   }
 
-  if (!issue.pushBlocked && (track === 'GLOBAL_MX' || track === 'DUAL_PUSH')) {
+  if (!issue.pushBlocked && issue.trackerPushEnabled !== false && (track === 'GLOBAL_MX' || track === 'DUAL_PUSH')) {
     const { error: outboxError } = await supabase.from('sync_outbox').upsert({
       idempotency_key: `${issue.id}:GLOBAL_API`, ticket_id: issue.id, target: 'GLOBAL_API',
       payload: { channel: 'MX', issue_type: issue.gIssueType || 'Regular', category: issue.gCat, subcategory: issue.gSub, hub: issue.hub, consignment_id: issue.consignment, summary: issue.summary, merchant_phone: issue.phone }, status: 'queued',

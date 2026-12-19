@@ -208,7 +208,7 @@ app.use('/api/*', async (c, next) => {
 app.get('/api/taxonomy/catalog', async (c) => {
   const { data, error } = await createSupabaseAdmin(c.env)
     .from('issue_taxonomy_catalog')
-    .select('id, category_name, subcategory_name, lifecycle_status, route_class, resolution_rule, priority, sla_isd, sla_osd, sla_ctg, tracker_supported, responsible_end, accountable_end, routing_value, team_rest, when_to_select')
+    .select('id, category_name, subcategory_name, lifecycle_status, route_class, resolution_rule, priority, sla_isd, sla_osd, sla_ctg, tracker_supported, responsible_end, accountable_end, routing_value, team_rest, when_to_select, call_type, priority_scale_inbound_cc, priority_category_inbound_cc')
     .eq('lifecycle_status', 'active')
     .order('category_name')
     .order('subcategory_name');
@@ -304,10 +304,16 @@ app.post('/api/admin/taxonomy/import-reference', async (c) => {
   const sb = c.get('supabaseAdmin');
   try {
     const token = await getGoogleAccessToken(c.env.GOOGLE_SERVICE_ACCOUNT_JSON);
-    // The linked source tab (gid 1835046296) is currently titled Category; it was
-    // previously referred to as Updated. Start at row 2 to include the first
-    // taxonomy entry, and include column L (agent selection guidance).
-    const rows = await readSheetRange(token, '1OAW9VT6cS2ldJvlkSVE7LAor1rwftx4O1ZZyYRZRv_U', 'Category!A2:L266');
+    // CRM Import is the designated taxonomy source. Include the Call Type and
+    // Inbound CC-only priority columns (M:O) along with routing guidance.
+    const rows = await readSheetRange(token, '1OAW9VT6cS2ldJvlkSVE7LAor1rwftx4O1ZZyYRZRv_U', "'CRM Import'!A2:O266");
+    // Keep confirmed/manual routing decisions in CRM when refreshing reference
+    // metadata from the sheet; this import must not silently undo route reviews.
+    const { data: existingRoutes, error: existingRouteError } = await sb
+      .from('issue_taxonomy_catalog')
+      .select('category_name,subcategory_name,route_class,routing_value,tracker_supported');
+    if (existingRouteError) throw existingRouteError;
+    const routeByPair = new Map((existingRoutes || []).map((row) => [`${row.category_name}\u0000${row.subcategory_name}`, row]));
     let category = '';
     const records = rows.map((r) => {
       const cell = (i: number) => String(r[i] ?? '').trim();
@@ -315,6 +321,7 @@ app.post('/api/admin/taxonomy/import-reference', async (c) => {
       const subcategory = cell(1);
       if (!category || !subcategory) return null;
       const rawRoute = cell(4);
+      const existing = routeByPair.get(`${category}\u0000${subcategory}`);
       const routeKey = rawRoute.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
       let route_class = 'unconfigured';
       if (['lmh','fmh','ir','tech','accounts','tnl','central sort'].includes(routeKey)) route_class = 'tracker';
@@ -323,12 +330,17 @@ app.post('/api/admin/taxonomy/import-reference', async (c) => {
       else if (routeKey.includes('activation')) route_class = 'activation_sheet';
       else if (routeKey === 'inbound internal') route_class = 'internal';
       else if (routeKey === 'log only' || !rawRoute || rawRoute === '-') route_class = 'log_only';
+      if (existing?.route_class && existing.route_class !== 'unconfigured') route_class = existing.route_class;
+      const routingValue = existing?.route_class && existing.route_class !== 'unconfigured'
+        ? (existing.routing_value || rawRoute)
+        : rawRoute;
       return {
         category_name: category, subcategory_name: subcategory, lifecycle_status: 'active', route_class,
         resolution_rule: cell(9), priority: cell(5), sla_isd: cell(6), sla_osd: cell(7), sla_ctg: cell(8),
-        tracker_supported: false, source_reference: 'Issue Category Revamp - Updated (Proposed)',
-        responsible_end: cell(2), accountable_end: cell(3), routing_value: rawRoute, team_rest: cell(10),
-        when_to_select: cell(11),
+        tracker_supported: route_class === 'tracker', source_reference: 'Issue Category Revamp - Updated (Proposed)',
+        responsible_end: cell(2), accountable_end: cell(3), routing_value: routingValue, team_rest: cell(10),
+        when_to_select: cell(11), call_type: cell(12),
+        priority_scale_inbound_cc: cell(13), priority_category_inbound_cc: cell(14),
         updated_at: new Date().toISOString(),
       };
     }).filter((r): r is NonNullable<typeof r> => Boolean(r));

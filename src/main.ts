@@ -760,6 +760,9 @@ import {
       reasonId: '',
       issueCategory: '',
       issueSubcategory: '',
+      inboundCcPriorityScale: '',
+      inboundCcPriorityCategory: '',
+      trackerPushEnabled: true,
       theme: '',
       actionTaken: '',
       consignment: '',
@@ -892,6 +895,8 @@ import {
       const snap = {
         direction: c.direction, outcome: c.outcome, phone: c.phone, callerType: c.callerType,
         callType: c.callType, reasonId: c.reasonId, issueCategory: c.issueCategory, issueSubcategory: c.issueSubcategory,
+        trackerPushEnabled: c.trackerPushEnabled, inboundCcPriorityScale: c.inboundCcPriorityScale,
+        inboundCcPriorityCategory: c.inboundCcPriorityCategory,
         theme: c.theme, actionTaken: c.actionTaken,
         sentiment: c.sentiment, note: c.note, consignment: c.consignment, savedAt: Date.now()
       };
@@ -913,6 +918,8 @@ import {
         direction: d.direction || 'Incoming', outcome: d.outcome || 'connected',
         phone: d.phone || '', callerType: d.callerType || '', callType: d.callType || '',
         reasonId: d.reasonId || '', issueCategory: d.issueCategory || '', issueSubcategory: d.issueSubcategory || '',
+        trackerPushEnabled: d.trackerPushEnabled !== false,
+        inboundCcPriorityScale: d.inboundCcPriorityScale || '', inboundCcPriorityCategory: d.inboundCcPriorityCategory || '',
         theme: d.theme || '', actionTaken: d.actionTaken || '',
         sentiment: d.sentiment || 'Neutral', note: d.note || '', consignment: d.consignment || ''
       });
@@ -1329,7 +1336,7 @@ import {
         c.callerType = fbMatch.completedTrips > 0 ? 'Existing Merchant' : 'New Merchant';
       } else if (p) {
         c.knownPerson = p;
-        c.callerType = p.role;
+        c.callerType = p.role === 'Delivery Agent' ? 'S&C' : p.role;
         if (p.daId && !c.daId) c.daId = p.daId;
       } else if (!c.callerType) {
         c.callerType = 'Potential Merchant';
@@ -1448,13 +1455,11 @@ import {
 
   function routeFromCatalog(entry) {
     const c = STATE.call;
-    const resolution = String(entry.resolution_rule || '').trim().toLowerCase();
     const route = String(entry.routing_value || '').trim();
     const zoneKey = String(c.trkZone || (c.parcel ? c.parcel.zone : 'ISD')).toUpperCase();
     const slaDays = Number(entry[`sla_${zoneKey.toLowerCase()}`] || entry.sla_isd || 0);
     const due = slaDays > 0 ? new Date(nowDyn().getTime() + slaDays * 86400000) : null;
     const base = { due, slaText: slaDays > 0 ? `${slaDays}d ${zoneKey} SLA` : 'SLA not configured', rawOwner: route };
-    if (resolution.includes('on call resolve')) return { ...base, track: 'NONE', owner: 'Resolved on Call · Log Only', color: 'var(--good)', why: 'Resolution is On Call Resolve; keep this as an Inbound call log unless an Admin rule forces a route.' };
     if (entry.route_class === 'log_only' || !route || route === '-') return { ...base, track: 'NONE', owner: 'Log Only', color: 'var(--ink-3)', due: null, slaText: 'Log Only', why: 'The sheet specifies no destination; retain as an Inbound call log.' };
     if (entry.route_class === 'tracker') return { ...base, track: 'A', owner: `Issue Escalation Tracker · ${route}`, color: 'var(--t-global)', pushBlocked: entry.tracker_supported ? null : 'destination_unsupported', why: entry.tracker_supported ? `Route to Global Issue Tracker · ${route}.` : `Destination is Global Issue Tracker · ${route}, but this destination is not yet verified as push-supported; keep the ticket blocked, never report it as pushed.` };
     if (['business_sheet','supply_sheet','activation_sheet'].includes(entry.route_class)) return { ...base, track: 'B', destinationClass: entry.route_class, owner: route, color: teamColor(route), why: `Route to the Inbound-owned ${route} response sheet.` };
@@ -1844,7 +1849,7 @@ import {
     if (digits.length < 10) needs.push('caller phone');
     if (!isFast) {
       if (!c.callerType) needs.push('caller type');
-      if (!r) needs.push('contact reason');
+      if (!r && !selectedCatalogEntry()) needs.push('issue subcategory');
       if (r && r.parcelReq && !c.consignment && !c.overrideEnabled) needs.push('consignment ID');
       if (rt && (rt.track === 'A' || rt.track === 'DUAL') && !c.consignment && !c.merchant && !(c.parcel && c.parcel.merchant)) {
         needs.push('consignment ID or merchant (chk_consignment_or_merchant)');
@@ -1989,7 +1994,7 @@ import {
           <!-- Step 1: 5 Call Outcomes -->
           <div class="fsec">
             <div class="fsec-head">
-              <span class="eyebrow">1 · Call Outcome</span>
+              <span class="eyebrow">Call Outcome</span>
               <span class="pill mute">${esc(c.direction)} · ${c.startedAt ? fmtTimeAMPM(c.startedAt) : 'Waiting'}</span>
             </div>
             <div class="outcome-grid">
@@ -2035,21 +2040,21 @@ import {
             <!-- Step 2: Caller Type (5 Exact v4 Pills + E-02 Unverified) & Merchant Sentiment -->
             <div class="fsec">
               <div class="fsec-head">
-                <span class="eyebrow">2 · Caller Type (Taxonomy v4) &amp; Sentiment</span>
+                <span class="eyebrow">Caller Type &amp; Sentiment</span>
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;color:var(--ink-2)">
                   <input type="checkbox" id="unverifiedChk" ${c.unverifiedType ? 'checked' : ''} style="width:auto;min-height:0">
                   User Type — Unverified (E-02)
                 </label>
               </div>
               <div class="seg-ctl" style="margin-bottom:10px">
-                ${['Existing Merchant','New Merchant','Potential Merchant','Customer','Delivery Agent'].map(ct => `
-                  <button type="button" data-ct="${ct}" class="${c.callerType === ct ? 'on' : ''}">${ct}</button>
+                ${['Existing Merchant','New Merchant','Potential Merchant','Customer','Churn Merchant','LE','Undefined','S&C'].map(ct => `
+                  <button type="button" data-ct="${ct}" title="${ct === 'LE' ? 'Law Enforcement' : ct === 'S&C' ? 'Supply and Compliance' : ''}" class="${c.callerType === ct ? 'on' : ''}">${ct}</button>
                 `).join('')}
               </div>
               <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
                 <span class="muted" style="font-size:12px">Sentiment:</span>
                 <div class="seg-ctl">
-                  ${[['Positive','Positive'],['Neutral','Neutral'],['Concerned','Concerned'],['Dissatisfied','Dissatisfied']].map(([k, lbl]) => `
+                  ${[['Positive','Positive'],['Neutral','Neutral'],['Concerned','Concerned'],['Dissatisfied','Dissatisfied'],['Detractors','Detractors']].map(([k, lbl]) => `
                     <button type="button" data-sent="${k}" class="${c.sentiment === k ? 'on' : ''}" style="min-height:30px;font-size:12px">${lbl}</button>
                   `).join('')}
                 </div>
@@ -2071,6 +2076,12 @@ import {
                   <select id="issueSubcategorySelect" ${c.issueCategory?'':'disabled'}><option value="">Choose sub issue...</option>${issueSubs.map(entry => `<option value="${esc(entry.subcategory_name)}" ${c.issueSubcategory===entry.subcategory_name?'selected':''}>${esc(entry.subcategory_name)}</option>`).join('')}</select>
                 </label>
               </div>
+              <div class="quick-pick-row" aria-label="Quick pick issue category">
+                ${issueCategories.slice(0, 8).map(name => `<button type="button" class="btn xs ${c.issueCategory===name?'pri':''}" data-issue-category-pick="${esc(name)}">${esc(name)}</button>`).join('')}
+              </div>
+              ${c.issueCategory ? `<div class="quick-pick-row" aria-label="Quick pick subcategory">
+                ${issueSubs.slice(0, 10).map(entry => `<button type="button" class="btn xs ${c.issueSubcategory===entry.subcategory_name?'pri':''}" data-issue-subcategory-pick="${esc(entry.subcategory_name)}">${esc(entry.subcategory_name)}</button>`).join('')}
+              </div>` : ''}
               ${ISSUE_TAXONOMY_CATALOG.filter(entry => entry.lifecycle_status === 'active').length === 0 ? `<div class="edge-box" role="status" style="margin-top:10px">
                 <b>${ISSUE_TAXONOMY_LOAD_ERROR ? 'Issue categories could not be loaded.' : 'No active issue categories were returned.'}</b>
                 <p style="margin:4px 0 8px">${ISSUE_TAXONOMY_LOAD_ERROR ? esc(ISSUE_TAXONOMY_LOAD_ERROR) : 'The database read succeeded, but returned no active taxonomy entries.'}</p>
@@ -2081,6 +2092,8 @@ import {
                 <div class="cols2" style="font-size:12px">
                   <div><b>Responsible End:</b> ${esc(selectedIssueEntry.responsible_end || '—')}</div><div><b>Accountable End:</b> ${esc(selectedIssueEntry.accountable_end || '—')}</div>
                   <div><b>Priority:</b> ${esc(selectedIssueEntry.priority || '—')}</div><div><b>SLA (ISD / OSD / CTG):</b> ${esc(selectedIssueEntry.sla_isd || '—')} / ${esc(selectedIssueEntry.sla_osd || '—')} / ${esc(selectedIssueEntry.sla_ctg || '—')}</div>
+                  <div><b>Call Type:</b> ${esc(selectedIssueEntry.call_type || '—')}</div><div><b>Priority Scale (Inbound CC):</b> ${esc(selectedIssueEntry.priority_scale_inbound_cc || '—')}</div>
+                  <div><b>Priority Category (Inbound CC):</b> ${esc(selectedIssueEntry.priority_category_inbound_cc || '—')}</div>
                 </div>
                 <div style="margin-top:8px"><b>Resolution</b><p style="margin:4px 0 0">${esc(selectedIssueEntry.resolution_rule || 'Resolution guidance has not been loaded for this subcategory yet.')}</p></div>
               </div>` : ''}
@@ -2089,14 +2102,14 @@ import {
             <!-- Call type and optional legacy Contact Reason mapping -->
             <div class="fsec">
               <div class="fsec-head">
-                <span class="eyebrow">3 · Call Type, Contact Reason, Theme &amp; Action Taken</span>
+                <span class="eyebrow">Call Type</span>
                 <span class="muted" style="font-size:11.5px">Exact Taxonomy v4</span>
               </div>
               <div class="cols2" style="margin-bottom:10px">
                 <label class="field">
-                  <span>Call Type (4 Exact v4 Values) <span class="req">*</span></span>
+                  <span>Call Type <span class="req">*</span></span>
                   <div class="seg-ctl">
-                    ${['Issue','Request','Inquiry','None'].map(k => `
+                    ${['Issue','Request','Inquiry','Complaint','None'].map(k => `
                       <button type="button" data-calltype="${k}" class="${c.callType === k ? 'on' : ''}" style="min-height:38px;padding:0 12px;font-size:12.5px">${k}</button>
                     `).join('')}
                   </div>
@@ -2157,7 +2170,7 @@ import {
               <!-- Step 4: Chrome Extension Parcel Lookup (E-03 Multi-Parcel) + Context Guard (>=30c) -->
               <div class="fsec">
                 <div class="fsec-head">
-                  <span class="eyebrow">4 · Consignment (Chrome Ext + E-03 Multi-Parcel) &amp; Context</span>
+                  <span class="eyebrow">Consignment &amp; Context</span>
                   <div style="display:flex;gap:5px;flex-wrap:wrap">
                     <button type="button" class="btn xs" data-sample-cb="CB2611004512">CB2611004512</button>
                     <button type="button" class="btn xs" data-sample-cb="CB2611007890">CB2611007890</button>
@@ -2241,6 +2254,12 @@ import {
                   <p style="margin-top:8px;font-weight:600;color:var(--ink)">${ic('clock', 'sm')} Due: ${fmtStamp(rt.due)}</p>
                 ` : ''}
               </div>
+              ${(rt.track === 'A' || rt.track === 'DUAL') ? `
+                <label class="edge-box" style="display:flex;align-items:flex-start;gap:9px;margin-top:10px;cursor:pointer">
+                  <input type="checkbox" id="trackerPushToggle" ${c.trackerPushEnabled ? 'checked' : ''} ${rt.pushBlocked ? 'disabled' : ''} style="width:auto;min-height:0;margin-top:3px">
+                  <span><b>Push issue to Global Issue Escalation Tracker</b><small style="display:block;color:var(--ink-2);margin-top:3px">${rt.pushBlocked ? 'Tracker mapping is not verified; this case will be logged but cannot be pushed yet.' : c.trackerPushEnabled ? 'Checked: queue the issue for Tracker submission when you save.' : 'Unchecked: save the case and call log without submitting it to Tracker.'}</small></span>
+                </label>
+              ` : ''}
 
               ${(rt.track === 'A' || rt.track === 'DUAL') && !rt.pushBlocked && gp ? `
                 <div class="payload-box">
@@ -2390,18 +2409,33 @@ import {
       STATE.call.issueCategory = e.target.value;
       STATE.call.issueSubcategory = '';
       STATE.call.reasonId = '';
+      STATE.call.trackerPushEnabled = true;
       saveCallDraftToStorage();
       renderCallDesk();
     });
+    document.querySelectorAll('[data-issue-category-pick]').forEach(button => button.addEventListener('click', () => {
+      STATE.call.issueCategory = button.dataset.issueCategoryPick;
+      STATE.call.issueSubcategory = '';
+      STATE.call.reasonId = '';
+      STATE.call.trackerPushEnabled = true;
+      saveCallDraftToStorage();
+      renderCallDesk();
+    }));
     const issueSubcategorySelect = document.getElementById('issueSubcategorySelect');
     if (issueSubcategorySelect) issueSubcategorySelect.addEventListener('change', e => {
       STATE.call.issueSubcategory = e.target.value;
+      STATE.call.trackerPushEnabled = true;
       const selectedCatalog = selectedCatalogEntry();
       if (selectedCatalog?.priority && !STATE.call.prioEdited) STATE.call.prio = selectedCatalog.priority;
+      if (selectedCatalog) {
+        STATE.call.callType = selectedCatalog.call_type || STATE.call.callType;
+        STATE.call.inboundCcPriorityScale = selectedCatalog.priority_scale_inbound_cc || '';
+        STATE.call.inboundCcPriorityCategory = selectedCatalog.priority_category_inbound_cc || '';
+      }
       const mappedLegacy = TAXONOMY.find(reason => reason.gCat === STATE.call.issueCategory && (reason.gSubs || []).includes(STATE.call.issueSubcategory));
       if (mappedLegacy) {
         STATE.call.reasonId = mappedLegacy.id;
-        STATE.call.callType = mappedLegacy.callType;
+        STATE.call.callType = selectedCatalog?.call_type || mappedLegacy.callType;
         if (!STATE.call.prioEdited) STATE.call.prio = mappedLegacy.prio;
       } else {
         STATE.call.reasonId = '';
@@ -2409,6 +2443,20 @@ import {
       saveCallDraftToStorage();
       renderCallDesk();
     });
+    document.querySelectorAll('[data-issue-subcategory-pick]').forEach(button => button.addEventListener('click', () => {
+      const entry = ISSUE_TAXONOMY_CATALOG.find(row => row.category_name === STATE.call.issueCategory && row.subcategory_name === button.dataset.issueSubcategoryPick && row.lifecycle_status === 'active');
+      if (!entry) return;
+      STATE.call.issueSubcategory = entry.subcategory_name;
+      STATE.call.trackerPushEnabled = true;
+      STATE.call.callType = entry.call_type || '';
+      STATE.call.inboundCcPriorityScale = entry.priority_scale_inbound_cc || '';
+      STATE.call.inboundCcPriorityCategory = entry.priority_category_inbound_cc || '';
+      if (entry.priority && !STATE.call.prioEdited) STATE.call.prio = entry.priority;
+      const legacy = TAXONOMY.find(reason => reason.gCat === entry.category_name && (reason.gSubs || []).includes(entry.subcategory_name));
+      STATE.call.reasonId = legacy?.id || '';
+      saveCallDraftToStorage();
+      renderCallDesk();
+    }));
     document.querySelectorAll('[data-calltype]').forEach(b => b.addEventListener('click', () => {
       STATE.call.callType = b.dataset.calltype;
       if (b.dataset.calltype === 'None') STATE.call.reasonId = 'M49';
@@ -2486,6 +2534,12 @@ import {
     const prevGBtn = document.getElementById('previewGlobalBtn');
     if (prevGBtn) prevGBtn.addEventListener('click', () => openGlobalPreview('draft'));
 
+    const trackerPushToggle = document.getElementById('trackerPushToggle');
+    if (trackerPushToggle) trackerPushToggle.addEventListener('change', e => {
+      STATE.call.trackerPushEnabled = e.target.checked;
+      saveCallDraftToStorage();
+      renderCallDesk();
+    });
     const ovChk = document.getElementById('overrideChk');
     if (ovChk) ovChk.addEventListener('change', e => { STATE.call.overrideEnabled = e.target.checked; renderCallDesk(); });
     const ovOwn = document.getElementById('overrideOwnerSel');
@@ -2677,12 +2731,16 @@ import {
         callerName, phone: c.phone.trim(), kam: c.merchant ? c.merchant.kamName : 'Complaint Management',
         reasonCode: r?.code || 'CATALOG', reasonName: catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : (r?.name || 'Unclassified'),
         issueCategory: c.issueCategory || '', issueSubcategory: c.issueSubcategory || '',
+        inboundCcPriorityScale: catalogEntry?.priority_scale_inbound_cc || '',
+        inboundCcPriorityCategory: catalogEntry?.priority_category_inbound_cc || '',
+        callType: catalogEntry?.call_type || c.callType || '',
         theme: '', actionTaken: catalogEntry?.resolution_rule || c.actionTaken,
         gCat: (rt.track === 'A' || rt.track === 'DUAL') ? gp.gCat : null,
         gSub: (rt.track === 'A' || rt.track === 'DUAL') ? gp.gSub : null,
         gIssueType: (rt.track === 'A' || rt.track === 'DUAL') && !rt.pushBlocked ? gp.issueType : null,
+        trackerPushEnabled: c.trackerPushEnabled !== false,
         pushBlocked: rt.pushBlocked || null,
-        opsMeta: (rt.track === 'A' || rt.track === 'DUAL') ? { validation: rt.pushBlocked || 'Pending', opsCategory: rt.pushBlocked ? 'Tracker mapping required' : 'Pending Ops Triage', cmAssigned: rt.pushBlocked ? 'Admin mapping queue' : 'Auto-assigning', duplicateOf: null, finalResponse: '' } : null,
+        opsMeta: (rt.track === 'A' || rt.track === 'DUAL') && c.trackerPushEnabled !== false ? { validation: rt.pushBlocked || 'Pending', opsCategory: rt.pushBlocked ? 'Tracker mapping required' : 'Pending Ops Triage', cmAssigned: rt.pushBlocked ? 'Admin mapping queue' : 'Auto-assigning', duplicateOf: null, finalResponse: '' } : null,
         prio: c.prio, status: 'Raised', threatChurn: c.threatChurn,
         overrideReason: c.overrideEnabled ? c.overrideReason.trim() : '',
         consignment: c.consignment, extraConsignments: c.extraConsignments.slice(), hub, zone,
@@ -2691,7 +2749,7 @@ import {
         reminderAt: minsAhead(60), reminderNote: `First follow-up check with ${ownerKey}`,
         reopenCount: 0, feedbackAttempts: 0, rcCode: '', accountability: '', resolutionSummary: '',
         parcelSnapshot: c.parcel ? JSON.parse(JSON.stringify(c.parcel)) : null,
-        opsLayers: (rt.track === 'A' || rt.track === 'DUAL') && !rt.pushBlocked ? [
+        opsLayers: (rt.track === 'A' || rt.track === 'DUAL') && !rt.pushBlocked && c.trackerPushEnabled !== false ? [
           { layer: 'Layer 1 · Central Ops', by: 'Queued (MX)', at: now, text: `Submitted as ${globalId} [${gp.gCat} › ${gp.gSub}] (${hub}, ${zone}).` },
           { layer: 'Layer 2 · Hub Supervisor', by: 'Pending', at: null, text: 'Awaiting hub review.' },
           { layer: 'Layer 3 · Final Response', by: 'Pending', at: null, text: 'Awaiting Ops final_response.' }
@@ -2699,7 +2757,8 @@ import {
         timeline: []
       };
       pushEvent(issueObj, 'call', CURRENT_AGENT, `${c.direction} IP call (${mmss(c.secs)}): ${noteClean}${extraMeta}`);
-      pushEvent(issueObj, rt.track === 'A' && !rt.pushBlocked ? 'push' : 'raise', 'CarryBee Router', `${rt.pushBlocked ? `Tracker push blocked: ${rt.pushBlocked}.` : `Routed to ${rt.owner}${globalId ? ` as ${globalId} [${gp.gCat} › ${gp.gSub}]` : ''}.`} Due ${rt.due ? fmtStamp(rt.due) : 'ASAP'}.`);
+      const trackerWillPush = (rt.track === 'A' || rt.track === 'DUAL') && c.trackerPushEnabled !== false && !rt.pushBlocked;
+      pushEvent(issueObj, trackerWillPush ? 'push' : 'raise', 'CarryBee Router', `${rt.pushBlocked ? `Tracker push blocked: ${rt.pushBlocked}.` : !trackerWillPush && (rt.track === 'A' || rt.track === 'DUAL') ? `Saved to Inbound CRM; agent opted not to submit this case to the Global Issue Escalation Tracker. Route destination remains ${rt.owner}.` : `Routed to ${rt.owner}${globalId ? ` as ${globalId} [${gp.gCat} › ${gp.gSub}]` : ''}.`} Due ${rt.due ? fmtStamp(rt.due) : 'ASAP'}.`);
       if (c.overrideEnabled) pushEvent(issueObj, 'chase', `${CURRENT_AGENT} (E-14)`, `Manual routing override logged: ${c.overrideReason.trim()}`);
       ISSUES.unshift(issueObj);
       STATE.selectedIssueId = createdIssueId;
