@@ -206,14 +206,11 @@ app.use('/api/*', async (c, next) => {
 // Public read-only catalog endpoint: taxonomy is non-sensitive reference data.
 // This also gives the Call Desk a stable path if direct browser PostgREST reads are RLS-blocked.
 app.get('/api/taxonomy/catalog', async (c) => {
-  // The browser fallback calls this route with the signed-in user's JWT. Use
-  // that authenticated context so the catalog's authenticated-read RLS policy
-  // works even when no service-role secret is configured on the Worker.
-  const authorization = c.req.header('Authorization') || '';
-  const bearer = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
-  const catalogClient = bearer
-    ? createSupabaseUserClient(c.env, bearer)
-    : createSupabaseAdmin(c.env);
+  // This endpoint exposes only active reference taxonomy rows, which are
+  // explicitly readable by anon. Prefer the Worker service key when present
+  // so stale/expired browser JWTs and user-specific RLS cannot silently hide
+  // the catalog; otherwise the anon key is allowed by the public-read policy.
+  const catalogClient = createSupabaseAdmin(c.env);
   const { data, error } = await catalogClient
     .from('issue_taxonomy_catalog')
     .select('id, category_name, subcategory_name, lifecycle_status, route_class, resolution_rule, priority, sla_isd, sla_osd, sla_ctg, tracker_supported, responsible_end, accountable_end, routing_value, team_rest, when_to_select, call_type, priority_scale_inbound_cc, priority_category_inbound_cc')
@@ -224,7 +221,9 @@ app.get('/api/taxonomy/catalog', async (c) => {
     console.error('Public taxonomy catalog read failed', error.message);
     return c.json({ error: 'Taxonomy catalog is temporarily unavailable.' }, 503);
   }
-  return c.json({ rows: data || [], count: data?.length || 0 });
+  const rows = data || [];
+  const configuredProject = c.env.CRM_SUPABASE_URL.match(/^https:\/\/([^.]+)\.supabase\.co/i)?.[1] || 'unknown';
+  return c.json({ rows, count: rows.length, project: configuredProject });
 });
 
 // Phase-0 Supavisor connectivity spike. Registered after JWT middleware so the
