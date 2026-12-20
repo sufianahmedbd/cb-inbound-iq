@@ -56,11 +56,12 @@ Exact menu access and backend permissions are determined by configured role defi
 - Provide a manual IP-phone tracking bar with incoming/outgoing direction, phone number entry, call timer, and manual timer start when needed.
 - Auto-start/record call time on valid number entry where supported.
 - Show caller/KAM lookup information, known-person matching, repeat-issue guard, and recent call history in a separately collapsible panel.
-- Keep the four numbered call-entry steps as a **normal always-visible form layout**, not hide/show controls:
+- Keep the call-entry sections as a **normal always-visible form layout**, not hide/show controls:
   1. Call Outcome.
-  2. Caller Type (Taxonomy v4) and Sentiment.
-  3. Call Type, Contact Reason, Theme, and Action Taken.
+  2. Caller Type and Sentiment.
+  3. Issue Category, Sub Issue Category, and the taxonomy-derived Call Type.
   4. Consignment, multi-parcel context, and call narrative.
+- Caller Type options include Existing Merchant, New Merchant, Potential Merchant, Customer, Churn Merchant, LE (Law Enforcement), Undefined, and S&C (Supply and Compliance). Complaint is a Call Type only, never a Caller Type. Use S&C in place of Delivery Agent as a Caller Type.
 - Capture outcomes including connected, outgoing, dropped, callback requested, and no answer/unreachable. Fast outcomes may use the reduced fields appropriate to the outcome.
 - Record caller type, sentiment, churn risk, call type, exact contact reason, theme, action taken, priority, relevant consignment IDs, and narrative context.
 - Apply the configured minimum-context validation for ticketed interactions; reject digit-only narratives where prohibited. Display missing required fields before save.
@@ -69,7 +70,9 @@ Exact menu access and backend permissions are determined by configured role defi
 - Restrict Test Caller sample presets to Admin.
 
 ### 4.3 Taxonomy, routing, and issue creation
-- Use Taxonomy v4 contact reasons and their associated call types, caller types, themes, owners, routing tracks, priorities, and SLA definitions.
+- Use the CRM Import tab as the source of truth for Issue Category and Sub Issue Category. Import its Call Type and Inbound CC priority fields into the CRM catalog; agents must see active catalog entries in both issue dropdowns.
+- Derive Call Type from the selected subcategory. Store Inbound CC priority scale/category on the CRM case; do not include either field in Global Issue Escalation Tracker payloads.
+- Preserve reviewed CRM routing decisions when refreshing taxonomy reference data from CRM Import.
 - Support the configured routing tracks:
   - **Track A:** Global Tracker / Global Ops mapping.
   - **Track B:** stakeholder/team issue queue.
@@ -77,6 +80,7 @@ Exact menu access and backend permissions are determined by configured role defi
   - **Log-only:** record the call without creating an operational ticket or pushing an issue.
 - Show a live routing preview in a separately collapsible panel. The preview must reflect the selected outcome/reason, target owner, SLA, and mapped payload.
 - For Track A, display the Global category/subcategory mapping, applicable zone, Concern Hub, and submission preview. Require the agent to manually select the zone; a suggestion may be shown.
+- For applicable cases, provide an explicit agent-controlled choice to submit or skip Global Issue Escalation Tracker submission. Skipping must still retain the CRM case and call log; it must not enqueue or send a Tracker payload.
 - Permit the configured E-14 override only with a mandatory auditable reason and preserve appropriate role gating.
 - Preserve edge-case behavior represented in the taxonomy, including multi-parcel (E-03), merchant classification (E-04), store approval (E-05), payment inquiry (E-06), technical issue (E-07), merchant-side redirect (E-08), safety dual push (E-09), delivery-agent payment dispute (E-10), repeat/open-ticket linking (E-11), churn flag (E-12), non-service/log-only (E-13), routing override (E-14), and feedback failure/reopen (E-16), where configured.
 
@@ -186,6 +190,9 @@ System-of-record behavior, retry strategy, and exact synchronization guarantees 
 - [ ] Role-specific menus, server authorization, and Supabase RLS agree.
 - [ ] Callback claim locks, completion, and supervisor release behave correctly.
 - [ ] Ticket validation, routing, SLA, hard closure gate, feedback, and reopen flows pass representative tests.
+- [ ] CRM Import taxonomy loads active categories/subcategories in the deployed Call Desk; Complaint is Call Type only, and Churn Merchant, LE, Undefined, and S&C Caller Types are available.
+- [ ] Agent can skip Tracker submission while the CRM case and call log persist; Inbound CC priority fields never appear in Tracker payloads.
+- [ ] Deployed frontend and Worker versions are verified together; an unrelated optional-feed error cannot abort taxonomy hydration.
 - [ ] Hive extension rejects zero/multiple matches and transfers only the approved allowlist locally.
 - [ ] CSV export authorization and audit logging behave correctly by role.
 - [ ] Typecheck, production build, migration checks, Worker dry-run, and deployment checks pass.
