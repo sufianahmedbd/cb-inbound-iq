@@ -127,24 +127,33 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
   if (evRes.error) console.warn('Could not load ticket events:', evRes.error.message);
 
   const out: Partial<LiveWorkspaceBundle> = {};
-  if (taxonomyRes.error || !taxonomyRes.data?.length) {
-    try {
-      const response = await callWorkerApi('/api/taxonomy/catalog');
-      if (!response.ok) throw new Error(`Catalog API returned HTTP ${response.status}`);
-      const payload = await response.json() as { rows?: Array<Record<string, any>>; count?: number; project?: string };
-      out.issueTaxonomyCatalog = Array.isArray(payload.rows) ? payload.rows : [];
-      out.issueTaxonomyLoadError = out.issueTaxonomyCatalog.length
-        ? ''
-        : `The Worker connected to Supabase project ${payload.project || 'unknown'} but returned 0 active rows. Direct browser read: ${taxonomyRes.error?.message || '0 rows'}. Expected 232 active rows in project cvgrryozzonwfnwpjxuf.`;
-      console.info(`Loaded ${out.issueTaxonomyCatalog.length} active issue taxonomy entries via Worker API.`);
-    } catch (fallbackError) {
-      out.issueTaxonomyCatalog = taxonomyRes.data || [];
-      out.issueTaxonomyLoadError = `${taxonomyRes.error?.message || 'Direct Supabase read returned 0 rows.'} Worker fallback failed: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}`;
-      console.error('Could not load issue taxonomy catalog:', out.issueTaxonomyLoadError);
+  // Prefer the same-origin Worker read: it is the production data path and can
+  // use the server-side Supabase key, avoiding browser-session/RLS differences.
+  // Fall back to the authenticated browser read if the Worker is unavailable or
+  // returns no rows, so a stale Worker config cannot hide a working DB catalog.
+  let workerFailure = '';
+  try {
+    const response = await callWorkerApi('/api/taxonomy/catalog', { cache: 'no-store' });
+    if (!response.ok) throw new Error(`Catalog API returned HTTP ${response.status}`);
+    const payload = await response.json() as { rows?: Array<Record<string, any>>; count?: number; project?: string };
+    const workerRows = Array.isArray(payload.rows) ? payload.rows : [];
+    if (workerRows.length) {
+      out.issueTaxonomyCatalog = workerRows;
+      out.issueTaxonomyLoadError = '';
+      console.info(`Loaded ${workerRows.length} active issue taxonomy entries from Worker project ${payload.project || 'unknown'}.`);
+    } else {
+      workerFailure = `Worker project ${payload.project || 'unknown'} returned 0 active rows.`;
     }
-  } else {
-    out.issueTaxonomyCatalog = taxonomyRes.data;
-    out.issueTaxonomyLoadError = '';
+  } catch (error) {
+    workerFailure = error instanceof Error ? error.message : String(error);
+  }
+  if (!out.issueTaxonomyCatalog) {
+    const directRows = (taxonomyRes.data || []).filter((row: any) => row.lifecycle_status === 'active');
+    out.issueTaxonomyCatalog = directRows;
+    out.issueTaxonomyLoadError = directRows.length
+      ? ''
+      : `No active taxonomy rows returned. ${workerFailure || 'Worker returned no rows.'} Direct Supabase read: ${taxonomyRes.error?.message || `${(taxonomyRes.data || []).length} rows, 0 active`}.`;
+    if (!directRows.length) console.error('Could not load issue taxonomy catalog:', out.issueTaxonomyLoadError);
   }
 
   if (profRes.data && profRes.data.length > 0) {
