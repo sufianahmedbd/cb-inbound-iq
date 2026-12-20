@@ -465,17 +465,17 @@ import {
     { id: 'M32', code: 'M#32', name: 'Account Access / OTP / Password Reset', users: ['Existing Merchant','New Merchant'], callType: 'Request', track: 'A', owner: 'Global Ops (Track A)', prio: 'P2', slaKind: 'global', parcelReq: false, gCat: 'Execution Request', gSubs: ['Profile Password Update'], themes: ['OTP not received','Password reset needed','Merchant account locked','Other'], actions: ['Pushed Profile Password Update to MX','Verified registered mobile & guided login'] },
     { id: 'M36', code: 'M#36', name: 'Store Approval / Registration Assistance (E-05)', users: ['New Merchant','Potential Merchant'], callType: 'Request', track: 'A', owner: 'Global Ops (Track A)', prio: 'P2', slaKind: 'global', parcelReq: false, gCat: 'Execution Request', gSubs: ['Store Approval'], themes: ['Store approval pending >24h','New store KYC submission','Store info update needed','Other'], actions: ['Pushed Store Approval to Global MX','Checked KYC docs & flagged Activation if incomplete'], edge: 'E-05' },
     { id: 'M29', code: 'M#29', name: 'Payment When / How / Statement Inquiry (E-06)', users: ['Existing Merchant','New Merchant'], callType: 'Inquiry', track: 'B', owner: 'Accounts', prio: 'P3', slaKind: 'hours', sla: 2, friBuf: true, parcelReq: false, themes: ['When will payout arrive?','Need weekly statement / invoice','BEFTN / MFS cycle question','Other'], actions: ['Shared payout cycle on call','Logged Accounts issue in the Issue Escalation Tracker (2h SLA)'] },
-    { id: 'M31', code: 'M#31', name: 'System / App Bug (Portal, Bulk CSV, API — E-07)', users: ['Existing Merchant','New Merchant','Delivery Agent'], callType: 'Issue', track: 'B', owner: 'Tech & Product', prio: 'P2', slaKind: 'hours', sla: 2, friBuf: false, parcelReq: false, themes: ['Bulk CSV Bangla/UTF-8 error','Merchant portal login/500 error','API webhook failing','Tracking link broken','Other'], actions: ['Routed to the Issue Escalation Tracker with Tech & Product ownership (2h SLA)','Captured error screenshot & gave workaround'], edge: 'E-07' },
+    { id: 'M31', code: 'M#31', name: 'System / App Bug (Portal, Bulk CSV, API — E-07)', users: ['Existing Merchant','New Merchant','S&C'], callType: 'Issue', track: 'B', owner: 'Tech & Product', prio: 'P2', slaKind: 'hours', sla: 2, friBuf: false, parcelReq: false, themes: ['Bulk CSV Bangla/UTF-8 error','Merchant portal login/500 error','API webhook failing','Tracking link broken','Other'], actions: ['Routed to the Issue Escalation Tracker with Tech & Product ownership (2h SLA)','Captured error screenshot & gave workaround'], edge: 'E-07' },
     { id: 'M33', code: 'M#33', name: 'Merchant Seeking KAM / Wants KAM Contact or Change', users: ['Existing Merchant','New Merchant'], callType: 'Request', track: 'B', owner: 'Business Team (KAM)', prio: 'P2', slaKind: 'hours', sla: 0.5, friBuf: true, parcelReq: false, themes: ['Wants KAM callback','Custom rate slab request','Requesting KAM change','Nobody contacted me','Other'], actions: ['Routed to Business Team (KAM) · 30m SLA','Promised KAM callback & gave reference'] },
     { id: 'M34', code: 'M#34', name: 'Complaint Against KAM (Unresponsive / Wrong Info)', users: ['Existing Merchant','New Merchant'], callType: 'Issue', track: 'B', owner: 'Business Team (KAM)', prio: 'P1', slaKind: 'hours', sla: 0.5, friBuf: true, parcelReq: false, themes: ['KAM not responding','Wrong rate/info given by KAM','No handover after KAM change','Other'], actions: ['Escalated to KAM Lead via Business Sheet (30m SLA)','Flagged urgent callback for merchant'] },
     { id: 'M37', code: 'M#37', name: 'New Merchant Onboarding / Activation / KYC Help', users: ['New Merchant','Potential Merchant'], callType: 'Request', track: 'B', owner: 'Activation', prio: 'P3', slaKind: 'next_wd_6pm', parcelReq: false, themes: ['How to create first parcel','KYC document verification','Onboarding training call','Other'], actions: ['Guided on call & routed to Activation Sheet','Scheduled onboarding call (Next WD 6:00 PM)'] },
     { id: 'M38', code: 'M#38', name: 'Potential Merchant Joining Lead (Pricing / Coverage)', users: ['Potential Merchant'], callType: 'Inquiry', track: 'B', owner: 'Activation', prio: 'P3', slaKind: 'next_wd_6pm', parcelReq: false, themes: ['Wants to join CarryBee','Bulk pricing / coverage query','Sales callback requested','Other'], actions: ['Qualified lead & routed to Activation Sheet','Shared ISD/OSD rate card & booked callback'] },
-    { id: 'M42', code: 'M#42', name: 'Delivery Agent Payment / Deduction Dispute (E-10)', users: ['Delivery Agent'], callType: 'Issue', track: 'B', owner: 'Supply & Safety', prio: 'P2', slaKind: 'next_wd_6pm', parcelReq: false, themes: ['Commission delayed','Wrong COD deduction','Hub cash mismatch','Other'], actions: ['Logged DA ID & Disputed Amount in Supply Sheet','Routed to Supply & Finance reconciliation'], edge: 'E-10' },
-    { id: 'M44', code: 'M#44', name: 'Safety / Security Incident (Robbery, Threat, Accident — E-09)', users: ['Delivery Agent','Existing Merchant','Customer'], callType: 'Issue', track: 'DUAL', owner: 'Supply & Safety', prio: 'P1', slaKind: 'immediate', parcelReq: false, gCat: 'Lost', gSubs: ['Hijacking/Robbery'], themes: ['Parcel snatched / robbery','Physical threat / assault','Road accident during delivery','Other'], actions: ['Immediate Security escalation (Supply Sheet G-09)','Triggered E-09 Dual-Push (Global Lost › Hijacking/Robbery)'], edge: 'E-09' },
+    { id: 'M42', code: 'M#42', name: 'Delivery Agent Payment / Deduction Dispute (E-10)', users: ['S&C'], callType: 'Issue', track: 'B', owner: 'Supply & Safety', prio: 'P2', slaKind: 'next_wd_6pm', parcelReq: false, themes: ['Commission delayed','Wrong COD deduction','Hub cash mismatch','Other'], actions: ['Logged DA ID & Disputed Amount in Supply Sheet','Routed to Supply & Finance reconciliation'], edge: 'E-10' },
+    { id: 'M44', code: 'M#44', name: 'Safety / Security Incident (Robbery, Threat, Accident — E-09)', users: ['S&C','Existing Merchant','Customer'], callType: 'Issue', track: 'DUAL', owner: 'Supply & Safety', prio: 'P1', slaKind: 'immediate', parcelReq: false, gCat: 'Lost', gSubs: ['Hijacking/Robbery'], themes: ['Parcel snatched / robbery','Physical threat / assault','Road accident during delivery','Other'], actions: ['Immediate Security escalation (Supply Sheet G-09)','Triggered E-09 Dual-Push (Global Lost › Hijacking/Robbery)'], edge: 'E-09' },
     { id: 'M35', code: 'M#35', name: 'Follow-Up on Open Ticket / SLA Escalation (E-11)', users: ['Existing Merchant','New Merchant','Customer'], callType: 'Inquiry', track: 'B', owner: 'Issue Resolution', prio: 'P1', slaKind: 'same_day_6pm', parcelReq: false, themes: ['Chasing unresolved ticket','SLA breached — needs urgent fix','Threatening churn over repeat issue','Other'], actions: ['Linked existing ticket (E-11) or escalated through the Issue Escalation Tracker to Issue Resolution','Notified Shift Supervisor for same-day closure'] },
     { id: 'M47', code: 'M#47', name: 'Merchant-Side Wrong/Defective Product — Redirect (E-08)', users: ['Customer'], callType: 'Inquiry', track: 'NONE', owner: 'Log Only — Redirect to Merchant', prio: 'P4', slaKind: 'none', parcelReq: false, themes: ['Wrong item / size inside sealed box','Defective product refund from merchant','Other'], actions: ['Explained CarryBee courier role & gave merchant contact','Logged Redirect to Merchant (G-13 · Zero Ops push)'], edge: 'E-08' },
-    { id: 'M03', code: 'M#03', name: 'Parcel / Order Status & Rate Inquiry (FCR)', users: ['Existing Merchant','New Merchant','Potential Merchant','Customer','Delivery Agent'], callType: 'Inquiry', track: 'NONE', owner: 'Log Only — Resolved on Call', prio: 'P4', slaKind: 'none', parcelReq: false, themes: ['Where is my parcel? (Status OK)','Rate card / coverage area inquiry','Holiday / cutoff hours inquiry','Other'], actions: ['Resolved directly on call (FCR)','Shared live tracking / rate card — no ticket needed'] },
-    { id: 'M49', code: 'M#49', name: 'Non-Service / Silent / Wrong Vertical / Abandoned (E-13)', users: ['Existing Merchant','New Merchant','Potential Merchant','Customer','Delivery Agent'], callType: 'None', track: 'NONE', owner: 'Log Only — No Ticket (None)', prio: 'P4', slaKind: 'none', parcelReq: false, themes: ['Silent / blank line','Wrong vertical (Food/Ride)','Wrong number / abandoned','Other'], actions: ['Transferred / closed with None (E-13)','Saved as Log-Only — zero ticket created'], edge: 'E-13' }
+    { id: 'M03', code: 'M#03', name: 'Parcel / Order Status & Rate Inquiry (FCR)', users: ['Existing Merchant','New Merchant','Potential Merchant','Customer','S&C'], callType: 'Inquiry', track: 'NONE', owner: 'Log Only — Resolved on Call', prio: 'P4', slaKind: 'none', parcelReq: false, themes: ['Where is my parcel? (Status OK)','Rate card / coverage area inquiry','Holiday / cutoff hours inquiry','Other'], actions: ['Resolved directly on call (FCR)','Shared live tracking / rate card — no ticket needed'] },
+    { id: 'M49', code: 'M#49', name: 'Non-Service / Silent / Wrong Vertical / Abandoned (E-13)', users: ['Existing Merchant','New Merchant','Potential Merchant','Customer','S&C'], callType: 'None', track: 'NONE', owner: 'Log Only — No Ticket (None)', prio: 'P4', slaKind: 'none', parcelReq: false, themes: ['Silent / blank line','Wrong vertical (Food/Ride)','Wrong number / abandoned','Other'], actions: ['Transferred / closed with None (E-13)','Saved as Log-Only — zero ticket created'], edge: 'E-13' }
   ];
 
   // Live-Editable STRICT 5-Col Merchant KAM Master (Spreadsheet: 1PEVhZtbunfZB7qAvC6N1NQ5pSMZYQOsDYOjHXgfb2vg)
@@ -495,7 +495,7 @@ import {
   ];
 
   const KNOWN_PEOPLE = {
-    '01555112233': { role: 'Delivery Agent', name: 'Rakibul Islam (DA-409)', daId: 'DA-409', hub: 'Mirpur-10 Hub', area: 'Dhaka North' },
+    '01555112233': { role: 'S&C', name: 'Rakibul Islam (DA-409)', daId: 'DA-409', hub: 'Mirpur-10 Hub', area: 'Dhaka North' },
     '01311998877': { role: 'Customer', name: 'Mahmuda Akter', hub: 'Uttara Hub', area: 'Uttara Sector 11' }
   };
 
@@ -1043,6 +1043,10 @@ import {
   async function hydrateFromSupabase() {
     try {
       const bundle = await fetchWorkspaceBundle();
+      // Hydrate the independently loaded taxonomy first so a malformed optional
+      // dataset (e.g. parcel cache) cannot prevent the Call Desk from rendering it.
+      if (bundle.issueTaxonomyCatalog) ISSUE_TAXONOMY_CATALOG.splice(0, ISSUE_TAXONOMY_CATALOG.length, ...bundle.issueTaxonomyCatalog);
+      if (typeof bundle.issueTaxonomyLoadError === 'string') ISSUE_TAXONOMY_LOAD_ERROR = bundle.issueTaxonomyLoadError;
       if (bundle.profiles && bundle.profiles.length > 0) {
         const localPassMap = new Map(USERS.map(u => [u.email.toLowerCase(), u.password]));
         USERS = bundle.profiles.map(p => ({
@@ -1089,8 +1093,6 @@ import {
           STATE.selectedIssueId = ISSUES[0].id;
         }
       }
-      if (bundle.issueTaxonomyCatalog) ISSUE_TAXONOMY_CATALOG.splice(0, ISSUE_TAXONOMY_CATALOG.length, ...bundle.issueTaxonomyCatalog);
-      if (typeof bundle.issueTaxonomyLoadError === 'string') ISSUE_TAXONOMY_LOAD_ERROR = bundle.issueTaxonomyLoadError;
       if (bundle.globalFeed && bundle.globalFeed.length > 0) {
         GLOBAL_FEED.splice(0, GLOBAL_FEED.length, ...bundle.globalFeed);
       }
@@ -1099,6 +1101,9 @@ import {
       if (CURRENT_USER) render();
     } catch (err) {
       console.warn('Supabase sync warning:', err);
+      // Keep successfully loaded taxonomy visible even if an unrelated optional
+      // dataset fails later in the hydration sequence.
+      if (CURRENT_USER && ISSUE_TAXONOMY_CATALOG.length) render();
     }
   }
 
@@ -1902,7 +1907,7 @@ import {
             <button type="button" class="pchip" data-preset="01915667788">New Merchant (0 trips)</button>
             <button type="button" class="pchip" data-preset="01614778899">Churn / Reopened</button>
             <button type="button" class="pchip" data-preset="01311998877">Customer</button>
-            <button type="button" class="pchip" data-preset="01555112233">Delivery Agent</button>
+            <button type="button" class="pchip" data-preset="01555112233">S&amp;C (Supply and Compliance)</button>
           </div>
         ` : ''}
       </div>

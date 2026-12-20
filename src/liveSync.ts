@@ -110,7 +110,9 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
     supabase.from('merchant_business_fallback').select('*').order('business_id', { ascending: true }),
     supabase.from('parcel_lookup_cache').select('*'),
     supabase.from('sheet_registry').select('*'),
-    supabase.from('global_overflow_watch').select('*').order('detected_at', { ascending: false }),
+    // This table has no detected_at column in the deployed schema; avoid a
+    // PostgREST 400 and sort the stable overflow identifier instead.
+    supabase.from('global_overflow_watch').select('*').order('overflow_id', { ascending: false }),
     supabase.from('churn_score_config').select('*'),
     supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(50),
     supabase.from('call_logs').select('*').order('call_started_at', { ascending: false }).limit(200),
@@ -236,7 +238,7 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
       zone: o.zone || 'OSD',
       sheetRow: 2211 + idx,
       status: o.recovery_status || 'Bypassed Sheet -> Supabase Verified',
-      at: new Date(o.detected_at),
+      at: new Date(o.detected_at || o.created_at || o.cleared_at || Date.now()),
     }));
   }
 
