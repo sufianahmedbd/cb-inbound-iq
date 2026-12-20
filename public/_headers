@@ -1,0 +1,5 @@
+# Avoid serving stale HTML that points at an older hashed JavaScript bundle.
+/index.html
+  Cache-Control: no-store, no-cache, must-revalidate
+/
+  Cache-Control: no-store, no-cache, must-revalidate
