@@ -251,7 +251,12 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
         FAILED_CALLBACK_STREAK: 'F',
         DECLINING_TRIPS: 'D',
       };
-      const code = shortMap[c.signal_key] || c.signal_key.slice(0, 1);
+      // Older or partially migrated churn rows may not have signal_key. Do not
+      // let an unrelated config row throw and abort the entire workspace bundle
+      // after the taxonomy has already loaded successfully.
+      const signalKey = String(c.signal_key || '').trim();
+      if (!signalKey) continue;
+      const code = shortMap[signalKey] || signalKey.slice(0, 1);
       cw[code] = { label: c.label, pts: Number(c.points) };
     }
     out.churnWeights = cw;
