@@ -333,6 +333,8 @@ import {
 
   // Verbatim Global Issue Tracker Catalog (6_Global_Ref / category_master) with exact ISD/OSD/CTG SLA days
   const ISSUE_TAXONOMY_CATALOG = [];
+  // Supabase parcel lookup cache hydrated into this runtime map.
+  const PARCELS = {};
   let ISSUE_TAXONOMY_LOAD_ERROR = '';
   const GLOBAL_CATALOG = {
     'Execution Request': [
