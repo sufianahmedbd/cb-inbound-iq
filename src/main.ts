@@ -1460,6 +1460,13 @@ import {
     return ISSUE_TAXONOMY_CATALOG.find(entry => entry.lifecycle_status === 'active' && entry.category_name === c.issueCategory && entry.subcategory_name === c.issueSubcategory) || null;
   }
 
+  // The CRM retains Complaint internally; the Global Tracker's separate call_type
+  // classification normalizes Issue and Complaint to Issue.
+  function trackerCallType(value: unknown): string {
+    const callType = String(value || '').trim();
+    return callType === 'Complaint' || callType === 'Issue' ? 'Issue' : callType;
+  }
+
   function routeFromCatalog(entry) {
     const c = STATE.call;
     const route = String(entry.routing_value || '').trim();
@@ -1572,6 +1579,8 @@ import {
     const catalogEntry = selectedCatalogEntry();
     if (!catalogEntry || catalogEntry.route_class !== 'tracker' || !catalogEntry.tracker_supported) throw new Error('This active catalog entry is not eligible for Global Tracker submission.');
     const gp = globalPairFromCatalog(catalogEntry);
+    const crmCallType = catalogEntry.call_type || c.callType || '';
+    const trackerType = trackerCallType(crmCallType);
     const hub = c.trkHub || (c.parcel ? c.parcel.hub : 'Uttara Hub');
     const zone = c.trkZone || (c.parcel ? c.parcel.zone : 'ISD');
     const catalogSlaDays = Number(catalogEntry?.[`sla_${zone.toLowerCase()}`]) || Number(catalogEntry?.sla_isd) || 0;
@@ -1582,7 +1591,9 @@ import {
     const merchName = c.merchant ? c.merchant.bizName : (c.parcel ? c.parcel.merchant : (c.knownPerson ? c.knownPerson.name : ''));
     const kamName = c.merchant ? c.merchant.kamName : 'Complaint Management';
     return {
-      sourceLabel: catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : r ? `${r.code} · ${r.name}` : 'Manual Track A Draft',
+      sourceLabel: `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}`,
+      crmCallType,
+      trackerCallType: trackerType,
       isSubmitted: false,
       record: {
         issue_id: `CB-21-11-${String(430 + ISSUES.length).padStart(4, '0')} (assigned on submit)`,
@@ -1590,6 +1601,7 @@ import {
         category: gp.gCat,
         sub_category: gp.gSub,
         issue_type: gp.issueType,
+        call_type: trackerType,
         priority_scale: catalogEntry.priority || '',
         consignment_id: allCons || null,
         merchant_name: merchName || null,
@@ -1621,6 +1633,8 @@ import {
     const om = t.opsMeta || {};
     return {
       sourceLabel: `${t.reasonCode} · ${t.reasonName}`,
+      crmCallType: t.callType || '',
+      trackerCallType: trackerCallType(t.trackerCallType || t.callType),
       isSubmitted: true,
       record: {
         issue_id: t.globalId || 'CB-21-11-XXXX',
@@ -1628,6 +1642,7 @@ import {
         category: t.gCat || 'Delivery Delay',
         sub_category: t.gSub || 'Processing Delay',
         issue_type: t.gIssueType || 'Regular',
+        call_type: trackerCallType(t.trackerCallType || t.callType),
         priority_scale: t.trackerPriority || '',
         consignment_id: allCons || null,
         merchant_name: t.callerName,
@@ -1681,6 +1696,7 @@ import {
       category: r.category,
       sub_category: r.sub_category,
       issue_type: r.issue_type,
+      call_type: r.call_type,
       priority_scale: r.priority_scale,
       consignment_id: r.consignment_id,
       merchant_name: r.merchant_name,
@@ -1730,6 +1746,7 @@ import {
               <div class="g-kv-grid">
                 <div class="g-kv-cell"><span>Global Issue ID</span><b class="mono">${esc(r.issue_id)}</b></div>
                 <div class="g-kv-cell"><span>Channel &amp; Priority</span><b>${esc(r.channel)} · ${esc(r.priority_scale)} (${esc(r.issue_type)})</b></div>
+                <div class="g-kv-cell"><span>Call Type (CRM → Tracker)</span><b>${esc(p.crmCallType || '—')} → ${esc(r.call_type || '—')}</b></div>
                 <div class="g-kv-cell" style="border-color:var(--accent-border);background:var(--accent-soft)"><span>Global Issue Category (Verbatim)</span><b style="color:var(--accent)">${esc(r.category)}</b></div>
                 <div class="g-kv-cell" style="border-color:var(--accent-border);background:var(--accent-soft)"><span>Global Issue Sub-Category (Verbatim)</span><b style="color:var(--purple)">${esc(r.sub_category)}</b></div>
                 <div class="g-kv-cell"><span>Consignment ID(s)</span><b class="mono">${esc(r.consignment_id || '— (Merchant-level issue)')}</b></div>
@@ -2655,6 +2672,7 @@ import {
         inboundCcPriorityScale: catalogEntry?.priority_scale_inbound_cc || '',
         inboundCcPriorityCategory: catalogEntry?.priority_category_inbound_cc || '',
         callType: catalogEntry?.call_type || c.callType || '',
+        trackerCallType: trackerCallType(catalogEntry?.call_type || c.callType),
         theme: '', actionTaken: catalogEntry?.resolution_rule || c.actionTaken,
         gCat: (rt.track === 'A' || rt.track === 'DUAL') ? gp.gCat : null,
         gSub: (rt.track === 'A' || rt.track === 'DUAL') ? gp.gSub : null,
@@ -2949,6 +2967,8 @@ import {
           · ${esc(t.hub)} (${esc(t.zone)})
           ${t.kam ? ` · KAM: <b>${esc(t.kam)}</b>` : ''}
           ${t.theme ? ` · Theme: <b>${esc(t.theme)}</b>` : ''}
+          ${t.callType ? ` · Call Type: <b>${esc(t.callType)}</b>` : ''}
+          ${t.trackerCallType ? ` · Tracker Call Type: <b>${esc(t.trackerCallType)}</b>` : ''}
         </div>
 
         ${t.globalId ? `

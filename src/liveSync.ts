@@ -357,6 +357,8 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
         kam: t.assigned_kam || 'Complaint Management',
         reasonCode: `M#${String(t.matrix_id || 1).padStart(2, '0')}`,
         reasonName: t.contact_reason,
+        callType: t.call_type || '',
+        trackerCallType: t.tracker_call_type || '',
         theme: t.theme || 'Other',
         actionTaken: t.action_taken || '',
         gCat: t.global_category || null,
@@ -568,6 +570,7 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
     delivery_hub: issue.hub || null,
     delivery_zone: issue.zone || null,
     call_type: issue.callType || 'Issue',
+    tracker_call_type: issue.trackerCallType || (['Issue', 'Complaint'].includes(String(issue.callType || '')) ? 'Issue' : issue.callType || null),
     tracker_priority: issue.trackerPriority || null,
     inbound_cc_priority_scale: issue.inboundCcPriorityScale || null,
     inbound_cc_priority_category: issue.inboundCcPriorityCategory || null,
@@ -621,7 +624,7 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
   if (!issue.pushBlocked && issue.trackerPushEnabled !== false && (track === 'GLOBAL_MX' || track === 'DUAL_PUSH')) {
     const { error: outboxError } = await supabase.from('sync_outbox').upsert({
       idempotency_key: `${issue.id}:GLOBAL_API`, ticket_id: issue.id, target: 'GLOBAL_API',
-      payload: { channel: 'MX', issue_type: issue.gIssueType || 'Regular', category: issue.gCat, subcategory: issue.gSub, hub: issue.hub, consignment_id: issue.consignment, summary: issue.summary, merchant_phone: issue.phone }, status: 'queued',
+      payload: { channel: 'MX', issue_type: issue.gIssueType || 'Regular', call_type: issue.trackerCallType || (['Issue', 'Complaint'].includes(String(issue.callType || '')) ? 'Issue' : issue.callType), category: issue.gCat, subcategory: issue.gSub, hub: issue.hub, consignment_id: issue.consignment, summary: issue.summary, merchant_phone: issue.phone }, status: 'queued',
     }, { onConflict: 'idempotency_key' });
     assertSaved('Queue Global Tracker sync', outboxError);
   }
