@@ -1498,6 +1498,31 @@ import {
     return { gCat, gSub, issueType: meta.type || (r && r.callType === 'Request' ? 'Urgent' : 'Regular'), slaByZone: meta.sla || { ISD: 2, OSD: 3, CTG: 3 } };
   }
 
+  // Active CRM Import catalog rows are authoritative for Tracker classification
+  // and SLA. Inbound CC-only priority fields are intentionally not part of this
+  // mapping or the Tracker payload.
+  function globalPairFromCatalog(entry) {
+    const priority = String(entry.priority || '').trim().toLowerCase();
+    const trackerType = priority === 'regular' ? 'Regular' : priority ? 'Urgent' : getGlobalSubMeta(entry.category_name, entry.subcategory_name).type;
+    return {
+      gCat: entry.category_name,
+      gSub: entry.subcategory_name,
+      issueType: trackerType || 'Regular',
+      slaByZone: {
+        ISD: Number(entry.sla_isd) || 2,
+        OSD: Number(entry.sla_osd) || 2,
+        CTG: Number(entry.sla_ctg) || 2,
+      },
+    };
+  }
+
+  function globalPairForCall(c, reason, catalogEntry = selectedCatalogEntry()) {
+    if (!catalogEntry) return effectiveGlobalPair(c, reason);
+    return c.overrideEnabled && c.trkGCat
+      ? effectiveGlobalPair(c, reason)
+      : globalPairFromCatalog(catalogEntry);
+  }
+
   function computeRouting() {
     const c = STATE.call;
     if (c.outcome === 'dropped') return { track: 'LOG', owner: 'Call Log (Dropped)', color: 'var(--live)', due: null, slaText: 'Log Only', why: 'Fast-saved to Call Log without blocking agent.' + (c.autoQueueDropCb ? ' Auto-queues +15m callback!' : '') };
@@ -1621,15 +1646,19 @@ import {
   function buildGlobalPayloadFromDraft() {
     const c = STATE.call;
     const r = selectedReason();
-    const gp = effectiveGlobalPair(c, r);
+    const catalogEntry = selectedCatalogEntry();
+    const gp = globalPairForCall(c, r, catalogEntry);
     const hub = c.trkHub || (c.parcel ? c.parcel.hub : 'Uttara Hub');
     const zone = c.trkZone || (c.parcel ? c.parcel.zone : 'ISD');
-    const due = computeDueDateForReason(r || { slaKind: 'global' }, nowDyn(), zone, gp.gCat, gp.gSub) || minsAhead(1440);
+    const catalogSlaDays = Number(catalogEntry?.[`sla_${zone.toLowerCase()}`]) || Number(catalogEntry?.sla_isd) || 0;
+    const due = catalogEntry
+      ? new Date(nowDyn().getTime() + (catalogSlaDays || 1) * 86400000)
+      : (computeDueDateForReason(r || { slaKind: 'global' }, nowDyn(), zone, gp.gCat, gp.gSub) || minsAhead(1440));
     const allCons = [c.consignment].concat(c.extraConsignments || []).filter(Boolean).join(', ');
     const merchName = c.merchant ? c.merchant.bizName : (c.parcel ? c.parcel.merchant : (c.knownPerson ? c.knownPerson.name : ''));
     const kamName = c.merchant ? c.merchant.kamName : 'Complaint Management';
     return {
-      sourceLabel: r ? `${r.code} · ${r.name}` : 'Manual Track A Draft',
+      sourceLabel: catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : r ? `${r.code} · ${r.name}` : 'Manual Track A Draft',
       isSubmitted: false,
       record: {
         issue_id: `CB-21-11-${String(430 + ISSUES.length).padStart(4, '0')} (assigned on submit)`,
@@ -1834,7 +1863,12 @@ import {
     const rt = computeRouting();
     const isFast = c.outcome === 'dropped' || c.outcome === 'callback' || c.outcome === 'no_answer' || c.callType === 'None';
     const pHint = parcelDiscrepancyHint(c.parcel, c.note, r);
-    const gp = r ? effectiveGlobalPair(c, r) : null;
+    const selectedEntry = selectedCatalogEntry();
+    const gp = selectedEntry || r ? globalPairForCall(c, r, selectedEntry) : null;
+    const trackerCategoryOptions = gp ? [...new Set([...Object.keys(GLOBAL_CATALOG), gp.gCat])] : [];
+    const trackerSubOptions = !gp ? [] : c.overrideEnabled
+      ? [...new Set([...(GLOBAL_CATALOG[gp.gCat] || []).map(x => x.sub), gp.gSub].filter(Boolean))]
+      : selectedEntry ? [selectedEntry.subcategory_name] : (r?.gSubs?.length ? r.gSubs : (GLOBAL_CATALOG[gp.gCat] || []).map(x => x.sub));
     const hiveHubSuggestions = c.parcel ? [c.parcel.lmh_hub, c.parcel.current_hub, c.parcel.pickup_hub].filter(Boolean) : [];
     const concernHubOptions = [...new Set([...hiveHubSuggestions, ...HUBS])];
     const selectedConcernHub = c.trkHub || hiveHubSuggestions[0] || (c.parcel && c.parcel.hub) || HUBS[0];
@@ -2260,13 +2294,13 @@ import {
                     <label class="field">
                       <span>Global Category ${c.overrideEnabled ? '<span class="src-tag ed">E-14 override</span>' : '<span class="src-tag">auto-mapped</span>'}</span>
                       <select id="trkGCatSel" ${c.overrideEnabled ? '' : 'disabled'}>
-                        ${Object.keys(GLOBAL_CATALOG).map(cat => `<option value="${esc(cat)}" ${gp.gCat === cat ? 'selected' : ''}>${esc(cat)}</option>`).join('')}
+                        ${trackerCategoryOptions.map(cat => `<option value="${esc(cat)}" ${gp.gCat === cat ? 'selected' : ''}>${esc(cat)}</option>`).join('')}
                       </select>
                     </label>
                     <label class="field">
                       <span>Global Sub-Category ${(r && r.gSubs && r.gSubs.length > 1) || c.overrideEnabled ? '<span class="src-tag ed">choose exact sub</span>' : '<span class="src-tag">1-to-1 locked</span>'}</span>
-                      <select id="trkGSubSel">
-                        ${(c.overrideEnabled ? (GLOBAL_CATALOG[gp.gCat] || []).map(x => x.sub) : (r && r.gSubs && r.gSubs.length ? r.gSubs : (GLOBAL_CATALOG[gp.gCat] || []).map(x => x.sub))).map(sub => `
+                      <select id="trkGSubSel" ${selectedEntry && !c.overrideEnabled ? 'disabled' : ''}>
+                        ${trackerSubOptions.map(sub => `
                           <option value="${esc(sub)}" ${gp.gSub === sub ? 'selected' : ''}>${esc(sub)}</option>
                         `).join('')}
                       </select>
@@ -2691,7 +2725,7 @@ import {
       const ownerKey = rt.rawOwner || (rt.track === 'A' ? 'Global Ops (Track A)' : (r?.owner || 'Inbound Internal'));
       const hub = c.trkHub || (c.parcel ? c.parcel.hub : 'Uttara Hub');
       const zone = c.trkZone || (c.parcel ? c.parcel.zone : 'ISD');
-      const gp = catalogEntry ? { gCat: catalogEntry.category_name, gSub: catalogEntry.subcategory_name, issueType: 'Regular', slaByZone: { ISD: Number(catalogEntry.sla_isd) || 2, OSD: Number(catalogEntry.sla_osd) || 2, CTG: Number(catalogEntry.sla_ctg) || 2 } } : effectiveGlobalPair(c, r);
+      const gp = globalPairForCall(c, r, catalogEntry);
       const extraMeta = r?.edge === 'E-10' ? ` [E-10 DA: ${c.daId} · Disputed: Tk ${c.disputedAmount}]` : '';
       const catalogContext = catalogEntry ? `\nIssue: ${catalogEntry.category_name} › ${catalogEntry.subcategory_name}\nResponsible: ${catalogEntry.responsible_end || '—'} · Accountable: ${catalogEntry.accountable_end || '—'}\nRoute: ${catalogEntry.routing_value || '—'} · Priority: ${catalogEntry.priority || '—'} · SLA ISD/OSD/CTG: ${catalogEntry.sla_isd || '—'}/${catalogEntry.sla_osd || '—'}/${catalogEntry.sla_ctg || '—'}\nResolution: ${catalogEntry.resolution_rule || '—'}\nGuidance: ${catalogEntry.when_to_select || '—'}` : '';
       const issueObj = {
