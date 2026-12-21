@@ -1531,87 +1531,10 @@ import {
     if (c.callType === 'None') return { track: 'NONE', owner: 'Log Only — No Ticket (Call Type: None)', color: 'var(--ink-3)', due: null, slaText: 'None', why: 'Call Type = None (Silent / Dropped / Wrong Vertical E-13). Saved strictly as Log-Only with zero tickets.' };
 
     const catalogEntry = selectedCatalogEntry();
+    // Catalog is the sole routing authority. Never fall back to Taxonomy v4.
     if (catalogEntry) return routeFromCatalog(catalogEntry);
-    const r = selectedReason();
-    if (!r) return null;
+    return { track: 'NONE', owner: 'Catalog Selection Required', color: 'var(--warn)', due: null, slaText: 'Unrouted', pushBlocked: 'catalog_entry_required', why: 'Select an active issue_taxonomy_catalog entry before creating a ticket. No legacy taxonomy fallback is permitted.' };
 
-    // E-14 Manual Routing Override
-    if (c.overrideEnabled && c.overrideOwner) {
-      const isGlob = c.overrideOwner === 'Global Ops (Track A)';
-      const isSheet = !isGlob && isStakeholderSheetOwner(c.overrideOwner);
-      const trackerRoute = isGlob || !isSheet;
-      const z = c.trkZone || (c.parcel ? c.parcel.zone : 'ISD');
-      const gp = effectiveGlobalPair(c, r);
-      const due = isGlob ? new Date(nowDyn().getTime() + (gp.slaByZone[z] || 2) * 86400000) : sameDay6PM(nowDyn());
-      const pushBlocked = trackerRoute && !hasTrackerPair(c, r);
-      return {
-        track: trackerRoute ? 'A' : 'B',
-        pushBlocked: pushBlocked ? 'category_unmapped' : null,
-        owner: isGlob ? 'Global Ops (Track A · MX Override)' : isSheet ? `${c.overrideOwner} (E-14 Override)` : `${c.overrideOwner} (Tracker · E-14 Override)`,
-        rawOwner: isGlob ? 'Global Ops (Track A)' : c.overrideOwner,
-        color: teamColor(c.overrideOwner),
-        due,
-        slaText: isGlob ? `${gp.slaByZone[z]}d ${z} Global SLA` : (TEAMS.find(t => t.key === c.overrideOwner) || {}).slaDesc || 'Same-day 6:00 PM',
-        why: pushBlocked
-          ? `E-14 retained the Tracker route, but this category has no verified Tracker mapping. Not sent: category_unmapped.`
-          : `E-14 Manual Override active (logged to QA audit): redirected from default ${r.owner} → ${c.overrideOwner}. ${trackerRoute ? 'Tracker is the destination.' : 'Stakeholder sheet is the destination.'}`
-      };
-    }
-
-    const z = c.trkZone || (c.parcel ? c.parcel.zone : 'ISD');
-    const gp = effectiveGlobalPair(c, r);
-    const due = computeDueDateForReason(r, nowDyn(), z, gp.gCat, gp.gSub);
-
-    if (r.edge === 'E-09') {
-      return {
-        track: c.robberyDualPush ? 'DUAL' : 'B',
-        owner: c.robberyDualPush ? 'Supply & Safety + Global Ops (MX)' : 'Supply & Safety',
-        rawOwner: 'Supply & Safety',
-        color: 'var(--t-sup)',
-        due,
-        slaText: 'Immediate (G-09 Safety)',
-        why: c.robberyDualPush ? 'E-09 Dual-Push: writes simultaneously to Supply & Safety Sheet (G-09 Urgent) AND Global Ops (MX · Lost › Hijacking/Robbery).' : 'Non-robbery safety incident routes strictly to Supply & Safety Sheet (G-09 Urgent · Immediate).'
-      };
-    }
-    if (r.track === 'NONE') {
-      return {
-        track: 'NONE', owner: r.owner, rawOwner: r.owner, color: 'var(--good)', due: null, slaText: 'Log Only',
-        why: r.edge === 'E-08'
-          ? 'E-08 Guard (G-13): Wrong/defective product inside sealed box is a merchant-side issue. Redirect customer to merchant; logged for Analytics — zero Ops push.'
-          : 'Resolved directly on call (FCR). Saved as Non-Ticketed Call Log for engagement & FCR analytics.'
-      };
-    }
-    if (r.track === 'A') {
-      const days = gp.slaByZone[z] || 2;
-      return {
-        track: 'A', owner: 'Global Ops (Track A · MX)', rawOwner: 'Global Ops (Track A)', color: 'var(--t-global)', due,
-        slaText: `${days}d ${z} Global SLA`,
-        why: `Pushes verbatim to Global Tracker (channel="MX") as [${gp.gCat} › ${gp.gSub}] (${gp.issueType}) with 3-Layer Ops read-through & W-1/W-2 OSD guard.`
-      };
-    }
-    const kamSuffix = r.owner === 'Business Team (KAM)' && c.merchant ? ` · ${c.merchant.kamName}` : '';
-    let slaText = (TEAMS.find(t => t.key === r.owner) || {}).slaDesc || 'Same-day 6:00 PM';
-    if (r.slaKind === 'hours') {
-      const h = r.sla + (STATE.fridayBuffer && r.friBuf ? 2 : 0);
-      slaText = h < 1 ? `${Math.round(h * 60)}m SLA` : (h % 1 ? `${Math.floor(h)}h ${Math.round((h % 1) * 60)}m SLA` : `${h}h SLA`);
-      if (STATE.fridayBuffer && r.friBuf) slaText += ' (+2h Fri)';
-    }
-    if (isStakeholderSheetOwner(r.owner)) {
-      return {
-        track: 'B', owner: r.owner + kamSuffix, rawOwner: r.owner, color: teamColor(r.owner), due, slaText,
-        why: `Stakeholder-sheet exception: ${r.owner} is one of the approved Google Sheets destinations (Business, Activation, or Supply).`
-      };
-    }
-
-    const pushBlocked = !hasTrackerPair(c, r);
-    return {
-      track: 'A', pushBlocked: pushBlocked ? 'category_unmapped' : null,
-      owner: `Issue Escalation Tracker${r.owner ? ` · ${r.owner}` : ''}`,
-      rawOwner: r.owner || 'Issue Escalation Tracker', color: 'var(--t-global)', due, slaText,
-      why: pushBlocked
-        ? `Tracker is the default destination. This taxonomy reason has no verified Tracker category/sub-category pair, so it is recorded as blocked and will not be sent until Admin maps it.`
-        : `Tracker is the default destination for escalatable issues outside the approved Business, Activation, and Supply sheet routes. ${r.owner} remains the operational owner.`
-    };
   }
 
   function computeCallbackDate(c) {
@@ -1647,7 +1570,8 @@ import {
     const c = STATE.call;
     const r = selectedReason();
     const catalogEntry = selectedCatalogEntry();
-    const gp = globalPairForCall(c, r, catalogEntry);
+    if (!catalogEntry || catalogEntry.route_class !== 'tracker' || !catalogEntry.tracker_supported) throw new Error('This active catalog entry is not eligible for Global Tracker submission.');
+    const gp = globalPairFromCatalog(catalogEntry);
     const hub = c.trkHub || (c.parcel ? c.parcel.hub : 'Uttara Hub');
     const zone = c.trkZone || (c.parcel ? c.parcel.zone : 'ISD');
     const catalogSlaDays = Number(catalogEntry?.[`sla_${zone.toLowerCase()}`]) || Number(catalogEntry?.sla_isd) || 0;
@@ -1666,7 +1590,7 @@ import {
         category: gp.gCat,
         sub_category: gp.gSub,
         issue_type: gp.issueType,
-        priority_scale: c.prio,
+        priority_scale: catalogEntry.priority || '',
         consignment_id: allCons || null,
         merchant_name: merchName || null,
         merchant_phone: c.phone.trim() || null,
@@ -1704,7 +1628,7 @@ import {
         category: t.gCat || 'Delivery Delay',
         sub_category: t.gSub || 'Processing Delay',
         issue_type: t.gIssueType || 'Regular',
-        priority_scale: t.prio,
+        priority_scale: t.trackerPriority || '',
         consignment_id: allCons || null,
         merchant_name: t.callerName,
         merchant_phone: t.phone,
@@ -2455,14 +2379,8 @@ import {
         STATE.call.inboundCcPriorityScale = selectedCatalog.priority_scale_inbound_cc || '';
         STATE.call.inboundCcPriorityCategory = selectedCatalog.priority_category_inbound_cc || '';
       }
-      const mappedLegacy = TAXONOMY.find(reason => reason.gCat === STATE.call.issueCategory && (reason.gSubs || []).includes(STATE.call.issueSubcategory));
-      if (mappedLegacy) {
-        STATE.call.reasonId = mappedLegacy.id;
-        STATE.call.callType = selectedCatalog?.call_type || mappedLegacy.callType;
-        if (!STATE.call.prioEdited) STATE.call.prio = mappedLegacy.prio;
-      } else {
-        STATE.call.reasonId = '';
-      }
+      STATE.call.reasonId = '';
+      if (selectedCatalog?.call_type) STATE.call.callType = selectedCatalog.call_type;
       saveCallDraftToStorage();
       renderCallDesk();
     });
@@ -2475,8 +2393,7 @@ import {
       STATE.call.inboundCcPriorityScale = entry.priority_scale_inbound_cc || '';
       STATE.call.inboundCcPriorityCategory = entry.priority_category_inbound_cc || '';
       if (entry.priority && !STATE.call.prioEdited) STATE.call.prio = entry.priority;
-      const legacy = TAXONOMY.find(reason => reason.gCat === entry.category_name && (reason.gSubs || []).includes(entry.subcategory_name));
-      STATE.call.reasonId = legacy?.id || '';
+      STATE.call.reasonId = '';
       saveCallDraftToStorage();
       renderCallDesk();
     }));
@@ -2734,6 +2651,7 @@ import {
         callerName, phone: c.phone.trim(), kam: c.merchant ? c.merchant.kamName : 'Complaint Management',
         reasonCode: r?.code || 'CATALOG', reasonName: catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : (r?.name || 'Unclassified'),
         issueCategory: c.issueCategory || '', issueSubcategory: c.issueSubcategory || '',
+        trackerPriority: catalogEntry?.priority || '',
         inboundCcPriorityScale: catalogEntry?.priority_scale_inbound_cc || '',
         inboundCcPriorityCategory: catalogEntry?.priority_category_inbound_cc || '',
         callType: catalogEntry?.call_type || c.callType || '',
@@ -4845,47 +4763,9 @@ import {
           </div>
         </section>
 
-        <section class="dc s12">
-          <h2>Authoritative Taxonomy v4 Routing &amp; Global Translation Table (${TAXONOMY.length} Reasons)</h2>
-          <div class="subt">Controls automatic Track A vs Track B vs Log-Only routing, exact Global Category/Sub-Category, and v4 SLA rules (+2h Friday buffer)</div>
-          <div class="tbl-wrap">
-            <table class="clean">
-              <thead><tr><th>Code</th><th>Contact Reason</th><th>Call Type</th><th>Track</th><th>Owner / Verbatim Global Mapping</th><th class="r">v4 SLA Rule</th></tr></thead>
-              <tbody>
-                ${TAXONOMY.map(r => `
-                  <tr>
-                    <td class="mono"><b>${esc(r.code)}</b></td>
-                    <td>${esc(r.name)}${r.edge ? ` <span class="pill warn">${esc(r.edge)}</span>` : ''}</td>
-                    <td><span class="pill mute">${esc(r.callType)}</span></td>
-                    <td><span class="pill ${r.track === 'A' ? 'acc' : r.track === 'B' ? 'purple' : r.track === 'DUAL' ? 'bad' : 'good'}">${r.track === 'NONE' ? 'Log Only' : 'Track ' + r.track}</span></td>
-                    <td><b>${esc(r.owner)}</b>${r.gCat ? `<div class="muted" style="font-size:11px">Global: ${esc(r.gCat)} › ${esc((r.gSubs || []).join(' / '))}</div>` : ''}</td>
-                    <td class="r"><span class="mono" style="font-size:11.5px">${esc(r.slaLabel || 'FCR')}</span></td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
-        </section>
 
-        <section class="dc s12">
-          <h2>All 64 Official Root Cause Codes (8_Root_Cause · RC-01..RC-64 → 5 Accountability Buckets)</h2>
-          <div class="subt">Used by Hard Closure Gate (Col X → auto-derived Col Y ARRAYFORMULA across all Track B sheets)</div>
-          <div class="tbl-wrap" style="max-height:380px;overflow:auto">
-            <table class="clean">
-              <thead><tr><th>Code</th><th>Category (12 Groups)</th><th>Root Cause Label</th><th>Col Y Auto-Accountability (5 Buckets)</th></tr></thead>
-              <tbody>
-                ${ROOT_CAUSES.map(rc => `
-                  <tr>
-                    <td class="mono"><b>${esc(rc.code)}</b></td>
-                    <td>${esc(rc.cat)}</td>
-                    <td>${esc(rc.label)}</td>
-                    <td><span class="pill ${rc.bucket === 'Carrybee - Internal' ? 'acc' : rc.bucket === 'Merchant' ? 'purple' : rc.bucket === 'Customer' ? 'good' : rc.bucket === 'External' ? 'warn' : 'mute'}">${esc(rc.bucket)}</span></td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
-        </section>
+
+
       </div>
     `;
 

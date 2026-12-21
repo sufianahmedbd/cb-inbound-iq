@@ -373,6 +373,7 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
             }
           : null,
         prio: t.priority_scale || 'P2',
+        trackerPriority: t.tracker_priority || '',
         inboundCcPriorityScale: t.inbound_cc_priority_scale || '',
         inboundCcPriorityCategory: t.inbound_cc_priority_category || '',
         status: uiStatus,
@@ -469,7 +470,10 @@ function dbCallOutcome(value: string, direction: string) {
 export async function persistCallLog(log: Record<string, any>, profileId?: string, teamId = 'Inbound Desk A'): Promise<string> {
   const phone = String(log.phone || 'Unknown');
   const norm = phone.replace(/\D/g, '').replace(/^8801/, '01') || phone;
-  const callType = ['Issue', 'Request', 'Inquiry', 'None'].includes(log.callType) ? log.callType : log.ticketId ? 'Issue' : 'Inquiry';
+  const callType = ['Issue', 'Request', 'Inquiry', 'Complaint', 'None'].includes(log.callType) ? log.callType : log.ticketId ? 'Issue' : 'Inquiry';
+  const rawUserType = String(log.callerType || '').replace(' (Unverified E-02)', '');
+  const allowedUserTypes = ['Existing Merchant', 'New Merchant', 'Potential Merchant', 'Customer', 'Churn Merchant', 'LE', 'Undefined', 'S&C'];
+  const userType = rawUserType === 'Delivery Agent' ? 'S&C' : allowedUserTypes.includes(rawUserType) ? rawUserType : 'Existing Merchant';
   const row = {
     call_ref: String(log.id || `CALL-${Date.now()}`),
     agent_id: profileId || null,
@@ -480,7 +484,7 @@ export async function persistCallLog(log: Record<string, any>, profileId?: strin
     call_started_at: (log.startedAt instanceof Date ? log.startedAt : new Date(log.startedAt || Date.now())).toISOString(),
     caller_phone_norm: norm,
     caller_name: log.callerName || null,
-    user_type: ['Existing Merchant','New Merchant','Potential Merchant','Delivery Agent','Customer'].includes(String(log.callerType || '').replace(' (Unverified E-02)', '')) ? String(log.callerType || '').replace(' (Unverified E-02)', '') : 'Existing Merchant',
+    user_type: userType,
     user_type_unverified: Boolean(log.userTypeUnverified),
     merchant_id: log.merchantId || null,
     merchant_tier: log.merchantTier || 'N/A',
@@ -557,13 +561,14 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
     team_id: teamId,
     caller_phone_norm: norm,
     caller_name: issue.callerName || null,
-    user_type: String(issue.callerType || 'Existing Merchant').replace(' (Unverified E-02)', ''),
+    user_type: (() => { const value = String(issue.callerType || 'Existing Merchant').replace(' (Unverified E-02)', ''); const allowed = ['Existing Merchant', 'New Merchant', 'Potential Merchant', 'Customer', 'Churn Merchant', 'LE', 'Undefined', 'S&C']; return value === 'Delivery Agent' ? 'S&C' : allowed.includes(value) ? value : 'Existing Merchant'; })(),
     assigned_kam: issue.kam || null,
     consignment_id: issue.consignment || null,
     extra_consignment_ids: issue.extraConsignments || [],
     delivery_hub: issue.hub || null,
     delivery_zone: issue.zone || null,
     call_type: issue.callType || 'Issue',
+    tracker_priority: issue.trackerPriority || null,
     inbound_cc_priority_scale: issue.inboundCcPriorityScale || null,
     inbound_cc_priority_category: issue.inboundCcPriorityCategory || null,
     matrix_id: matrixId,
