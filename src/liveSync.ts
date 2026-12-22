@@ -621,32 +621,24 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
     assertSaved('Save ticket timeline', eventError);
   }
 
-  if (!issue.pushBlocked && issue.trackerPushEnabled !== false && (track === 'GLOBAL_MX' || track === 'DUAL_PUSH')) {
-    const { error: outboxError } = await supabase.from('sync_outbox').upsert({
-      idempotency_key: `${issue.id}:GLOBAL_API`, ticket_id: issue.id, target: 'GLOBAL_API',
-      payload: { channel: 'MX', issue_type: issue.gIssueType || 'Regular', call_type: issue.trackerCallType || (['Issue', 'Complaint'].includes(String(issue.callType || '')) ? 'Issue' : issue.callType), category: issue.gCat, subcategory: issue.gSub, hub: issue.hub, consignment_id: issue.consignment, summary: issue.summary, merchant_phone: issue.phone }, status: 'queued',
-    }, { onConflict: 'idempotency_key', ignoreDuplicates: true });
-    assertSaved('Queue Global Tracker sync', outboxError);
-  }
-  if (issue.routeClass !== 'internal' && (track === 'STAKEHOLDER_SHEET' || track === 'DUAL_PUSH')) {
-    const { error: outboxError } = await supabase.from('sync_outbox').upsert({
-      idempotency_key: `${issue.id}:STAKEHOLDER_SHEET`, ticket_id: issue.id, target: 'STAKEHOLDER_SHEET',
-      payload: { sheet_key: mapOwnerToSheetKey(issue.owner || ''), row_values: [issue.id, new Date().toISOString(), issue.timeline?.[0]?.by || 'Agent', issue.callerType, issue.callerName, issue.phone, issue.kam, issue.consignment || '', issue.hub || '', issue.zone || '', issue.reasonCode, issue.reasonName, issue.theme, issue.prio, issue.summary] }, status: 'queued',
-    }, { onConflict: 'idempotency_key', ignoreDuplicates: true });
-    assertSaved('Queue stakeholder sheet sync', outboxError);
-  }
-
-  callWorkerApi('/api/outbox/process', { method: 'POST', body: JSON.stringify({ ticket_id: issue.id }) }).then((response) => {
-    if (!response.ok) {
-      const message = `Outbox processing request failed: HTTP ${response.status}`;
-      console.error(`[InboundIQ] ${message}`);
+  if (!issue.pushBlocked && issue.trackerPushEnabled !== false && (
+    track === 'GLOBAL_MX' || track === 'DUAL_PUSH' ||
+    (issue.routeClass !== 'internal' && track === 'STAKEHOLDER_SHEET')
+  )) {
+    // The Worker verifies ticket ownership and queues through its service-role client.
+    // Never write sync_outbox directly from this browser session: user RLS is intentionally restrictive.
+    callWorkerApi('/api/outbox/queue', { method: 'POST', body: JSON.stringify({ ticket_id: issue.id }) }).then((response) => {
+      if (!response.ok) {
+        const message = `Outbox queue request failed: HTTP ${response.status}`;
+        console.error(`[InboundIQ] ${message}`);
+        window.dispatchEvent(new CustomEvent('inboundiq:persistence-error', { detail: { operation: 'Start external sync', message } }));
+      }
+    }).catch((error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('[InboundIQ] Outbox queue request failed', error);
       window.dispatchEvent(new CustomEvent('inboundiq:persistence-error', { detail: { operation: 'Start external sync', message } }));
-    }
-  }).catch((error) => {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error('[InboundIQ] Outbox processor request failed', error);
-    window.dispatchEvent(new CustomEvent('inboundiq:persistence-error', { detail: { operation: 'Start external sync', message } }));
-  });
+    });
+  }
 }
 
 function mapOwnerToSheetKey(owner: string): string {

@@ -389,6 +389,77 @@ app.post('/api/exports/audit', async (c) => {
   return c.json({ ok: true, audited: true });
 });
 
+// Queue new external deliveries through the trusted service-role client. The browser
+// must not write sync_outbox directly: Agent RLS intentionally does not allow updates.
+app.post('/api/outbox/queue', async (c) => {
+  const profile = c.get('profile');
+  if (profile.role === 'Management') {
+    return c.json({ error: 'Forbidden: Management role is read-only' }, 403);
+  }
+  if (!c.env.CRM_SUPABASE_SERVICE_ROLE_KEY) {
+    return c.json({ error: 'Server-side sync queue is unavailable; service role is not configured.' }, 503);
+  }
+  const body = await c.req.json<{ ticket_id?: string }>().catch(() => ({ ticket_id: undefined }));
+  const ticketId = String(body.ticket_id || '').trim();
+  if (!ticketId || ticketId.length > 100) return c.json({ error: 'Invalid ticket_id' }, 400);
+
+  const sb = c.get('supabaseAdmin');
+  const { data: ticket, error: ticketError } = await sb
+    .from('crm_tickets')
+    .select('ticket_id,created_by,created_by_name,team_id,caller_phone_norm,caller_name,user_type,assigned_kam,consignment_id,delivery_hub,delivery_zone,call_type,tracker_call_type,matrix_id,contact_reason,theme,action_taken,issue_details,priority_scale,global_issue_type,global_category,global_sub_category,tracker_push_enabled,global_sync_status,track,owner_queue,target_sheet_key,sheet_sync_status')
+    .eq('ticket_id', ticketId)
+    .maybeSingle();
+  if (ticketError) return c.json({ error: 'Could not load ticket for sync queueing' }, 500);
+  if (!ticket) return c.json({ error: 'Ticket not found' }, 404);
+  if (ticket.created_by !== profile.id && profile.role !== 'Admin') {
+    return c.json({ error: 'You may only queue sync for tickets you created' }, 403);
+  }
+
+  const entries: Array<Record<string, unknown>> = [];
+  const normalizedCallType = ticket.tracker_call_type ||
+    (['Issue', 'Complaint'].includes(String(ticket.call_type || '')) ? 'Issue' : ticket.call_type);
+  if (ticket.tracker_push_enabled !== false && ['GLOBAL_MX', 'DUAL_PUSH'].includes(ticket.track) && ticket.global_sync_status === 'PENDING') {
+    entries.push({
+      idempotency_key: `${ticket.ticket_id}:GLOBAL_API`,
+      ticket_id: ticket.ticket_id,
+      target: 'GLOBAL_API',
+      payload: {
+        channel: 'MX', issue_type: ticket.global_issue_type || 'Regular', call_type: normalizedCallType,
+        category: ticket.global_category, subcategory: ticket.global_sub_category,
+        hub: ticket.delivery_hub, consignment_id: ticket.consignment_id,
+        summary: ticket.issue_details || 'Issue raised from call desk', merchant_phone: ticket.caller_phone_norm,
+      },
+      status: 'queued',
+    });
+  }
+  if (['STAKEHOLDER_SHEET', 'DUAL_PUSH'].includes(ticket.track) && ticket.sheet_sync_status === 'PENDING') {
+    entries.push({
+      idempotency_key: `${ticket.ticket_id}:STAKEHOLDER_SHEET`,
+      ticket_id: ticket.ticket_id,
+      target: 'STAKEHOLDER_SHEET',
+      payload: {
+        sheet_key: ticket.target_sheet_key || 'MASTER_FALLBACK_HUB',
+        row_values: [ticket.ticket_id, new Date().toISOString(), ticket.created_by_name || profile.username || 'Agent', ticket.user_type,
+          ticket.caller_name, ticket.caller_phone_norm, ticket.assigned_kam, ticket.consignment_id || '', ticket.delivery_hub || '',
+          ticket.delivery_zone || '', `M#${String(ticket.matrix_id || 1).padStart(2, '0')}`, ticket.contact_reason,
+          ticket.theme || 'Other', ticket.priority_scale || 'P2', ticket.issue_details || ''],
+      },
+      status: 'queued',
+    });
+  }
+  if (entries.length === 0) return c.json({ queued: 0, processed: 0, delivered: 0 });
+
+  const { error: queueError } = await sb.from('sync_outbox').upsert(entries, {
+    onConflict: 'idempotency_key', ignoreDuplicates: true,
+  });
+  if (queueError) {
+    console.error('Trusted outbox queue insert failed', { ticket_id: ticket.ticket_id, code: queueError.code });
+    return c.json({ error: 'Could not queue external sync' }, 500);
+  }
+  const result = await flushOutboxQueue(c.env, sb, ticket.ticket_id);
+  return c.json({ queued: entries.length, ...result });
+});
+
 // Async Outbox Processor (Track A Global 'MX' + Track B Hub-and-Spoke Dual-Write)
 app.post('/api/outbox/process', async (c) => {
   const profile = c.get('profile');
