@@ -625,14 +625,14 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
     const { error: outboxError } = await supabase.from('sync_outbox').upsert({
       idempotency_key: `${issue.id}:GLOBAL_API`, ticket_id: issue.id, target: 'GLOBAL_API',
       payload: { channel: 'MX', issue_type: issue.gIssueType || 'Regular', call_type: issue.trackerCallType || (['Issue', 'Complaint'].includes(String(issue.callType || '')) ? 'Issue' : issue.callType), category: issue.gCat, subcategory: issue.gSub, hub: issue.hub, consignment_id: issue.consignment, summary: issue.summary, merchant_phone: issue.phone }, status: 'queued',
-    }, { onConflict: 'idempotency_key' });
+    }, { onConflict: 'idempotency_key', ignoreDuplicates: true });
     assertSaved('Queue Global Tracker sync', outboxError);
   }
   if (issue.routeClass !== 'internal' && (track === 'STAKEHOLDER_SHEET' || track === 'DUAL_PUSH')) {
     const { error: outboxError } = await supabase.from('sync_outbox').upsert({
       idempotency_key: `${issue.id}:STAKEHOLDER_SHEET`, ticket_id: issue.id, target: 'STAKEHOLDER_SHEET',
       payload: { sheet_key: mapOwnerToSheetKey(issue.owner || ''), row_values: [issue.id, new Date().toISOString(), issue.timeline?.[0]?.by || 'Agent', issue.callerType, issue.callerName, issue.phone, issue.kam, issue.consignment || '', issue.hub || '', issue.zone || '', issue.reasonCode, issue.reasonName, issue.theme, issue.prio, issue.summary] }, status: 'queued',
-    }, { onConflict: 'idempotency_key' });
+    }, { onConflict: 'idempotency_key', ignoreDuplicates: true });
     assertSaved('Queue stakeholder sheet sync', outboxError);
   }
 
