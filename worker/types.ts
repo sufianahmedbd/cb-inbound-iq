@@ -8,10 +8,12 @@ export interface Env {
   CRM_SUPABASE_SERVICE_ROLE_KEY?: string;
   /** Supavisor transaction-mode connection string (port 6543); Worker secret only. */
   SUPABASE_POOLER_URL?: string;
-  GLOBAL_TRACKER_API_URL?: string;
-  GLOBAL_TRACKER_API_TOKEN?: string;
-  GLOBAL_SUPABASE_URL?: string;
-  GLOBAL_SUPABASE_READONLY_KEY?: string;
+  /** Tracker production API base URL; not a secret. */
+  TRACKER_BASE_URL?: string;
+  /** Tracker MX API key for issue creation. Worker secret only. */
+  TRACKER_MX_API_KEY?: string;
+  /** Tracker CRM read API key for full status/result sync. Worker secret only. */
+  TRACKER_CRM_READ_API_KEY?: string;
   GOOGLE_SERVICE_ACCOUNT_JSON?: string;
   SHEETS_WEBHOOK_HMAC_SECRET?: string;
 

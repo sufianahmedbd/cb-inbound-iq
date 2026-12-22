@@ -1475,7 +1475,20 @@ import {
     const due = slaDays > 0 ? new Date(nowDyn().getTime() + slaDays * 86400000) : null;
     const base = { due, slaText: slaDays > 0 ? `${slaDays}d ${zoneKey} SLA` : 'SLA not configured', rawOwner: route };
     if (entry.route_class === 'log_only' || !route || route === '-') return { ...base, track: 'NONE', owner: 'Log Only', color: 'var(--ink-3)', due: null, slaText: 'Log Only', why: 'The sheet specifies no destination; retain as an Inbound call log.' };
-    if (entry.route_class === 'tracker') return { ...base, track: 'A', owner: `Issue Escalation Tracker · ${route}`, color: 'var(--t-global)', pushBlocked: entry.tracker_supported ? null : 'destination_unsupported', why: entry.tracker_supported ? `Route to Global Issue Tracker · ${route}.` : `Destination is Global Issue Tracker · ${route}, but this destination is not yet verified as push-supported; keep the ticket blocked, never report it as pushed.` };
+    if (entry.route_class === 'tracker') {
+      const isHubRouted = ['HUB', 'FMH', 'LMH', 'DELIVERY HUB', 'FIRST MILE HUB', 'LAST MILE HUB'].includes(route.toUpperCase());
+      const pushBlocked = !entry.tracker_supported ? 'destination_unsupported' : !isHubRouted ? 'tracker_route_not_hub' : null;
+      return {
+        ...base,
+        track: 'A',
+        owner: `Issue Escalation Tracker · ${route}`,
+        color: 'var(--t-global)',
+        pushBlocked,
+        why: pushBlocked
+          ? `Tracker API currently routes every MX issue to HUB. ${route} is not an approved HUB route; hold this category until the Tracker team supports its destination.`
+          : `Route approved HUB issue to Global Issue Tracker · ${route}.`,
+      };
+    }
     if (['business_sheet','supply_sheet','activation_sheet'].includes(entry.route_class)) return { ...base, track: 'B', destinationClass: entry.route_class, owner: route, color: teamColor(route), why: `Route to the Inbound-owned ${route} response sheet.` };
     if (entry.route_class === 'internal') return { ...base, track: 'B', destinationClass: 'internal', owner: 'Inbound Internal', color: 'var(--t-kam)', why: 'Route to the supervisor-owned Inbound Internal queue.' };
     return { ...base, track: 'A', owner: 'Admin Routing Review', color: 'var(--warn)', pushBlocked: 'route_unconfigured', why: `Route value “${route}” is not mapped; blocked for Admin review.` };
@@ -2211,7 +2224,7 @@ import {
                 </div>
                 <div class="who">${esc(rt.owner)}</div>
                 <p>${esc(rt.why)}</p>
-                ${rt.pushBlocked ? `<div style="margin-top:8px;padding:9px 10px;border:1px solid var(--warn-border);border-radius:8px;background:var(--warn-soft);color:var(--ink);font-size:12px"><b>Not sent:</b> Tracker category mapping is missing. Ticket will be saved locally as blocked; Admin must map the category before any push.</div>` : ''}
+                ${rt.pushBlocked ? `<div style="margin-top:8px;padding:9px 10px;border:1px solid var(--warn-border);border-radius:8px;background:var(--warn-soft);color:var(--ink);font-size:12px"><b>Not sent:</b> ${rt.pushBlocked === 'tracker_route_not_hub' ? 'The Tracker API currently sends MX issues to HUB only. This category routes to another team and stays with its approved Inbound flow until the Tracker supports that route.' : 'This category is not verified in the Tracker mapping. It will remain blocked until an Admin confirms its supported category pair.'}</div>` : ''}
                 ${c.outcome === 'callback' ? `<p style="margin-top:8px;font-weight:650;color:var(--warn)">${ic('calendar', 'sm')} Callback: ${fmtStamp(computeCallbackDate(c))}</p>` : ''}
                 ${rt.due ? `
                   <div class="flow-chain"><span class="me">Inbound Logs</span>→<span>${esc((rt.rawOwner || rt.owner).split(' ·')[0])} Solves</span>→<span class="me">Inbound Confirms</span></div>
@@ -2221,7 +2234,7 @@ import {
               ${(rt.track === 'A' || rt.track === 'DUAL') ? `
                 <label class="edge-box" style="display:flex;align-items:flex-start;gap:9px;margin-top:10px;cursor:pointer">
                   <input type="checkbox" id="trackerPushToggle" ${c.trackerPushEnabled ? 'checked' : ''} ${rt.pushBlocked ? 'disabled' : ''} style="width:auto;min-height:0;margin-top:3px">
-                  <span><b>Push issue to Global Issue Escalation Tracker</b><small style="display:block;color:var(--ink-2);margin-top:3px">${rt.pushBlocked ? 'Tracker mapping is not verified; this case will be logged but cannot be pushed yet.' : c.trackerPushEnabled ? 'Checked: queue the issue for Tracker submission when you save.' : 'Unchecked: save the case and call log without submitting it to Tracker.'}</small></span>
+                  <span><b>Push issue to Global Issue Escalation Tracker</b><small style="display:block;color:var(--ink-2);margin-top:3px">${rt.pushBlocked ? (rt.pushBlocked === 'tracker_route_not_hub' ? 'Tracker currently supports HUB only; this route remains in the Inbound team flow.' : 'Tracker mapping is not verified; this case cannot be pushed yet.') : c.trackerPushEnabled ? 'Checked: queue the issue for Tracker submission when you save.' : 'Unchecked: save the case and call log without submitting it to Tracker.'}</small></span>
                 </label>
               ` : ''}
 
@@ -3034,6 +3047,11 @@ import {
               <span>Ops Cat: <b>${esc(om.opsCategory || 'Pending Ops Triage')}</b></span> ·
               <span>CM: <b>${esc(om.cmAssigned || 'Unassigned')}</b></span> ·
               <span>Dup Of: <b class="mono">${esc(om.duplicateOf || 'None')}</b></span>
+              ${om.trackerIssueStatus ? `<span>Tracker Issue: <b>${esc(om.trackerIssueStatus)}</b></span>` : ''}
+              ${om.trackerOpsIssueStatus ? `<span>Tracker Ops Issue: <b>${esc(om.trackerOpsIssueStatus)}</b></span>` : ''}
+              ${om.trackerOpsStatus ? `<span>Tracker Ops: <b>${esc(om.trackerOpsStatus)}</b></span>` : ''}
+              ${om.trackerKamFeedbackStatus ? `<span>Tracker KAM Feedback: <b>${esc(om.trackerKamFeedbackStatus)}</b></span>` : ''}
+              ${om.trackerPriorityScale ? `<span>Tracker Priority: <b>${esc(om.trackerPriorityScale)}</b></span>` : ''}
             </div>
             <div class="ops-layers">
               ${t.opsLayers.map((l, idx) => `<div class="ops-layer ${idx === 2 && l.at ? 'final' : ''}"><div class="ops-layer-h"><b>${esc(l.layer)} · ${esc(l.by)}</b><span>${l.at ? fmtStamp(l.at) : 'Waiting'}</span></div><div>${esc(l.text)}</div></div>`).join('')}
