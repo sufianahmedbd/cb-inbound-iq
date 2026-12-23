@@ -705,6 +705,7 @@ function mapOwnerToSheetKey(owner: string): string {
   if (owner.includes('Activation')) return 'TEAM_ACTIVATION';
   if (owner.includes('Supply')) return 'TEAM_SUPPLY_SAFETY';
   if (owner.includes('Issue Resolution') || /^IR(?:\b|\s)/i.test(owner)) return 'TEAM_ISSUE_RESOLUTION';
+  if (owner.includes('Central Sort') || /\bTNL\b/i.test(owner)) return 'TEAM_CENTRAL_TNL';
   return 'MASTER_FALLBACK_HUB';
 }
 

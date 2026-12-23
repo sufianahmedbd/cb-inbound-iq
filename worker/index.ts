@@ -51,6 +51,17 @@ async function isTrackerApprovedPair(sb: SupabaseClient, contactReason: unknown)
   return String(data.routing_value || '').trim().toUpperCase() === approved.route;
 }
 
+async function getActiveCatalogPair(sb: SupabaseClient, pair: { category: string; subcategory: string }) {
+  const { data, error } = await sb.from('issue_taxonomy_catalog')
+    .select('category_name,subcategory_name,responsible_end,accountable_end,routing_value')
+    .eq('category_name', pair.category)
+    .eq('subcategory_name', pair.subcategory)
+    .eq('lifecycle_status', 'active')
+    .maybeSingle();
+  if (error) console.error('Revamp catalog pair lookup failed', error.message);
+  return data || null;
+}
+
 function getTargetSheetId(env: Env, sheetKey: string): string {
   const map: Record<string, string> = {
     MASTER_FALLBACK_HUB: env.SHEET_MASTER_FALLBACK_HUB_ID,
@@ -60,9 +71,12 @@ function getTargetSheetId(env: Env, sheetKey: string): string {
     TEAM_ACTIVATION: env.SHEET_TEAM_ACTIVATION_ID,
     TEAM_SUPPLY_SAFETY: env.SHEET_TEAM_SUPPLY_SAFETY_ID,
     TEAM_ISSUE_RESOLUTION: env.SHEET_TEAM_ISSUE_RES_ID,
+    TEAM_CENTRAL_TNL: env.SHEET_TEAM_CENTRAL_TNL_ID,
     MERCHANT_KAM_MASTER: env.SHEET_MERCHANT_KAM_MASTER_ID,
   };
-  return map[sheetKey] || env.SHEET_MASTER_FALLBACK_HUB_ID;
+  const sheetId = map[sheetKey];
+  if (!sheetId) throw new Error(`No spreadsheet is configured for stakeholder route ${sheetKey}.`);
+  return sheetId;
 }
 
 function getIsoWeekDhaka(date = new Date()): string {
@@ -119,16 +133,17 @@ app.post('/api/webhooks/stakeholder-sheet', async (c) => {
   const colT = (vals[19] || '').trim(); // Stakeholder Status
   const colU = (vals[20] || '').trim(); // Acknowledged By
   const colW = (vals[22] || '').trim(); // Progress Note
-  const colX = (vals[23] || '').trim(); // Confirmed Root Cause (RC-01..RC-64)
-  const colY = (vals[24] || '').trim(); // Derived Accountability
+  const colX = (vals[23] || '').trim(); // Issue Category › Subcategory (Revamp)
+  const colY = (vals[24] || '').trim(); // Accountable End (Auto) — sheet-derived; catalog lookup is authoritative
   const colZ = (vals[25] || '').trim(); // Resolution Summary
   const colAA = (vals[26] || '').trim(); // Resolved By
 
-  const rcMatch = colX.match(/^(RC-(?:0[1-9]|[1-5][0-9]|6[0-4]))\b/);
-  const rcCode = rcMatch ? rcMatch[1] : null;
+  const taxonomyPair = parseCatalogPair(colX);
+  const catalogPair = taxonomyPair ? await getActiveCatalogPair(sb, taxonomyPair) : null;
+  const hasRevampPair = Boolean(taxonomyPair && catalogPair);
 
-  // Hard Closure Gate (G-09 / Section 4.2)
-  if (colT === 'Resolved' && (!rcCode || colZ.length < 20)) {
+  // Hard Closure Gate (Revamp taxonomy)
+  if (colT === 'Resolved' && (!hasRevampPair || colZ.length < 20)) {
     await sb
       .from('crm_tickets')
       .update({
@@ -142,7 +157,7 @@ app.post('/api/webhooks/stakeholder-sheet', async (c) => {
       ticket_id: body.issue_id,
       event_type: 'VALIDATION_REJECTED',
       actor: body.edited_by || body.source_team_sheet,
-      note: 'Rejected Resolved status: Confirmed Root Cause (RC-01..RC-64) and ≥20-char Resolution Summary required.',
+      note: 'Rejected Resolved status: Revamp Issue Category › Subcategory and ≥20-char Resolution Summary required.',
     });
 
     return c.json({ ok: false, reason: 'HARD_CLOSURE_GATE_FAILED' }, 200);
@@ -175,8 +190,13 @@ app.post('/api/webhooks/stakeholder-sheet', async (c) => {
     updates.acknowledged_at = new Date().toISOString();
   }
   if (colW) updates.progress_note = colW;
-  if (rcCode) updates.confirmed_rc_code = rcCode;
-  if (colY) updates.derived_accountability = colY;
+  if (taxonomyPair && catalogPair) {
+    updates.global_category = taxonomyPair.category;
+    updates.global_sub_category = taxonomyPair.subcategory;
+    updates.confirmed_rc_code = null;
+    const accountableEnd = String(catalogPair.accountable_end || '').trim() || colY;
+    if (accountableEnd) updates.derived_accountability = accountableEnd;
+  }
   if (colZ) updates.resolution_summary = colZ;
   if (colT === 'Resolved') {
     updates.resolved_by = colAA || body.edited_by || body.source_team_sheet;
@@ -188,7 +208,7 @@ app.post('/api/webhooks/stakeholder-sheet', async (c) => {
     ticket_id: body.issue_id,
     event_type: 'STAKEHOLDER_SHEET_SYNC',
     actor: body.edited_by || body.source_team_sheet,
-    note: `Sheet updated -> Col T: ${colT}${rcCode ? ` · ${rcCode}` : ''}`,
+    note: `Sheet updated -> Col T: ${colT}${taxonomyPair ? ` · ${taxonomyPair.category} › ${taxonomyPair.subcategory}` : ''}`,
   });
 
   return c.json({ ok: true, issue_id: body.issue_id, crm_status: crmStatus });
@@ -430,7 +450,7 @@ app.post('/api/outbox/queue', async (c) => {
   const sb = c.get('supabaseAdmin');
   const { data: ticket, error: ticketError } = await sb
     .from('crm_tickets')
-    .select('ticket_id,created_by,created_by_name,team_id,caller_phone_norm,caller_name,user_type,assigned_kam,consignment_id,delivery_hub,delivery_zone,call_type,tracker_call_type,matrix_id,contact_reason,theme,action_taken,issue_details,priority_scale,global_issue_type,global_category,global_sub_category,tracker_push_enabled,global_sync_status,track,owner_queue,target_sheet_key,sheet_sync_status')
+    .select('ticket_id,created_at,created_by,created_by_name,team_id,caller_phone_norm,caller_name,user_type,assigned_kam,merchant_or_da_id,consignment_id,delivery_hub,delivery_zone,last_parcel_status,call_type,tracker_call_type,matrix_id,gap_code,contact_reason,contact_reason_theme,theme,action_taken,issue_details,priority_scale,priority_flags,sla_due_at,crm_status,chase_count,reopened,stakeholder_status,acknowledged_by,acknowledged_at,progress_note,resolution_summary,resolved_by,resolved_at,global_issue_type,global_category,global_sub_category,tracker_push_enabled,global_sync_status,track,owner_queue,target_sheet_key,sheet_sync_status')
     .eq('ticket_id', ticketId)
     .maybeSingle();
   if (ticketError) return c.json({ error: 'Could not load ticket for sync queueing' }, 500);
@@ -483,10 +503,39 @@ app.post('/api/outbox/queue', async (c) => {
       target: 'STAKEHOLDER_SHEET',
       payload: {
         sheet_key: ticket.target_sheet_key || 'MASTER_FALLBACK_HUB',
-        row_values: [ticket.ticket_id, new Date().toISOString(), ticket.created_by_name || profile.username || 'Agent', ticket.user_type,
-          ticket.caller_name, ticket.caller_phone_norm, ticket.assigned_kam, ticket.consignment_id || '', ticket.delivery_hub || '',
-          ticket.delivery_zone || '', `M#${String(ticket.matrix_id || 1).padStart(2, '0')}`, ticket.contact_reason,
-          ticket.theme || 'Other', ticket.priority_scale || 'P2', ticket.issue_details || ''],
+        row_values: [
+          ticket.ticket_id,
+          ticket.created_at || new Date().toISOString(),
+          ticket.owner_queue || 'Inbound Internal',
+          `M#${String(ticket.matrix_id || 1).padStart(2, '0')}${ticket.gap_code ? ` / ${ticket.gap_code}` : ''}`,
+          ticket.assigned_kam || '',
+          `${ticket.priority_scale || 'P2'}${ticket.priority_flags ? ` · ${ticket.priority_flags}` : ''}`,
+          ticket.sla_due_at || '',
+          ticket.user_type || '',
+          ticket.call_type || '',
+          ticket.merchant_or_da_id || '',
+          ticket.caller_name || '',
+          ticket.caller_phone_norm || '',
+          ticket.consignment_id || '',
+          ticket.delivery_hub || '',
+          ticket.delivery_zone || '',
+          ticket.last_parcel_status || '',
+          ticket.contact_reason_theme || `${ticket.contact_reason || ''}${ticket.theme ? ` › ${ticket.theme}` : ''}`,
+          ticket.issue_details || '',
+          `${ticket.crm_status || 'Open'}${Number(ticket.chase_count || 0) > 0 ? ` · Chased ×${ticket.chase_count}` : ''}${ticket.reopened ? ' · REOPENED' : ''}`,
+          ticket.stakeholder_status || 'Pending',
+          ticket.acknowledged_by || '',
+          ticket.acknowledged_at || '',
+          ticket.progress_note || '',
+          ticket.global_category && ticket.global_sub_category
+            ? `${ticket.global_category} › ${ticket.global_sub_category}`
+            : (String(ticket.contact_reason || '').includes(' › ') ? ticket.contact_reason : ''),
+          '', // Column Y is the sheet-auto Accountable End (Revamp); leave blank for the formula.
+          ticket.resolution_summary || '',
+          ticket.resolved_by || '',
+          ticket.resolved_at || '',
+          '', // Column AC is written after append is confirmed.
+        ],
       },
       status: 'queued',
     });
@@ -628,29 +677,35 @@ async function flushOutboxQueue(env: Env, sb: SupabaseClient, filterTicketId?: s
         if (update.error) throw new Error(`Tracker issue saved, but CRM link update failed: ${update.error.message}`);
       } else if (item.target === 'STAKEHOLDER_SHEET' || item.target === 'FALLBACK_HUB') {
         const p = item.payload as { sheet_key?: string; row_values?: string[] };
-        if (env.GOOGLE_SERVICE_ACCOUNT_JSON && Array.isArray(p.row_values)) {
-          const token = await getGoogleAccessToken(env.GOOGLE_SERVICE_ACCOUNT_JSON);
-          if (item.target === 'STAKEHOLDER_SHEET' && p.sheet_key) {
-            const sheetId = getTargetSheetId(env, p.sheet_key);
-            await appendSheetRow(token, sheetId, 'Issues!A:AC', p.row_values);
-          } else {
-            await appendSheetRow(
-              token,
-              env.SHEET_MASTER_FALLBACK_HUB_ID,
-              'All_Issues_Fallback!A:AE',
-              p.row_values
-            );
-          }
+        if (!env.GOOGLE_SERVICE_ACCOUNT_JSON || !Array.isArray(p.row_values)) {
+          throw new Error('Google Sheets service account or CRM row payload is not configured.');
         }
-
-        await sb
+        const token = await getGoogleAccessToken(env.GOOGLE_SERVICE_ACCOUNT_JSON);
+        const pushedAt = new Date();
+        const pushedLabel = `Pushed ${pushedAt.toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', hour12: false })} BDT ✓`;
+        const fallbackHub = p.sheet_key === 'MASTER_FALLBACK_HUB';
+        const targetSheetId = fallbackHub ? env.SHEET_MASTER_FALLBACK_HUB_ID : getTargetSheetId(env, p.sheet_key || '');
+        const rowValues = [...p.row_values];
+        rowValues[28] = pushedLabel; // CRM Sync Receipt (AC)
+        if (fallbackHub) {
+          rowValues.push(String(rowValues[2] || 'Inbound CRM'), pushedAt.toISOString());
+        }
+        const range = fallbackHub ? 'All_Issues_Fallback!A:AE' : 'Issues!A:AC';
+        const appendResult = await appendSheetRow(token, targetSheetId, range, rowValues);
+        const rowMatch = appendResult.updatedRange?.match(/!A(\d+)/);
+        const targetRow = rowMatch ? Number(rowMatch[1]) : null;
+        const syncAt = new Date().toISOString();
+        const ticketUpdate: Record<string, unknown> = {
+          sheet_sync_status: 'SYNCED',
+          handover_status: 'Handed Over',
+          handed_over_at: syncAt,
+          ...(targetRow ? (fallbackHub ? { fallback_hub_row: targetRow } : { target_sheet_row: targetRow }) : {}),
+        };
+        const { error: sheetTicketUpdateError } = await sb
           .from('crm_tickets')
-          .update({
-            sheet_sync_status: 'SYNCED',
-            handover_status: 'Handed Over',
-            handed_over_at: new Date().toISOString(),
-          })
+          .update(ticketUpdate)
           .eq('ticket_id', item.ticket_id);
+        if (sheetTicketUpdateError) throw new Error(`Sheet row delivered but CRM sync receipt update failed: ${sheetTicketUpdateError.message}`);
       }
 
       await sb
