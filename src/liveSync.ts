@@ -326,7 +326,39 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
 
     out.issues = tktRes.data.map((t: any) => {
       const isAwaiting = t.crm_status === 'Resolved - Awaiting Caller Confirm';
-      const uiStatus = isAwaiting ? 'Resolved' : t.crm_status === 'Reopened' ? 'In Progress' : t.crm_status;
+      const snapshot = t.global_tracker_snapshot || {};
+      const trackerIssueStatus = String(snapshot.issue_status || '').trim().toLowerCase();
+      const trackerOpsIssueStatus = String(snapshot.ops_issue_status || '').trim().toLowerCase();
+      const trackerOpsStatus = String(snapshot.ops_status || '').trim().toLowerCase();
+      const hasLayerResponse = Boolean(t.global_layer1_response || snapshot.layer1_response || snapshot.layer2_response || snapshot.layer3_response || snapshot.final_response);
+      const kamFeedback = String(snapshot.kam_feedback_status || '').trim().toLowerCase();
+      const hasKamFeedback = Boolean(kamFeedback && !['pending', 'waiting', 'not started'].includes(kamFeedback));
+      const kamFeedbackPending = !kamFeedback || ['pending', 'waiting', 'not started'].includes(kamFeedback);
+      // Tracker's documented ops_issue_status values include New, Picked, In Progress, On Hold, Resolved and Unresolved.
+      const pickStatus = String(snapshot.ops_issue_status || '').trim().toLowerCase();
+      const pickAcknowledgedExplicit = pickStatus === 'picked';
+      const trackerKam = String(snapshot.kam_name || '').trim();
+      const assignedKam = String(t.assigned_kam || '').trim();
+      const hasKamOwner = Boolean(trackerKam || assignedKam) && !['cm', 'complaint management', 'none', 'unassigned'].includes((trackerKam || assignedKam).toLowerCase());
+      // These are Tracker-owned fields from the read API, not inferred from age or CRM timers.
+      const pickMissed = snapshot.pick_missed === true;
+      const trackerPickAt = snapshot.issue_pick_time || snapshot.business_pick_time || null;
+      const pickAcknowledged = Boolean(trackerPickAt) || hasKamOwner || pickAcknowledgedExplicit;
+      const trackerResolved = trackerOpsIssueStatus === 'resolved' || trackerOpsStatus === 'completed';
+      const hasTrackerFeedbackPhase = (Boolean(snapshot.final_response) && kamFeedbackPending) || (hasKamFeedback && !trackerResolved);
+      const trackerUiStatus = hasTrackerFeedbackPhase ? 'KAM feedback'
+        : hasLayerResponse || ['in progress', 'picked', 'on hold'].includes(trackerOpsIssueStatus) || ['in progress', 'reopened'].includes(trackerIssueStatus) ? 'In Progress'
+        : pickMissed || pickAcknowledged ? 'Acknowledged'
+        : trackerResolved ? 'Resolved' : null;
+      // CRM closure belongs to InboundIQ; a Tracker issue_status=Closed never closes the CRM ticket.
+      const uiStatus = t.crm_status === 'Resolved - Awaiting Caller Confirm' ? 'Resolved'
+        : t.crm_status === 'Reopened' ? 'In Progress'
+        : t.crm_status === 'Closed' ? 'Closed'
+        : t.global_issue_id && trackerUiStatus ? trackerUiStatus : t.crm_status;
+      const trackerResolutionDueMs = Date.parse(String(snapshot.sla_resolution_due_at || ''));
+      const displayDueAt = t.global_issue_id && Number.isFinite(trackerResolutionDueMs)
+        ? new Date(trackerResolutionDueMs)
+        : t.sla_due_at ? new Date(t.sla_due_at) : null;
       const tl = eventsByTicket.get(t.ticket_id) || [
         {
           kind: 'raise',
@@ -376,8 +408,12 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
               trackerOpsIssueStatus: t.global_tracker_snapshot?.ops_issue_status || '',
               trackerOpsStatus: t.global_tracker_snapshot?.ops_status || '',
               trackerKamFeedbackStatus: t.global_tracker_snapshot?.kam_feedback_status || '',
-              trackerPriorityScale: t.global_tracker_snapshot?.priority_scale || '',
-              trackerResolutionDueAt: t.global_tracker_snapshot?.sla_resolution_due_at || '',
+              trackerPriorityScale: snapshot.priority_scale || '',
+              trackerResolutionDueAt: snapshot.sla_resolution_due_at || '',
+              trackerFeedbackDueAt: snapshot.feedback_due_at || '',
+              trackerPickDueAt: snapshot.pick_due_at || '',
+              trackerPickAt: snapshot.issue_pick_time || snapshot.business_pick_time || '',
+              trackerPickMissed: snapshot.pick_missed === true,
             }
           : null,
         prio: t.priority_scale || 'P2',
@@ -385,6 +421,8 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
         inboundCcPriorityScale: t.inbound_cc_priority_scale || '',
         inboundCcPriorityCategory: t.inbound_cc_priority_category || '',
         status: uiStatus,
+        trackerPickMissed: pickMissed,
+        trackerPicked: pickAcknowledged,
         awaitingConfirm: isAwaiting,
         reopened: Boolean(t.reopen_count > 0 && t.crm_status !== 'Closed'),
         reopenCount: t.reopen_count || 0,
@@ -397,8 +435,8 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
         zone: t.delivery_zone || 'ISD',
         summary: t.issue_details,
         createdAt: new Date(t.created_at),
-        dueAt: t.sla_due_at ? new Date(t.sla_due_at) : null,
-        slaHours: t.sla_due_at ? Math.max(1, Math.round((new Date(t.sla_due_at).getTime() - new Date(t.created_at).getTime()) / 3600000)) : 2,
+        dueAt: displayDueAt,
+        slaHours: displayDueAt ? Math.max(1, Math.round((displayDueAt.getTime() - new Date(t.created_at).getTime()) / 3600000)) : 2,
         slaLabel: t.sla_label || 'SLA',
         reminderAt: t.reminder_at ? new Date(t.reminder_at) : null,
         reminderNote: t.reminder_note || t.progress_note || '',
@@ -407,26 +445,39 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
         resolutionSummary: t.resolution_summary || t.global_final_response || '',
         parcelSnapshot: null,
         opsLayers: isTrackA
-          ? [
-              {
-                layer: 'Layer 1 · Hub response',
-                by: t.global_layer1_response ? 'Tracker team' : 'Pending',
-                at: t.global_tracker_snapshot?.layer1_response_time ? new Date(t.global_tracker_snapshot.layer1_response_time) : null,
-                text: t.global_layer1_response || `Awaiting Tracker response${t.global_issue_id ? ` for ${t.global_issue_id}` : ''}.`,
-              },
-              {
-                layer: 'Layer 2 · Cluster Lead',
-                by: t.global_layer2_response ? 'Tracker team' : 'Pending',
-                at: t.global_tracker_snapshot?.layer2_response_time ? new Date(t.global_tracker_snapshot.layer2_response_time) : null,
-                text: t.global_layer2_response || 'Awaiting cluster lead response.',
-              },
-              {
-                layer: 'Layer 3 · Regional Lead / Final',
-                by: t.global_layer3_response || t.global_final_response ? 'Tracker team' : 'Pending',
-                at: t.global_tracker_snapshot?.layer3_response_time ? new Date(t.global_tracker_snapshot.layer3_response_time) : null,
-                text: t.global_final_response || t.global_layer3_response || 'Awaiting Tracker final response.',
-              },
-            ]
+          ? (() => {
+              const layer1 = t.global_layer1_response || snapshot.layer1_response || '';
+              const layer2 = t.global_layer2_response || snapshot.layer2_response || '';
+              const layer3 = t.global_layer3_response || snapshot.layer3_response || '';
+              const finalResponse = t.global_final_response || snapshot.final_response || '';
+              const earlierLayerAnswered = (index: number) => index > 0 && (index === 1 ? Boolean(layer1) : Boolean(layer1 || layer2));
+              return [
+                {
+                  layer: 'Layer 1 · Hub response',
+                  by: layer1 ? 'Tracker team' : 'Pending',
+                  at: snapshot.layer1_response_time ? new Date(snapshot.layer1_response_time) : null,
+                  text: layer1 || `Awaiting Tracker response${t.global_issue_id ? ` for ${t.global_issue_id}` : ''}.`,
+                },
+                {
+                  layer: 'Layer 2 · Cluster Lead',
+                  by: layer2 ? 'Tracker team' : earlierLayerAnswered(1) ? 'Not needed' : 'Pending',
+                  at: snapshot.layer2_response_time ? new Date(snapshot.layer2_response_time) : null,
+                  text: layer2 || (earlierLayerAnswered(1) ? 'Not reached. An earlier layer answered.' : 'Awaiting cluster lead response.'),
+                },
+                {
+                  layer: 'Layer 3 · Regional Lead',
+                  by: layer3 ? 'Tracker team' : earlierLayerAnswered(2) ? 'Not needed' : 'Pending',
+                  at: snapshot.layer3_response_time ? new Date(snapshot.layer3_response_time) : null,
+                  text: layer3 || (earlierLayerAnswered(2) ? 'Not reached. An earlier layer answered.' : 'Awaiting regional lead response.'),
+                },
+                {
+                  layer: 'Final response',
+                  by: finalResponse ? 'Tracker team' : 'Pending',
+                  at: snapshot.final_response_time ? new Date(snapshot.final_response_time) : null,
+                  text: finalResponse || 'Awaiting Tracker final response.',
+                },
+              ];
+            })()
           : null,
         timeline: tl,
       };
