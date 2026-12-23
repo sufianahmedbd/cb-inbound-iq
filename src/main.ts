@@ -264,76 +264,18 @@ import {
   ];
   const teamColor = k => (TEAMS.find(t => t.key === k) || {}).color || 'var(--ink-4)';
 
-  // Exact 64 Official Root Causes (RC-01..RC-64) across 12 Categories → 5 Exact Accountability Buckets
-  const ROOT_CAUSES = [
-    { code: 'RC-01', cat: 'Pickup Operations', label: 'Rider shortage in pickup zone', bucket: 'Carrybee - Internal' },
-    { code: 'RC-02', cat: 'Pickup Operations', label: 'Pickup not attempted by rider', bucket: 'Carrybee - Internal' },
-    { code: 'RC-03', cat: 'Pickup Operations', label: 'Pickup slot missed / rider late', bucket: 'Carrybee - Internal' },
-    { code: 'RC-04', cat: 'Pickup Operations', label: 'Pickup request not created or not assigned', bucket: 'Carrybee - Internal' },
-    { code: 'RC-05', cat: 'Pickup Operations', label: 'Rider refused parcel (size, weight, COD or area)', bucket: 'Carrybee - Internal' },
-    { code: 'RC-06', cat: 'Delivery Operations (Last Mile)', label: 'False attempt / false hold note by rider', bucket: 'Carrybee - Internal' },
-    { code: 'RC-07', cat: 'Delivery Operations (Last Mile)', label: 'Delivery not attempted (rider shortage or workload)', bucket: 'Carrybee - Internal' },
-    { code: 'RC-08', cat: 'Delivery Operations (Last Mile)', label: 'Rider unreachable (phone off or not answering)', bucket: 'Carrybee - Internal' },
-    { code: 'RC-09', cat: 'Delivery Operations (Last Mile)', label: 'Rider misbehaviour / unprofessional conduct', bucket: 'Carrybee - Internal' },
-    { code: 'RC-10', cat: 'Delivery Operations (Last Mile)', label: 'Rider collected extra or wrong COD', bucket: 'Carrybee - Internal' },
-    { code: 'RC-11', cat: 'Delivery Operations (Last Mile)', label: 'Closed-box / POD process not followed', bucket: 'Carrybee - Internal' },
-    { code: 'RC-12', cat: 'Delivery Operations (Last Mile)', label: 'Parcel returned without informing merchant', bucket: 'Carrybee - Internal' },
-    { code: 'RC-13', cat: 'Delivery Operations (Last Mile)', label: 'Remote or hard-to-reach area', bucket: 'Carrybee - Internal' },
-    { code: 'RC-14', cat: 'Hub & Processing', label: 'Processing delay at hub', bucket: 'Carrybee - Internal' },
-    { code: 'RC-15', cat: 'Hub & Processing', label: 'Wrong sorting / routing / tag', bucket: 'Carrybee - Internal' },
-    { code: 'RC-16', cat: 'Hub & Processing', label: 'Parcel not scanned or status not updated', bucket: 'Carrybee - Internal' },
-    { code: 'RC-17', cat: 'Hub & Processing', label: 'Parcel misplaced or lost at hub', bucket: 'Carrybee - Internal' },
-    { code: 'RC-18', cat: 'Hub & Processing', label: 'Mishandling / poor handling (damage)', bucket: 'Carrybee - Internal' },
-    { code: 'RC-19', cat: 'Hub & Processing', label: 'Hub payment / cash not submitted', bucket: 'Carrybee - Internal' },
-    { code: 'RC-20', cat: 'Hub & Processing', label: 'Return not created or not dispatched', bucket: 'Carrybee - Internal' },
-    { code: 'RC-21', cat: 'Hub & Processing', label: 'Peak-season backlog', bucket: 'Carrybee - Internal' },
-    { code: 'RC-22', cat: 'Finance & Billing', label: 'Invoice not generated', bucket: 'Carrybee - Internal' },
-    { code: 'RC-23', cat: 'Finance & Billing', label: 'Payment cycle delay (not yet due)', bucket: 'Carrybee - Internal' },
-    { code: 'RC-24', cat: 'Finance & Billing', label: 'Payout failed or on hold', bucket: 'Carrybee - Internal' },
-    { code: 'RC-25', cat: 'Finance & Billing', label: 'Charge or weight miscalculated', bucket: 'Carrybee - Internal' },
-    { code: 'RC-26', cat: 'Finance & Billing', label: 'COD amount mismatch recorded', bucket: 'Carrybee - Internal' },
-    { code: 'RC-27', cat: 'Finance & Billing', label: 'Compensation process pending', bucket: 'Carrybee - Internal' },
-    { code: 'RC-28', cat: 'Merchant-side', label: 'Wrong or incomplete order info entered (address, phone, COD, weight)', bucket: 'Merchant' },
-    { code: 'RC-29', cat: 'Merchant-side', label: 'Poor packaging by merchant', bucket: 'Merchant' },
-    { code: 'RC-30', cat: 'Merchant-side', label: 'Parcel not ready / not handed over at pickup', bucket: 'Merchant' },
-    { code: 'RC-31', cat: 'Merchant-side', label: 'Defective or wrong product sent', bucket: 'Merchant' },
-    { code: 'RC-32', cat: 'Merchant-side', label: 'Merchant unreachable / store closed', bucket: 'Merchant' },
-    { code: 'RC-33', cat: 'Merchant-side', label: 'Merchant unaware of process or policy', bucket: 'Merchant' },
-    { code: 'RC-34', cat: 'Merchant-side', label: 'Wrong bank / MFS details provided', bucket: 'Merchant' },
-    { code: 'RC-35', cat: 'Customer-side', label: 'Customer unreachable / phone off', bucket: 'Customer' },
-    { code: 'RC-36', cat: 'Customer-side', label: 'Customer not available / asked to reschedule', bucket: 'Customer' },
-    { code: 'RC-37', cat: 'Customer-side', label: 'Customer refused or changed mind', bucket: 'Customer' },
-    { code: 'RC-38', cat: 'Customer-side', label: 'Customer gave wrong address or location', bucket: 'Customer' },
-    { code: 'RC-39', cat: 'Customer-side', label: 'Customer misconduct (forced check, threat)', bucket: 'Customer' },
-    { code: 'RC-40', cat: 'Technology / System', label: 'Panel or app bug / downtime', bucket: 'Carrybee - Internal' },
-    { code: 'RC-41', cat: 'Technology / System', label: 'Status sync or tracking error', bucket: 'Carrybee - Internal' },
-    { code: 'RC-42', cat: 'Technology / System', label: 'OTP or login failure', bucket: 'Carrybee - Internal' },
-    { code: 'RC-43', cat: 'Technology / System', label: 'Entry / return ID creation error', bucket: 'Carrybee - Internal' },
-    { code: 'RC-44', cat: 'Technology / System', label: 'Integration or API failure', bucket: 'Carrybee - Internal' },
-    { code: 'RC-45', cat: 'Technology / System', label: 'Duplicate or data error', bucket: 'Carrybee - Internal' },
-    { code: 'RC-46', cat: 'KAM / Support', label: 'KAM not reachable or not responsive', bucket: 'Carrybee - Internal' },
-    { code: 'RC-47', cat: 'KAM / Support', label: 'Callback or follow-up missed', bucket: 'Carrybee - Internal' },
-    { code: 'RC-48', cat: 'KAM / Support', label: 'Slow resolution (internal SLA breached)', bucket: 'Carrybee - Internal' },
-    { code: 'RC-49', cat: 'KAM / Support', label: 'KAM change without handover', bucket: 'Carrybee - Internal' },
-    { code: 'RC-50', cat: 'KAM / Support', label: 'Wrong information given by agent or staff', bucket: 'Carrybee - Internal' },
-    { code: 'RC-51', cat: 'KAM / Support', label: 'Escalation not raised', bucket: 'Carrybee - Internal' },
-    { code: 'RC-52', cat: 'Process / Policy', label: 'Policy or SLA not communicated to merchant', bucket: 'Carrybee - Internal' },
-    { code: 'RC-53', cat: 'Process / Policy', label: 'Process gap - no owner defined', bucket: 'Carrybee - Internal' },
-    { code: 'RC-54', cat: 'Process / Policy', label: 'Rate or charge policy unclear', bucket: 'Carrybee - Internal' },
-    { code: 'RC-55', cat: 'Process / Policy', label: 'Service not available in area (coverage limit)', bucket: 'Carrybee - Internal' },
-    { code: 'RC-56', cat: 'Sales & Onboarding', label: 'Onboarding follow-up not done', bucket: 'Carrybee - Internal' },
-    { code: 'RC-57', cat: 'Sales & Onboarding', label: 'Account approval or activation delayed', bucket: 'Carrybee - Internal' },
-    { code: 'RC-58', cat: 'Sales & Onboarding', label: 'Documents incomplete', bucket: 'Carrybee - Internal' },
-    { code: 'RC-59', cat: 'External', label: 'Weather / road / strike (hartal)', bucket: 'External' },
-    { code: 'RC-60', cat: 'External', label: 'Force majeure / act of God', bucket: 'External' },
-    { code: 'RC-61', cat: 'External', label: 'Theft / robbery / hijack', bucket: 'External' },
-    { code: 'RC-62', cat: 'Not Determined', label: 'Under investigation (confirm at closure)', bucket: 'To be determined' },
-    { code: 'RC-63', cat: 'Not Determined', label: 'Not applicable - information-only call', bucket: 'To be determined' },
-    { code: 'RC-64', cat: 'Not Determined', label: 'Unknown after investigation', bucket: 'To be determined' }
-  ];
+  // Revamp Issue Category › Subcategory taxonomy is the single closure taxonomy.
+  // Pairs + Responsible/Accountable Ends hydrate at runtime into ISSUE_TAXONOMY_CATALOG
+  // (Supabase issue_taxonomy_catalog via Worker /api/taxonomy/catalog); no static RC list.
 
   // Verbatim Global Issue Tracker Catalog (6_Global_Ref / category_master) with exact ISD/OSD/CTG SLA days
   const ISSUE_TAXONOMY_CATALOG = [];
+  function revampPairOf(entry) { return entry ? `${entry.category_name} › ${entry.subcategory_name}` : ''; }
+  function revampEntryForPair(pair) {
+    const p = String(pair || '').trim();
+    if (!p) return null;
+    return ISSUE_TAXONOMY_CATALOG.find(e => e.lifecycle_status === 'active' && revampPairOf(e) === p) || null;
+  }
   // Supabase parcel lookup cache hydrated into this runtime map.
   const PARCELS = {};
   let ISSUE_TAXONOMY_LOAD_ERROR = '';
@@ -629,7 +571,7 @@ import {
       consignment: 'CB2611004512', extraConsignments: [], hub: 'Uttara Hub', zone: 'OSD',
       summary: 'High-value COD parcel stuck at hub for 51 hours. Customer threatens cancellation; merchant needs same-day re-attempt.',
       createdAt: minsAgo(260), slaHours: 120, slaLabel: '5d OSD Global SLA', reminderAt: minsAhead(25), reminderNote: 'Confirm Layer 3 final_response before calling merchant',
-      reopenCount: 0, feedbackAttempts: 0, rcCode: '', accountability: '', resolutionSummary: '',
+      reopenCount: 0, feedbackAttempts: 0, revampPair: '', accountability: '', resolutionSummary: '',
       parcelSnapshot: JSON.parse(JSON.stringify(PARCEL_MASTER['CB2611004512'])),
       opsLayers: [
         { layer: 'Layer 1 · Central Ops', by: 'Ops Desk (MX)', at: minsAgo(220), text: 'OSD row 2211 overflow bypassed cleanly; tracked directly in Supabase MX.' },
@@ -651,7 +593,7 @@ import {
       reopened: true, reopenCount: 1, feedbackAttempts: 1, consignment: 'CB2611007890', extraConsignments: [], hub: 'Agrabad Hub', zone: 'CTG',
       summary: 'Parcel marked delivered without OTP; customer denies receipt. 3rd incident in 7 days — merchant threatening churn.',
       createdAt: minsAgo(690), slaHours: 6, slaLabel: 'Same-day 6:00 PM', reminderAt: minsAgo(15), reminderNote: 'URGENT: Share signed POD or claim approval with merchant + Farhan Kabir',
-      rcCode: 'RC-48', accountability: 'Carrybee - Internal', resolutionSummary: '',
+      revampPair: 'Breach of CLOSEBOX › POD Not Followed By Agent', accountability: 'OPS- LMH', resolutionSummary: '',
       parcelSnapshot: JSON.parse(JSON.stringify(PARCEL_MASTER['CB2611007890'])),
       timeline: [
         { kind: 'call', by: 'Nusrat Jahan', at: minsAgo(690), text: 'Merchant escalated missing OTP proof on CB2611007890.' },
@@ -667,11 +609,11 @@ import {
       consignment: '', extraConsignments: [], hub: 'Uttara Hub', zone: 'ISD',
       summary: 'Invoice #INV-8841 (Tk 48,200) expected yesterday; merchant requested BEFTN credit confirmation and UTR reference.',
       createdAt: minsAgo(150), slaHours: 2, slaLabel: '2h Accounts SLA', reminderAt: minsAhead(40), reminderNote: 'Retry outgoing feedback call (Attempt 1/3: No Answer)',
-      reopenCount: 0, feedbackAttempts: 1, rcCode: 'RC-24', accountability: 'Carrybee - Internal',
+      reopenCount: 0, feedbackAttempts: 1, revampPair: 'Payment Issue › Invoice Generated But Payment Not Disbursed', accountability: 'Accounts',
       resolutionSummary: 'BEFTN batch #409 cleared at 9:45 AM; UTR #BF992817 shared in Accounts Sheet.',
       timeline: [
         { kind: 'call', by: 'Rafiul Islam', at: minsAgo(150), text: 'Merchant called about Tk 48,200 settlement on INV-8841.' },
-        { kind: 'sheet', by: 'Accounts Team', at: minsAgo(75), text: 'Marked Resolved (Hard Gate OK · RC-24 -> Carrybee - Internal): BEFTN cleared at 9:45 AM.' },
+        { kind: 'sheet', by: 'Accounts Team', at: minsAgo(75), text: 'Marked Resolved (Hard Gate OK · Payment Issue › Invoice Generated But Payment Not Disbursed -> Accounts): BEFTN cleared at 9:45 AM.' },
         { kind: 'chase', by: 'Tamanna Akter', at: minsAgo(58), text: 'Feedback call Attempt 1/3 — Not Reachable. Rescheduled for 12:10 PM.' }
       ]
     },
@@ -683,7 +625,7 @@ import {
       consignment: '', extraConsignments: [], hub: 'Mirpur-10 Hub', zone: 'ISD',
       summary: 'Merchant scaling to 500+ monthly parcels for winter campaign; requested custom COD slab & dedicated pickup van.',
       createdAt: minsAgo(45), slaHours: 0.5, slaLabel: '30m KAM SLA', reminderAt: minsAhead(30), reminderNote: 'Verify Tanvir Ahmed shared winter rate sheet',
-      reopenCount: 0, feedbackAttempts: 0, rcCode: '', accountability: '', resolutionSummary: '',
+      reopenCount: 0, feedbackAttempts: 0, revampPair: '', accountability: '', resolutionSummary: '',
       timeline: [
         { kind: 'call', by: 'Nusrat Jahan', at: minsAgo(45), text: 'Merchant requested winter volume rate slab.' },
         { kind: 'sheet', by: 'Tanvir Ahmed (KAM)', at: minsAgo(25), text: 'Acknowledged in Business Team Sheet — drafting proposal.' }
@@ -697,7 +639,7 @@ import {
       consignment: '', extraConsignments: [], hub: 'Sylhet Central Hub', zone: 'OSD',
       summary: 'Bulk CSV upload fails with HTTP 500 whenever Bangla characters appear in recipient address — blocking 60 orders.',
       createdAt: minsAgo(140), slaHours: 2, slaLabel: '2h Tech SLA', reminderAt: minsAhead(20), reminderNote: 'Check Tech Sheet acknowledgement & hotfix ETA',
-      reopenCount: 0, feedbackAttempts: 0, rcCode: '', accountability: '', resolutionSummary: '',
+      reopenCount: 0, feedbackAttempts: 0, revampPair: '', accountability: '', resolutionSummary: '',
       timeline: [
         { kind: 'call', by: 'Tamanna Akter', at: minsAgo(140), text: 'Reported CSV UTF-8 upload error blocking 60 parcel imports.' },
         { kind: 'raise', by: 'System (Track B)', at: minsAgo(139), text: 'Routed to Tech & Product Sheet (G-01 · 2h SLA) + Fallback Hub.' }
@@ -2285,7 +2227,7 @@ import {
                   <div class="payload-body">
                     <div class="payload-row"><span>Target Sheet</span><b>${esc(rt.rawOwner || r.owner)} Issues</b></div>
                     <div class="payload-row"><span>Fallback Mirror</span><b>All_Issues_Fallback</b></div>
-                    <div class="payload-row"><span>Closure Rule</span><b>Col X (RC-01..64) + 20c</b></div>
+                    <div class="payload-row"><span>Closure Rule</span><b>Col X Revamp pair + 20c</b></div>
                   </div>
                 </div>
               ` : `
@@ -2696,7 +2638,7 @@ import {
         summary: noteClean,
         createdAt: now, dueAt: rt.due, slaHours: rt.due ? (rt.due - now) / 3600000 : 2, slaLabel: rt.slaText,
         reminderAt: minsAhead(60), reminderNote: `First follow-up check with ${ownerKey}`,
-        reopenCount: 0, feedbackAttempts: 0, rcCode: '', accountability: '', resolutionSummary: '',
+        reopenCount: 0, feedbackAttempts: 0, revampPair: '', accountability: '', resolutionSummary: '',
         parcelSnapshot: c.parcel ? JSON.parse(JSON.stringify(c.parcel)) : null,
         opsLayers: (rt.track === 'A' || rt.track === 'DUAL') && !rt.pushBlocked && c.trackerPushEnabled !== false ? [
           { layer: 'Layer 1 · Central Ops', by: 'Queued (MX)', at: now, text: `Submitted as ${globalId} [${gp.gCat} › ${gp.gSub}] (${hub}, ${zone}).` },
@@ -2943,15 +2885,14 @@ import {
     if (sel) bindDetailEvents(sel);
   }
 
-  function renderRCGroupedOptions(selectedCode) {
+  function renderRevampGroupedOptions(selectedPair) {
     const groups = {};
-    ROOT_CAUSES.forEach(rc => {
-      if (!groups[rc.cat]) groups[rc.cat] = [];
-      groups[rc.cat].push(rc);
-    });
-    return Object.keys(groups).map(cat => `
-      <optgroup label="${esc(cat)} (${groups[cat][0].bucket})">
-        ${groups[cat].map(rc => `<option value="${rc.code}" ${selectedCode === rc.code ? 'selected' : ''}>${rc.code} · ${esc(rc.label)} → [${esc(rc.bucket)}]</option>`).join('')}
+    ISSUE_TAXONOMY_CATALOG
+      .filter(e => e.lifecycle_status === 'active' && e.category_name && e.subcategory_name)
+      .forEach(en => { (groups[en.category_name] = groups[en.category_name] || []).push(en); });
+    return Object.keys(groups).sort((a, b) => a.localeCompare(b)).map(cat => `
+      <optgroup label="${esc(cat)}">
+        ${groups[cat].slice().sort((a, b) => a.subcategory_name.localeCompare(b.subcategory_name)).map(en => { const pair = revampPairOf(en); return `<option value="${esc(pair)}" ${selectedPair === pair ? 'selected' : ''}>${esc(pair)} → [${esc(en.accountable_end || '—')}]</option>`; }).join('')}
       </optgroup>
     `).join('');
   }
@@ -3062,12 +3003,12 @@ import {
 
         ${t.track === 'B' && t.status !== 'Closed' ? `
           <div class="sim-box">
-            <div class="eyebrow" style="margin-bottom:7px;color:var(--accent)">${ic('flask', 'sm')} Simulate Stakeholder Sheet Edit (${esc(t.owner)} · 64 RC Hard Gate)</div>
+            <div class="eyebrow" style="margin-bottom:7px;color:var(--accent)">${ic('flask', 'sm')} Simulate Stakeholder Sheet Edit (${esc(t.owner)} · Revamp Hard Gate)</div>
             <div class="cols2" style="gap:8px;margin-bottom:8px">
               <select id="simStatus"><option value="Acknowledged">Col T: Acknowledged</option><option value="In Progress">Col T: In Progress</option><option value="Resolved">Col T: Resolved (Hard Gate)</option></select>
-              <select id="simRC"><option value="">Col X: Select RC-01..RC-64...</option>${renderRCGroupedOptions(t.rcCode)}</select>
+              <select id="simRevamp"><option value="">Col X: Select Issue Category › Subcategory (Revamp)...</option>${renderRevampGroupedOptions(t.revampPair)}</select>
             </div>
-            <div id="rcAutoBucket" class="muted" style="font-size:11.5px;margin-bottom:6px">Col Y Auto-Accountability (ARRAYFORMULA): <b>${esc(t.accountability || 'Select RC to auto-derive')}</b></div>
+            <div id="rcAutoBucket" class="muted" style="font-size:11.5px;margin-bottom:6px">Col Y Auto-Accountability (ARRAYFORMULA): <b>${esc(t.accountability || 'Select Revamp pair to auto-derive')}</b></div>
             <input type="text" id="simSummary" value="${esc(t.resolutionSummary)}" placeholder="Col Z: Resolution summary (20+ chars for Resolved)" style="margin-bottom:7px">
             <div id="gateMsg" style="font-size:12px;margin-bottom:6px"></div>
             <button class="btn sm pri" id="applySheetSimBtn">Sync Sheet Edit → CRM</button>
@@ -3209,27 +3150,27 @@ import {
       renderFollowUpBoard();
     });
 
-    const simRC = document.getElementById('simRC');
-    if (simRC) simRC.addEventListener('change', e => {
-      const rcObj = ROOT_CAUSES.find(x => x.code === e.target.value);
+    const simRevamp = document.getElementById('simRevamp');
+    if (simRevamp) simRevamp.addEventListener('change', e => {
+      const entry = revampEntryForPair(e.target.value);
       const el = document.getElementById('rcAutoBucket');
-      if (el) el.innerHTML = `Col Y Auto-Accountability (ARRAYFORMULA): <b>${rcObj ? `${esc(rcObj.bucket)} (${esc(rcObj.cat)})` : 'Select RC to auto-derive'}</b>`;
+      if (el) el.innerHTML = `Col Y Auto-Accountable End (ARRAYFORMULA): <b>${entry ? `${esc(entry.accountable_end || '—')} (${esc(entry.category_name)})` : 'Select Revamp pair to auto-derive'}</b>`;
     });
 
     const simBtn = document.getElementById('applySheetSimBtn');
     if (simBtn) simBtn.addEventListener('click', () => {
       const st = document.getElementById('simStatus').value;
-      const rc = document.getElementById('simRC').value;
+      const pair = document.getElementById('simRevamp').value;
       const sum = document.getElementById('simSummary').value.trim();
-      if (st === 'Resolved' && (!rc || sum.length < 20)) {
-        document.getElementById('gateMsg').innerHTML = `<span style="color:var(--warn);font-weight:650">${ic('alert', 'sm')} Hard Closure Gate Blocked: Select Root Cause (Col X: RC-01..RC-64) + enter 20+ char summary.</span>`;
+      if (st === 'Resolved' && (!pair || sum.length < 20)) {
+        document.getElementById('gateMsg').innerHTML = `<span style="color:var(--warn);font-weight:650">${ic('alert', 'sm')} Hard Closure Gate Blocked: Select Issue Category › Subcategory (Col X · Revamp) + enter 20+ char summary.</span>`;
         return;
       }
       if (st === 'Resolved') {
-        const rcObj = ROOT_CAUSES.find(x => x.code === rc);
-        t.status = 'Resolved'; t.awaitingConfirm = true; t.rcCode = rc; t.accountability = rcObj ? rcObj.bucket : 'To be determined'; t.resolutionSummary = sum;
-        pushEvent(t, 'resolved', `${t.owner} Sheet (Gate OK)`, `Resolved (${rc} -> ${t.accountability}): ${sum}`);
-        persistTicketUpdate(t.id, { stakeholder_status: 'Resolved', handover_status: 'Accepted', crm_status: 'Resolved - Awaiting Caller Confirm', confirmed_rc_code: rc, derived_accountability: t.accountability, resolution_summary: sum, resolved_at: new Date().toISOString() }, { type: 'STAKEHOLDER_SHEET_SYNC', actor: `${t.owner} Sheet`, note: `Resolved (${rc} -> ${t.accountability}): ${sum}` }).catch(() => {});
+        const entry = revampEntryForPair(pair);
+        t.status = 'Resolved'; t.awaitingConfirm = true; t.revampPair = pair; t.accountability = entry ? (entry.accountable_end || '') : ''; t.resolutionSummary = sum;
+        pushEvent(t, 'resolved', `${t.owner} Sheet (Gate OK)`, `Resolved (${pair} -> ${t.accountability}): ${sum}`);
+        persistTicketUpdate(t.id, { stakeholder_status: 'Resolved', handover_status: 'Accepted', crm_status: 'Resolved - Awaiting Caller Confirm', global_category: entry ? entry.category_name : pair, global_sub_category: entry ? entry.subcategory_name : '', confirmed_rc_code: null, derived_accountability: t.accountability || null, resolution_summary: sum, resolved_at: new Date().toISOString() }, { type: 'STAKEHOLDER_SHEET_SYNC', actor: `${t.owner} Sheet`, note: `Resolved (${pair} -> ${t.accountability}): ${sum}` }).catch(() => {});
         showToast(`Hard Gate passed! Col Y auto-set to "${t.accountability}".`);
       } else {
         t.status = st;
@@ -3544,16 +3485,16 @@ import {
      ======================================================================== */
   const CTRL_LABELS = { C: 'CRM-controlled', S: 'Stakeholder-dependent', M: 'Shared', I: 'External input' };
   const MGMT_TOP_REASONS = [
-    { name: 'COD payout delay', type: 'Issue', calls: 480, wow: 9, owner: 'Accounts', ctrl: 'S', negPct: 38, rep7d: 31, rc: 'Payment cycle delay (RC-23) · payout failed or on hold (RC-24)' },
-    { name: 'Pickup not done / late', type: 'Issue', calls: 410, wow: 14, owner: 'Global Ops', ctrl: 'S', negPct: 41, rep7d: 34, rc: 'Rider shortage in zone (RC-01) · pickup slot missed (RC-03)' },
-    { name: 'Seeking KAM / KAM change', type: 'Request', calls: 380, wow: -3, owner: 'Business KAM', ctrl: 'S', negPct: 22, rep7d: 18, rc: 'KAM not reachable (RC-46) · KAM change without handover (RC-49)' },
-    { name: 'Delivery delay / not attempted', type: 'Issue', calls: 330, wow: 6, owner: 'Global Ops', ctrl: 'S', negPct: 36, rep7d: 29, rc: 'Delivery not attempted (RC-07) · rider unreachable (RC-08)' },
-    { name: 'Parcel status inquiry', type: 'Inquiry', calls: 280, wow: 2, owner: 'Inbound CC (CRM)', ctrl: 'C', negPct: 12, rep7d: 24, rc: 'Status sync or tracking error (RC-41)' },
-    { name: 'App / OTP / bulk upload', type: 'Issue', calls: 230, wow: -9, owner: 'Tech & Product', ctrl: 'S', negPct: 27, rep7d: 21, rc: 'OTP or login failure (RC-42) · panel bug (RC-40)' },
-    { name: 'Rate / coverage inquiry', type: 'Inquiry', calls: 200, wow: 4, owner: 'Activation', ctrl: 'S', negPct: 8, rep7d: 9, rc: 'Rate policy unclear (RC-54) · service not in area (RC-55)' },
-    { name: 'Return processing delay', type: 'Issue', calls: 170, wow: 11, owner: 'Global Ops', ctrl: 'S', negPct: 33, rep7d: 27, rc: 'Processing delay at hub (RC-14)' },
-    { name: 'Follow-up on existing ticket', type: 'Request', calls: 150, wow: 17, owner: 'Inbound CC (CRM)', ctrl: 'C', negPct: 44, rep7d: 52, rc: 'Slow resolution (RC-48) · callback missed (RC-47)' },
-    { name: 'Rider misconduct', type: 'Issue', calls: 110, wow: 5, owner: 'Global Ops', ctrl: 'S', negPct: 49, rep7d: 14, rc: 'Rider misbehaviour (RC-09)' }
+    { name: 'COD payout delay', type: 'Issue', calls: 480, wow: 9, owner: 'Accounts', ctrl: 'S', negPct: 38, rep7d: 31, revamp: 'Payment cycle delay · payout failed or on hold' },
+    { name: 'Pickup not done / late', type: 'Issue', calls: 410, wow: 14, owner: 'Global Ops', ctrl: 'S', negPct: 41, rep7d: 34, revamp: 'Rider shortage in zone · pickup slot missed' },
+    { name: 'Seeking KAM / KAM change', type: 'Request', calls: 380, wow: -3, owner: 'Business KAM', ctrl: 'S', negPct: 22, rep7d: 18, revamp: 'KAM not reachable · KAM change without handover' },
+    { name: 'Delivery delay / not attempted', type: 'Issue', calls: 330, wow: 6, owner: 'Global Ops', ctrl: 'S', negPct: 36, rep7d: 29, revamp: 'Delivery not attempted · rider unreachable' },
+    { name: 'Parcel status inquiry', type: 'Inquiry', calls: 280, wow: 2, owner: 'Inbound CC (CRM)', ctrl: 'C', negPct: 12, rep7d: 24, revamp: 'Status sync or tracking error' },
+    { name: 'App / OTP / bulk upload', type: 'Issue', calls: 230, wow: -9, owner: 'Tech & Product', ctrl: 'S', negPct: 27, rep7d: 21, revamp: 'OTP or login failure · panel bug' },
+    { name: 'Rate / coverage inquiry', type: 'Inquiry', calls: 200, wow: 4, owner: 'Activation', ctrl: 'S', negPct: 8, rep7d: 9, revamp: 'Rate policy unclear · service not in area' },
+    { name: 'Return processing delay', type: 'Issue', calls: 170, wow: 11, owner: 'Global Ops', ctrl: 'S', negPct: 33, rep7d: 27, revamp: 'Processing delay at hub' },
+    { name: 'Follow-up on existing ticket', type: 'Request', calls: 150, wow: 17, owner: 'Inbound CC (CRM)', ctrl: 'C', negPct: 44, rep7d: 52, revamp: 'Slow resolution · callback missed' },
+    { name: 'Rider misconduct', type: 'Issue', calls: 110, wow: 5, owner: 'Global Ops', ctrl: 'S', negPct: 49, rep7d: 14, revamp: 'Rider misbehaviour' }
   ];
 
   const MGMT_STAKEHOLDER_BACKLOG = [
@@ -3614,7 +3555,7 @@ import {
     {
       name: 'Tech Bazaar', phone: '01622334455', owner: 'Sadia Islam (KAM)', trips: 138, signals: 'TNF', last: 'Nov 20, 11:30 AM',
       timeline: [
-        ['Nov 15, 1:00 PM', 'Issue: Rider misconduct (RC-09) · Dissatisfied'],
+        ['Nov 15, 1:00 PM', 'Issue: Rider misconduct · Dissatisfied'],
         ['Nov 18, 10:50 AM', 'Feedback call — Not Reachable (1/3)'],
         ['Nov 20, 11:30 AM', 'Mentioned switching courier (E-12) · Dissatisfied']
       ]
@@ -3732,7 +3673,7 @@ import {
       { code: 'G-02', sev: 'high', title: 'Pending Feedback Calls', stat: `${confirmCount} waiting`, note: 'Resolved tickets awaiting caller confirmation (1/3–3/3).' },
       { code: 'E-16', sev: 'crit', title: '7-Day Reopened Tickets', stat: `${reopenCount} active`, note: 'Auto-escalated to Supervisor & Issue Resolution.' },
       { code: 'G-08', sev: 'high', title: 'KAM Master Coverage', stat: `${KAM_DIRECTORY.length} KAM / ${BUSINESS_FALLBACK.length} Fallback`, note: 'Strict 5-Col KAM Master lookup with Complaint Mgmt fallback.' },
-      { code: 'G-09', sev: 'ok', title: '64-RC Hard Closure Gate', stat: '100% enforced', note: 'No Track B ticket closes without RC-01..64 + 20c summary.' }
+      { code: 'G-09', sev: 'ok', title: 'Revamp Hard Closure Gate', stat: '100% enforced', note: 'No Track B ticket closes without Revamp Col X pair + 20c summary.' }
     ];
 
     const execKpis = [
@@ -3913,16 +3854,16 @@ import {
           <div class="mover-row"><span><b>Seeking / Changing KAM</b><div class="muted" style="font-size:11px">392 → 380 calls · KAM</span></span><span class="dl up">-3% ▼</span></div>
         </section>
 
-        <!-- Exact 5-Bucket Accountability Pareto (PRD v3.2 / 8_Root_Cause) + QA Health -->
+        <!-- Revamp Accountable End Pareto (Col Y) + QA Health -->
         <section class="dc s6">
-          <h2>5-Bucket Accountability Pareto (Col Y · RC-01..RC-64)</h2>
-          <div class="subt">Exact 5 auto-derived Taxonomy v4 accountability buckets + QA Taxonomy Guardrails</div>
+          <h2>Accountable End Pareto (Col Y · Revamp)</h2>
+          <div class="subt">Auto-derived Accountable Ends from the Revamp tracker + QA Taxonomy Guardrails</div>
           ${[
-            ['Carrybee - Internal (RC-01..27, 40..58)', 64, 'var(--t-global)'],
-            ['Merchant (RC-28..34)', 14, 'var(--t-kam)'],
-            ['Customer (RC-35..39)', 12, 'var(--t-act)'],
-            ['External (RC-59..61)', 6, 'var(--t-sup)'],
-            ['To be determined (RC-62..64)', 4, 'var(--ink-4)']
+            ['OPS- LMH / Hubs', 64, 'var(--t-global)'],
+            ['Accounts', 14, 'var(--t-kam)'],
+            ['Merchant', 12, 'var(--t-act)'],
+            ['Inbound Contact Center', 6, 'var(--t-sup)'],
+            ['Tech & Product', 4, 'var(--ink-4)']
           ].map(([lbl, pct, col]) => `
             <div class="hbar-row" style="grid-template-columns:235px minmax(0,1fr) 48px">
               <span>${lbl}</span>
@@ -4110,11 +4051,11 @@ import {
       <!-- Detailed Why Merchants Call & Negativity Drivers -->
       <div class="dash-grid" style="margin-bottom:16px">
         <section class="dc s12">
-          <h2>Detailed Calling Reasons: Why the Call Landed (Confirmed RC Root Causes &amp; 7d Repeat %)</h2>
+          <h2>Detailed Calling Reasons: Why the Call Landed (Top Revamp Themes &amp; 7d Repeat %)</h2>
           <div class="subt">Negative % = (Concerned + Dissatisfied) ÷ calls with reason · Repeat % = same merchant, same reason within 7 days</div>
           <div class="tbl-wrap">
             <table class="clean">
-              <thead><tr><th>#</th><th>Contact Reason</th><th class="r">Calls</th><th class="r">Negative %</th><th class="r">Repeat 7d</th><th>Owner</th><th>Why the Call Landed (Confirmed RC Codes)</th></tr></thead>
+              <thead><tr><th>#</th><th>Contact Reason</th><th class="r">Calls</th><th class="r">Negative %</th><th class="r">Repeat 7d</th><th>Owner</th><th>Why the Call Landed (Top Revamp Themes)</th></tr></thead>
               <tbody>
                 ${MGMT_TOP_REASONS.map((r, i) => `
                   <tr>
@@ -4124,7 +4065,7 @@ import {
                     <td class="r"><span class="pill ${r.negPct >= 40 ? 'bad' : r.negPct >= 25 ? 'warn' : 'good'}">${r.negPct}%</span></td>
                     <td class="r"><b>${r.rep7d}%</b></td>
                     <td>${esc(r.owner)}</td>
-                    <td style="white-space:normal;min-width:250px;color:var(--ink-2)">${esc(r.rc)}</td>
+                    <td style="white-space:normal;min-width:250px;color:var(--ink-2)">${esc(r.revamp)}</td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -4427,7 +4368,7 @@ import {
   }
 
   /* ========================================================================
-     ADMIN VIEWS (5-COL KAM MASTER, 8-SHEET REGISTRY, TAXONOMY & 64 RCs)
+     ADMIN VIEWS (5-COL KAM MASTER, 8-SHEET REGISTRY, TAXONOMY & REVAMP CATALOG)
      ======================================================================== */
   function renderAdminKAM() {
     document.getElementById('app').innerHTML = `
@@ -4753,7 +4694,7 @@ import {
                 <tr>
                   <td><b>${ic('sliders', 'sm')} Admin</b></td>
                   <td><span class="pill good">Full System Governance</span><div class="muted" style="font-size:11px;margin-top:3px">All org records, users/roles, 5-Col KAM Master, 8-Sheet Registry, Taxonomy &amp; Audit Logs</div></td>
-                  <td><b>Full Control</b>: manage user accounts, roles, team assignments, Taxonomy v4, 64 RCs &amp; Churn Risk Score weights.</td>
+                  <td><b>Full Control</b>: manage user accounts, roles, team assignments, Taxonomy v4, Revamp catalog &amp; Churn Risk Score weights.</td>
                   <td><span class="pill good">Full Export + Audit Trail</span><div class="muted" style="font-size:11px;margin-top:3px">Audited UTF-8 BOM exports + full visibility into immutable <code>audit_logs</code>.</div></td>
                   <td>Unrestricted cross-team &amp; infrastructure governance (Sync Outbox, OSD Overflow Guard).</td>
                 </tr>

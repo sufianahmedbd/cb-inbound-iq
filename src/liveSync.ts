@@ -440,7 +440,7 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
         slaLabel: t.sla_label || 'SLA',
         reminderAt: t.reminder_at ? new Date(t.reminder_at) : null,
         reminderNote: t.reminder_note || t.progress_note || '',
-        rcCode: t.confirmed_rc_code || '',
+        revampPair: t.global_category && t.global_sub_category ? `${t.global_category} › ${t.global_sub_category}` : '',
         accountability: t.derived_accountability || '',
         resolutionSummary: t.resolution_summary || t.global_final_response || '',
         parcelSnapshot: null,

@@ -10,7 +10,7 @@
   - Zero-friction pre-provisioned Auth (`disable_signup = true`, `email_confirm = true`, 8-hour shift JWT).
   - Strict 5-Role PostgreSQL Row-Level Security (`Agent`, `Call PIC`, `Supervisor`, `Management`, `Admin`).
   - Deployed Edge Function `admin-manage-user` for in-CRM team member creation, role updates, email edits, password resets, and instant deactivation.
-  - Seeded Taxonomy v4 (49 reasons), 64 Root Causes (`RC-01..RC-64`), 70 Global Categories, 32 Hubs, 8-Sheet Registry, 5-Col KAM Directory, Churn Weights, Call Logs, and Tickets.
+  - Seeded Taxonomy v4 (49 reasons), Revamp Issue Category › Subcategory catalog (232 tracker pairs authoritative; DB `issue_taxonomy_catalog` reconciliation pending), 70 Global Categories, 32 Hubs, 8-Sheet Registry, 5-Col KAM Directory, Churn Weights, Call Logs, and Tickets.
 
 ## Local Development
 
