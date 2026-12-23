@@ -4,6 +4,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import type { Env, CallerProfile } from './types';
 import { getGoogleAccessToken, appendSheetRow, readSheetRange } from './sheets';
 import { verifyPoolerConnection } from './db';
+import { getTrackerApprovedPair } from '../src/trackerAllowlist';
 
 type AppVariables = {
   profile: CallerProfile;
@@ -26,6 +27,28 @@ function createSupabaseUserClient(env: Env, bearerToken: string): SupabaseClient
     global: { headers: { Authorization: `Bearer ${bearerToken}` } },
     auth: { autoRefreshToken: false, persistSession: false },
   });
+}
+
+function parseCatalogPair(contactReason: unknown): { category: string; subcategory: string } | null {
+  const parts = String(contactReason || '').split(' › ');
+  if (parts.length !== 2) return null;
+  const [category, subcategory] = parts.map((part) => part.trim());
+  return category && subcategory ? { category, subcategory } : null;
+}
+
+async function isTrackerApprovedPair(sb: SupabaseClient, contactReason: unknown): Promise<boolean> {
+  const pair = parseCatalogPair(contactReason);
+  if (!pair) return false;
+  const approved = getTrackerApprovedPair(pair.category, pair.subcategory);
+  if (!approved) return false;
+  const { data, error } = await sb.from('issue_taxonomy_catalog')
+    .select('routing_value,lifecycle_status')
+    .eq('category_name', pair.category)
+    .eq('subcategory_name', pair.subcategory)
+    .eq('lifecycle_status', 'active')
+    .maybeSingle();
+  if (error || !data) return false;
+  return String(data.routing_value || '').trim().toUpperCase() === approved.route;
 }
 
 function getTargetSheetId(env: Env, sheetKey: string): string {
@@ -345,7 +368,7 @@ app.post('/api/admin/taxonomy/import-reference', async (c) => {
       return {
         category_name: category, subcategory_name: subcategory, lifecycle_status: 'active', route_class,
         resolution_rule: cell(9), priority: cell(5), sla_isd: cell(6), sla_osd: cell(7), sla_ctg: cell(8),
-        tracker_supported: route_class === 'tracker', source_reference: 'Issue Category Revamp - Updated (Proposed)',
+        tracker_supported: Boolean(getTrackerApprovedPair(category, subcategory)) && String(routingValue || '').trim().toUpperCase() === getTrackerApprovedPair(category, subcategory)?.route, source_reference: 'CarryBee Category Master · Tracker-approved hub routing',
         responsible_end: cell(2), accountable_end: cell(3), routing_value: routingValue, team_rest: cell(10),
         when_to_select: cell(11), call_type: cell(12),
         priority_scale_inbound_cc: cell(13), priority_category_inbound_cc: cell(14),
@@ -419,8 +442,12 @@ app.post('/api/outbox/queue', async (c) => {
   const entries: Array<Record<string, unknown>> = [];
   if (ticket.tracker_push_enabled !== false && ['GLOBAL_MX', 'DUAL_PUSH'].includes(ticket.track) && ticket.global_sync_status === 'PENDING') {
     const routeValue = String(ticket.owner_queue || '').split('·').pop()?.trim().toUpperCase();
-    if (!['HUB', 'FMH', 'LMH', 'DELIVERY HUB', 'FIRST MILE HUB', 'LAST MILE HUB'].includes(routeValue || '')) {
-      return c.json({ error: 'This Tracker category is not HUB-routed. Hold it until the Tracker API supports its destination.' }, 422);
+    if (!['FMH', 'LMH'].includes(routeValue || '') || !(await isTrackerApprovedPair(sb, ticket.contact_reason))) {
+      return c.json({ error: 'This exact category/subcategory is not approved for Tracker hub routing. Use the configured Inbound route instead.' }, 422);
+    }
+    const approvedPair = parseCatalogPair(ticket.contact_reason);
+    if (!approvedPair || approvedPair.category !== ticket.global_category || approvedPair.subcategory !== ticket.global_sub_category) {
+      return c.json({ error: 'Tracker payload category pair does not match the approved CRM catalog pair.' }, 422);
     }
     const details = String(ticket.issue_details || '').trim();
     if (details.length < 20 || details.length > 2000) {
@@ -522,10 +549,44 @@ async function flushOutboxQueue(env: Env, sb: SupabaseClient, filterTicketId?: s
   for (const item of items) {
     try {
       if (item.target === 'GLOBAL_API') {
-        const payload = item.payload as Record<string, unknown>;
+        let payload = item.payload as Record<string, unknown>;
+        // Upgrade old outbox rows only when their saved CRM category pair is on
+        // the approved list and the current catalog still routes to that hub.
+        if (!payload.external_id || !payload.reporter_email || !payload.issue_category || !payload.issue_sub_category) {
+          const { data: ticket, error: ticketError } = await sb
+            .from('crm_tickets')
+            .select('ticket_id,created_by,owner_queue,tracker_push_enabled,global_category,global_sub_category,delivery_hub,consignment_id,caller_name,issue_details,global_sync_status,contact_reason')
+            .eq('ticket_id', item.ticket_id)
+            .maybeSingle();
+          if (ticketError || !ticket) throw Object.assign(new Error('Saved CRM ticket is unavailable for Tracker payload repair.'), { permanent: true });
+          const routeValue = String(ticket.owner_queue || '').split('·').pop()?.trim().toUpperCase();
+          const approvedPair = parseCatalogPair(ticket.contact_reason);
+          const catalogApproved = await isTrackerApprovedPair(sb, ticket.contact_reason);
+          if (!['FMH', 'LMH'].includes(routeValue || '') || !catalogApproved || !approvedPair ||
+              approvedPair.category !== ticket.global_category || approvedPair.subcategory !== ticket.global_sub_category ||
+              ticket.tracker_push_enabled === false || ticket.global_sync_status !== 'PENDING') {
+            throw Object.assign(new Error('This exact category/subcategory is not approved for Tracker hub delivery.'), { permanent: true });
+          }
+          const { data: reporter } = await sb.from('profiles').select('email').eq('id', ticket.created_by).maybeSingle();
+          const details = String(ticket.issue_details || '').trim();
+          if (!reporter?.email || details.length < 20 || details.length > 2000 || (!ticket.consignment_id && !ticket.caller_name)) {
+            throw Object.assign(new Error('Saved CRM ticket does not meet the Tracker API required fields.'), { permanent: true });
+          }
+          payload = {
+            external_id: ticket.ticket_id,
+            reporter_email: reporter.email,
+            ...(ticket.consignment_id ? { consignment_id: ticket.consignment_id } : { merchant_name: ticket.caller_name }),
+            concern_hub: ticket.delivery_hub,
+            issue_category: ticket.global_category,
+            issue_sub_category: ticket.global_sub_category,
+            issue_details: details,
+          };
+          const { error: payloadRepairError } = await sb.from('sync_outbox').update({ payload }).eq('id', item.id);
+          if (payloadRepairError) throw new Error('Could not save canonical Tracker payload before delivery.');
+        }
         const baseUrl = env.TRACKER_BASE_URL || 'https://carrybee-escalation-tracker.vercel.app';
-        if (!env.TRACKER_MX_API_KEY || !env.TRACKER_CRM_READ_API_KEY) {
-          throw Object.assign(new Error('Tracker create/read API keys are not both configured in the Worker.'), { permanent: true });
+        if (!env.TRACKER_MX_API_KEY) {
+          throw Object.assign(new Error('Tracker MX create API key is not configured in the Worker.'), { permanent: true });
         }
         const resp = await fetch(`${baseUrl.replace(/\/$/, '')}/api/mx/issues`, {
           method: 'POST',

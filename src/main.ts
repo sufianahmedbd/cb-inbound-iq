@@ -1,6 +1,7 @@
 // @ts-nocheck
 import './styles.css';
 import { supabase } from './supabaseClient';
+import { getTrackerApprovedPair } from './trackerAllowlist';
 import {
   ROLE_TO_UI,
   UI_TO_DB_ROLE,
@@ -1476,18 +1477,14 @@ import {
     const base = { due, slaText: slaDays > 0 ? `${slaDays}d ${zoneKey} SLA` : 'SLA not configured', rawOwner: route };
     if (entry.route_class === 'log_only' || !route || route === '-') return { ...base, track: 'NONE', owner: 'Log Only', color: 'var(--ink-3)', due: null, slaText: 'Log Only', why: 'The sheet specifies no destination; retain as an Inbound call log.' };
     if (entry.route_class === 'tracker') {
-      const isHubRouted = ['HUB', 'FMH', 'LMH', 'DELIVERY HUB', 'FIRST MILE HUB', 'LAST MILE HUB'].includes(route.toUpperCase());
-      const pushBlocked = !entry.tracker_supported ? 'destination_unsupported' : !isHubRouted ? 'tracker_route_not_hub' : null;
-      return {
-        ...base,
-        track: 'A',
-        owner: `Issue Escalation Tracker · ${route}`,
-        color: 'var(--t-global)',
-        pushBlocked,
-        why: pushBlocked
-          ? `Tracker API currently routes every MX issue to HUB. ${route} is not an approved HUB route; hold this category until the Tracker team supports its destination.`
-          : `Route approved HUB issue to Global Issue Tracker · ${route}.`,
-      };
+      // Only exact category/subcategory pairs from the Tracker team's final list
+      // go to Tracker. Other destinations stay on their Inbound sheet route.
+      const approvedPair = getTrackerApprovedPair(entry.category_name, entry.subcategory_name);
+      const trackerHub = approvedPair?.route === route.toUpperCase();
+      if (trackerHub) {
+        return { ...base, track: 'A', owner: `Issue Escalation Tracker · ${route}`, color: 'var(--t-global)', why: `Approved ${route} category pair routes to the Issue Escalation Tracker.` };
+      }
+      return { ...base, track: 'B', destinationClass: 'team_route', owner: route, color: teamColor(route), why: `${route} is not an approved Tracker destination. Keep the call log and route through the existing Inbound stakeholder-sheet flow.` };
     }
     if (['business_sheet','supply_sheet','activation_sheet'].includes(entry.route_class)) return { ...base, track: 'B', destinationClass: entry.route_class, owner: route, color: teamColor(route), why: `Route to the Inbound-owned ${route} response sheet.` };
     if (entry.route_class === 'internal') return { ...base, track: 'B', destinationClass: 'internal', owner: 'Inbound Internal', color: 'var(--t-kam)', why: 'Route to the supervisor-owned Inbound Internal queue.' };

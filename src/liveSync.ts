@@ -653,7 +653,7 @@ function mapOwnerToSheetKey(owner: string): string {
   if (owner.includes('Accounts')) return 'TEAM_ACCOUNTS';
   if (owner.includes('Activation')) return 'TEAM_ACTIVATION';
   if (owner.includes('Supply')) return 'TEAM_SUPPLY_SAFETY';
-  if (owner.includes('Issue Resolution')) return 'TEAM_ISSUE_RESOLUTION';
+  if (owner.includes('Issue Resolution') || /^IR(?:\b|\s)/i.test(owner)) return 'TEAM_ISSUE_RESOLUTION';
   return 'MASTER_FALLBACK_HUB';
 }
 
