@@ -744,6 +744,8 @@ async function pollGlobalTrackerReadThrough(env: Env, sb: SupabaseClient) {
   const updatedSince = new Date(since).toISOString();
   let pageCursor: string | null = null;
   let processed = 0;
+  let updateFailures = 0;
+  let pageLimitReached = false;
   let latestUpdatedAt = cursor?.last_cursor_ts || updatedSince;
 
   for (let page = 0; page < 5; page++) {
@@ -768,14 +770,34 @@ async function pollGlobalTrackerReadThrough(env: Env, sb: SupabaseClient) {
 
     for (const esc of rows) {
       const externalId = typeof esc.external_id === 'string' ? esc.external_id : '';
-      if (!externalId) continue; // Tracker re-escalations without an external_id are linked separately by reference_issue_id.
+      const referenceIssueId = typeof esc.reference_issue_id === 'string' ? esc.reference_issue_id : '';
       const updatedAt = typeof esc.updated_at === 'string' ? esc.updated_at : null;
       if (updatedAt && updatedAt > latestUpdatedAt) latestUpdatedAt = updatedAt;
 
-      const solved = ['Resolved', 'Completed'].includes(String(esc.ops_issue_status || '')) ||
-        ['Completed', 'Not possible'].includes(String(esc.ops_status || ''));
+      let crmTicketId = externalId;
+      let isReescalation = false;
+      if (!crmTicketId && referenceIssueId) {
+        const { data: linked } = await sb.from('crm_tickets')
+          .select('ticket_id,global_issue_id')
+          .eq('global_issue_id', referenceIssueId)
+          .maybeSingle();
+        if (linked?.ticket_id) {
+          crmTicketId = linked.ticket_id;
+          isReescalation = true;
+        }
+      }
+      if (!crmTicketId) {
+        if (referenceIssueId) {
+          updateFailures++;
+          console.warn('Tracker re-escalation has no linked CRM ticket yet', { reference_issue_id: referenceIssueId });
+        }
+        continue; // unrelated Tracker rows without CRM linkage are outside the sync scope.
+      }
+
+      const solved = String(esc.ops_issue_status || '').toLowerCase() === 'resolved' ||
+        String(esc.ops_status || '').toLowerCase() === 'completed';
       const update: Record<string, unknown> = {
-        global_issue_id: esc.issue_id || null,
+        ...(isReescalation ? {} : { global_issue_id: esc.issue_id || null }),
         global_sync_status: 'PUSHED',
         global_ops_status: esc.ops_status || null,
         global_validation: esc.validation || null,
@@ -787,25 +809,31 @@ async function pollGlobalTrackerReadThrough(env: Env, sb: SupabaseClient) {
         global_cm_assigned: esc.cm_owner_email || esc.cm_assigned || null,
         global_duplicate_of: esc.duplicate_of || null,
         global_row_version: esc.row_version || null,
-        global_tracker_snapshot: esc,
+        global_tracker_snapshot: isReescalation ? { ...esc, linked_reescalation: true, primary_issue_id: referenceIssueId } : esc,
         global_last_synced_at: new Date().toISOString(),
         ...(solved ? { crm_status: 'Resolved - Awaiting Caller Confirm' } : {}),
       };
-      const { error } = await sb.from('crm_tickets').update(update).eq('ticket_id', externalId);
-      if (!error) processed++;
-      else console.error('Tracker result could not be mirrored to CRM', { ticket_id: externalId, code: error.code });
+      const { data: updated, error } = await sb.from('crm_tickets').update(update)
+        .eq('ticket_id', crmTicketId).select('ticket_id').maybeSingle();
+      if (!error && updated?.ticket_id) processed++;
+      else {
+        updateFailures++;
+        console.error('Tracker result could not be mirrored to CRM', { ticket_id: crmTicketId, code: error?.code || 'NO_MATCH' });
+      }
     }
 
     const hasMore = payload.has_more === true;
     const nextCursor = typeof payload.next_cursor === 'string' ? payload.next_cursor : null;
     if (!hasMore || !nextCursor) break;
+    if (page === 4) pageLimitReached = true;
     pageCursor = nextCursor;
   }
 
+  // Do not advance past unprocessed rows or a truncated page set; retry the same change window next poll.
   await sb.from('sync_cursors').upsert({
     sync_key: 'GLOBAL_MX_READ',
-    last_cursor_ts: latestUpdatedAt,
-    last_run_status: `Synced ${processed} Tracker updates`,
+    last_cursor_ts: updateFailures > 0 || pageLimitReached ? (cursor?.last_cursor_ts || null) : latestUpdatedAt,
+    last_run_status: `Synced ${processed} Tracker updates${updateFailures ? `; ${updateFailures} failed` : ''}${pageLimitReached ? '; page limit reached, retrying window' : ''}`,
     updated_at: new Date().toISOString(),
   });
 }

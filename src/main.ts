@@ -241,7 +241,7 @@ import {
   /* ========================================================================
      MASTER DATA — TAXONOMY v4, PARCELS, KAM MASTER, CALL LOGS, ISSUES
      ======================================================================== */
-  const STEPS = ['Raised', 'Acknowledged', 'In Progress', 'Resolved', 'Closed'];
+  const STEPS = ['Raised', 'Acknowledged', 'In Progress', 'KAM feedback', 'Resolved', 'Closed'];
   const HUBS = ['Uttara Hub', 'Mirpur-10 Hub', 'Dhanmondi Hub', 'Banani Hub', 'Agrabad Hub', 'Bogura Sadar Hub', 'Sylhet Central Hub', 'Dhaka Central Hub'];
   const ZONES = ['ISD', 'OSD', 'CTG'];
 
@@ -2671,7 +2671,6 @@ import {
       const zone = c.trkZone || (c.parcel ? c.parcel.zone : 'ISD');
       const gp = globalPairForCall(c, r, catalogEntry);
       const extraMeta = r?.edge === 'E-10' ? ` [E-10 DA: ${c.daId} · Disputed: Tk ${c.disputedAmount}]` : '';
-      const catalogContext = catalogEntry ? `\nIssue: ${catalogEntry.category_name} › ${catalogEntry.subcategory_name}\nResponsible: ${catalogEntry.responsible_end || '—'} · Accountable: ${catalogEntry.accountable_end || '—'}\nRoute: ${catalogEntry.routing_value || '—'} · Priority: ${catalogEntry.priority || '—'} · SLA ISD/OSD/CTG: ${catalogEntry.sla_isd || '—'}/${catalogEntry.sla_osd || '—'}/${catalogEntry.sla_ctg || '—'}\nResolution: ${catalogEntry.resolution_rule || '—'}\nGuidance: ${catalogEntry.when_to_select || '—'}` : '';
       const issueObj = {
         id: createdIssueId, globalId, track: rt.track, owner: ownerKey, routeClass: catalogEntry?.route_class || null,
         callerType: c.callerType + (c.unverifiedType ? ' (Unverified E-02)' : ''),
@@ -2693,7 +2692,8 @@ import {
         prio: c.prio, status: 'Raised', threatChurn: c.threatChurn,
         overrideReason: c.overrideEnabled ? c.overrideReason.trim() : '',
         consignment: c.consignment, extraConsignments: c.extraConsignments.slice(), hub, zone,
-        summary: noteClean + extraMeta + catalogContext,
+        // Keep the reported text exactly to the agent-authored note. Structured catalog metadata is stored in its own fields and must not be appended to the Tracker issue_details payload.
+        summary: noteClean,
         createdAt: now, dueAt: rt.due, slaHours: rt.due ? (rt.due - now) / 3600000 : 2, slaLabel: rt.slaText,
         reminderAt: minsAhead(60), reminderNote: `First follow-up check with ${ownerKey}`,
         reopenCount: 0, feedbackAttempts: 0, rcCode: '', accountability: '', resolutionSummary: '',
@@ -2989,7 +2989,7 @@ import {
         ` : ''}
 
         <div class="stepper">
-          ${STEPS.map((st, idx) => `<div class="st ${idx <= si ? 'done' : ''} ${idx === si ? 'cur' : ''} ${t.status === 'Closed' ? 'closed-ok' : ''} ${t.reopened && idx === si ? 'reopen-st' : ''}">${st}</div>`).join('')}
+          ${STEPS.map((st, idx) => `<div class="st ${idx <= si ? 'done' : ''} ${idx === si ? 'cur' : ''} ${t.status === 'Closed' ? 'closed-ok' : ''} ${t.reopened && idx === si ? 'reopen-st' : ''} ${st === 'Acknowledged' && t.trackerPickMissed ? 'pick-missed' : ''} ${st === 'Acknowledged' && t.trackerPicked ? 'pick-acknowledged' : ''}">${st}</div>`).join('')}
         </div>
 
         <div style="margin:10px 0;padding:10px 12px;border-left:3px solid ${teamColor(t.owner)};background:var(--surface-2);border-radius:0 8px 8px 0;font-size:13px;color:var(--ink-2)">${esc(t.summary)}</div>
@@ -3048,10 +3048,14 @@ import {
               ${om.trackerOpsIssueStatus ? `<span>Tracker Ops Issue: <b>${esc(om.trackerOpsIssueStatus)}</b></span>` : ''}
               ${om.trackerOpsStatus ? `<span>Tracker Ops: <b>${esc(om.trackerOpsStatus)}</b></span>` : ''}
               ${om.trackerKamFeedbackStatus ? `<span>Tracker KAM Feedback: <b>${esc(om.trackerKamFeedbackStatus)}</b></span>` : ''}
+              ${om.trackerFeedbackDueAt ? `<span>KAM feedback due: <b>${esc(fmtStamp(new Date(om.trackerFeedbackDueAt)))}</b></span>` : ''}
+              ${om.trackerPickAt ? `<span>Tracker pick: <b>${esc(fmtStamp(new Date(om.trackerPickAt)))}</b></span>` : ''}
+              ${om.trackerPickDueAt ? `<span>CM pick due: <b>${esc(fmtStamp(new Date(om.trackerPickDueAt)))}</b></span>` : ''}
+              ${om.trackerPickMissed ? `<span class="pill bad">CM pick missed</span>` : ''}
               ${om.trackerPriorityScale ? `<span>Tracker Priority: <b>${esc(om.trackerPriorityScale)}</b></span>` : ''}
             </div>
             <div class="ops-layers">
-              ${t.opsLayers.map((l, idx) => `<div class="ops-layer ${idx === 2 && l.at ? 'final' : ''}"><div class="ops-layer-h"><b>${esc(l.layer)} · ${esc(l.by)}</b><span>${l.at ? fmtStamp(l.at) : 'Waiting'}</span></div><div>${esc(l.text)}</div></div>`).join('')}
+              ${t.opsLayers.map((l, idx) => `<div class="ops-layer ${idx === 3 && l.at ? 'final' : ''}"><div class="ops-layer-h"><b>${esc(l.layer)} · ${esc(l.by)}</b><span>${l.at ? fmtStamp(l.at) : 'Waiting'}</span></div><div>${esc(l.text)}</div></div>`).join('')}
             </div>
           </div>
         ` : ''}

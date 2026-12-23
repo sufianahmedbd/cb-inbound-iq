@@ -769,6 +769,10 @@ kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid currentCo
 .stepper .st.cur::after { background: var(--gold); }
 .stepper .st.closed-ok::before, .stepper .st.closed-ok::after { background: var(--good); }
 .stepper .st.reopen-st::before, .stepper .st.reopen-st::after { background: var(--bad); }
+.stepper .st.pick-missed { color: var(--bad); }
+.stepper .st.pick-missed::before, .stepper .st.pick-missed::after { background: var(--bad); }
+.stepper .st.pick-acknowledged { color: var(--gold); }
+.stepper .st.pick-acknowledged::before, .stepper .st.pick-acknowledged::after { background: var(--gold); }
 
 .ops-layers { display: grid; gap: 7px; margin-top: 9px; }
 .ops-layer { padding: 9px 11px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--surface-2); font-size: 12.5px; }
