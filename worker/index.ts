@@ -4,6 +4,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import type { Env, CallerProfile } from './types';
 import { getGoogleAccessToken, appendSheetRow, readSheetRange } from './sheets';
 import { verifyPoolerConnection } from './db';
+import { getTrackerApprovedPair } from '../src/trackerAllowlist';
 
 type AppVariables = {
   profile: CallerProfile;
@@ -26,6 +27,28 @@ function createSupabaseUserClient(env: Env, bearerToken: string): SupabaseClient
     global: { headers: { Authorization: `Bearer ${bearerToken}` } },
     auth: { autoRefreshToken: false, persistSession: false },
   });
+}
+
+function parseCatalogPair(contactReason: unknown): { category: string; subcategory: string } | null {
+  const parts = String(contactReason || '').split(' › ');
+  if (parts.length !== 2) return null;
+  const [category, subcategory] = parts.map((part) => part.trim());
+  return category && subcategory ? { category, subcategory } : null;
+}
+
+async function isTrackerApprovedPair(sb: SupabaseClient, contactReason: unknown): Promise<boolean> {
+  const pair = parseCatalogPair(contactReason);
+  if (!pair) return false;
+  const approved = getTrackerApprovedPair(pair.category, pair.subcategory);
+  if (!approved) return false;
+  const { data, error } = await sb.from('issue_taxonomy_catalog')
+    .select('routing_value,lifecycle_status')
+    .eq('category_name', pair.category)
+    .eq('subcategory_name', pair.subcategory)
+    .eq('lifecycle_status', 'active')
+    .maybeSingle();
+  if (error || !data) return false;
+  return String(data.routing_value || '').trim().toUpperCase() === approved.route;
 }
 
 function getTargetSheetId(env: Env, sheetKey: string): string {
@@ -67,7 +90,8 @@ app.get('/api/health', (c) => {
     channel: c.env.GLOBAL_TRACKER_CHANNEL,
     supabase_url: c.env.CRM_SUPABASE_URL,
     sheets_configured: Boolean(c.env.GOOGLE_SERVICE_ACCOUNT_JSON),
-    global_api_configured: Boolean(c.env.GLOBAL_TRACKER_API_URL),
+    tracker_create_configured: Boolean(c.env.TRACKER_BASE_URL && c.env.TRACKER_MX_API_KEY),
+    tracker_read_configured: Boolean(c.env.TRACKER_BASE_URL && c.env.TRACKER_CRM_READ_API_KEY),
     status: 'healthy',
   });
 });
@@ -344,7 +368,7 @@ app.post('/api/admin/taxonomy/import-reference', async (c) => {
       return {
         category_name: category, subcategory_name: subcategory, lifecycle_status: 'active', route_class,
         resolution_rule: cell(9), priority: cell(5), sla_isd: cell(6), sla_osd: cell(7), sla_ctg: cell(8),
-        tracker_supported: route_class === 'tracker', source_reference: 'Issue Category Revamp - Updated (Proposed)',
+        tracker_supported: Boolean(getTrackerApprovedPair(category, subcategory)) && String(routingValue || '').trim().toUpperCase() === getTrackerApprovedPair(category, subcategory)?.route, source_reference: 'CarryBee Category Master · Tracker-approved hub routing',
         responsible_end: cell(2), accountable_end: cell(3), routing_value: routingValue, team_rest: cell(10),
         when_to_select: cell(11), call_type: cell(12),
         priority_scale_inbound_cc: cell(13), priority_category_inbound_cc: cell(14),
@@ -387,6 +411,97 @@ app.post('/api/exports/audit', async (c) => {
   });
 
   return c.json({ ok: true, audited: true });
+});
+
+// Queue new external deliveries through the trusted service-role client. The browser
+// must not write sync_outbox directly: Agent RLS intentionally does not allow updates.
+app.post('/api/outbox/queue', async (c) => {
+  const profile = c.get('profile');
+  if (profile.role === 'Management') {
+    return c.json({ error: 'Forbidden: Management role is read-only' }, 403);
+  }
+  if (!c.env.CRM_SUPABASE_SERVICE_ROLE_KEY) {
+    return c.json({ error: 'Server-side sync queue is unavailable; service role is not configured.' }, 503);
+  }
+  const body = await c.req.json<{ ticket_id?: string }>().catch(() => ({ ticket_id: undefined }));
+  const ticketId = String(body.ticket_id || '').trim();
+  if (!ticketId || ticketId.length > 100) return c.json({ error: 'Invalid ticket_id' }, 400);
+
+  const sb = c.get('supabaseAdmin');
+  const { data: ticket, error: ticketError } = await sb
+    .from('crm_tickets')
+    .select('ticket_id,created_by,created_by_name,team_id,caller_phone_norm,caller_name,user_type,assigned_kam,consignment_id,delivery_hub,delivery_zone,call_type,tracker_call_type,matrix_id,contact_reason,theme,action_taken,issue_details,priority_scale,global_issue_type,global_category,global_sub_category,tracker_push_enabled,global_sync_status,track,owner_queue,target_sheet_key,sheet_sync_status')
+    .eq('ticket_id', ticketId)
+    .maybeSingle();
+  if (ticketError) return c.json({ error: 'Could not load ticket for sync queueing' }, 500);
+  if (!ticket) return c.json({ error: 'Ticket not found' }, 404);
+  if (ticket.created_by !== profile.id && profile.role !== 'Admin') {
+    return c.json({ error: 'You may only queue sync for tickets you created' }, 403);
+  }
+
+  const entries: Array<Record<string, unknown>> = [];
+  if (ticket.tracker_push_enabled !== false && ['GLOBAL_MX', 'DUAL_PUSH'].includes(ticket.track) && ticket.global_sync_status === 'PENDING') {
+    const routeValue = String(ticket.owner_queue || '').split('·').pop()?.trim().toUpperCase();
+    if (!['FMH', 'LMH'].includes(routeValue || '') || !(await isTrackerApprovedPair(sb, ticket.contact_reason))) {
+      return c.json({ error: 'This exact category/subcategory is not approved for Tracker hub routing. Use the configured Inbound route instead.' }, 422);
+    }
+    const approvedPair = parseCatalogPair(ticket.contact_reason);
+    if (!approvedPair || approvedPair.category !== ticket.global_category || approvedPair.subcategory !== ticket.global_sub_category) {
+      return c.json({ error: 'Tracker payload category pair does not match the approved CRM catalog pair.' }, 422);
+    }
+    const details = String(ticket.issue_details || '').trim();
+    if (details.length < 20 || details.length > 2000) {
+      return c.json({ error: 'Tracker issue details must be between 20 and 2,000 characters.' }, 422);
+    }
+    const consignmentId = String(ticket.consignment_id || '').trim();
+    const merchantName = String(ticket.caller_name || '').trim();
+    if (!consignmentId && !merchantName) {
+      return c.json({ error: 'Tracker requires a consignment ID or merchant name.' }, 422);
+    }
+    if (!profile.email) return c.json({ error: 'The raising agent profile has no email address.' }, 422);
+
+    entries.push({
+      idempotency_key: `${ticket.ticket_id}:GLOBAL_API`,
+      ticket_id: ticket.ticket_id,
+      target: 'GLOBAL_API',
+      payload: {
+        external_id: ticket.ticket_id,
+        reporter_email: profile.email,
+        ...(consignmentId ? { consignment_id: consignmentId } : { merchant_name: merchantName }),
+        concern_hub: ticket.delivery_hub,
+        issue_category: ticket.global_category,
+        issue_sub_category: ticket.global_sub_category,
+        issue_details: details,
+      },
+      status: 'queued',
+    });
+  }
+  if (['STAKEHOLDER_SHEET', 'DUAL_PUSH'].includes(ticket.track) && ticket.sheet_sync_status === 'PENDING') {
+    entries.push({
+      idempotency_key: `${ticket.ticket_id}:STAKEHOLDER_SHEET`,
+      ticket_id: ticket.ticket_id,
+      target: 'STAKEHOLDER_SHEET',
+      payload: {
+        sheet_key: ticket.target_sheet_key || 'MASTER_FALLBACK_HUB',
+        row_values: [ticket.ticket_id, new Date().toISOString(), ticket.created_by_name || profile.username || 'Agent', ticket.user_type,
+          ticket.caller_name, ticket.caller_phone_norm, ticket.assigned_kam, ticket.consignment_id || '', ticket.delivery_hub || '',
+          ticket.delivery_zone || '', `M#${String(ticket.matrix_id || 1).padStart(2, '0')}`, ticket.contact_reason,
+          ticket.theme || 'Other', ticket.priority_scale || 'P2', ticket.issue_details || ''],
+      },
+      status: 'queued',
+    });
+  }
+  if (entries.length === 0) return c.json({ queued: 0, processed: 0, delivered: 0 });
+
+  const { error: queueError } = await sb.from('sync_outbox').upsert(entries, {
+    onConflict: 'idempotency_key', ignoreDuplicates: true,
+  });
+  if (queueError) {
+    console.error('Trusted outbox queue insert failed', { ticket_id: ticket.ticket_id, code: queueError.code });
+    return c.json({ error: 'Could not queue external sync' }, 500);
+  }
+  const result = await flushOutboxQueue(c.env, sb, ticket.ticket_id);
+  return c.json({ queued: entries.length, ...result });
 });
 
 // Async Outbox Processor (Track A Global 'MX' + Track B Hub-and-Spoke Dual-Write)
@@ -434,69 +549,83 @@ async function flushOutboxQueue(env: Env, sb: SupabaseClient, filterTicketId?: s
   for (const item of items) {
     try {
       if (item.target === 'GLOBAL_API') {
-        const p = item.payload as Record<string, unknown>;
-        // Workaround W-4: Guarantee non-null issue_type
-        const safePayload = {
-          ...p,
-          channel: 'MX',
-          issue_type: p.issue_type || 'Regular',
-          week: p.week || getIsoWeekDhaka(),
-        };
-
-        if (!env.GLOBAL_TRACKER_API_URL) {
-          throw new Error('Global Tracker API is not configured; issue was not delivered.');
+        let payload = item.payload as Record<string, unknown>;
+        // Upgrade old outbox rows only when their saved CRM category pair is on
+        // the approved list and the current catalog still routes to that hub.
+        if (!payload.external_id || !payload.reporter_email || !payload.issue_category || !payload.issue_sub_category) {
+          const { data: ticket, error: ticketError } = await sb
+            .from('crm_tickets')
+            .select('ticket_id,created_by,owner_queue,tracker_push_enabled,global_category,global_sub_category,delivery_hub,consignment_id,caller_name,issue_details,global_sync_status,contact_reason')
+            .eq('ticket_id', item.ticket_id)
+            .maybeSingle();
+          if (ticketError || !ticket) throw Object.assign(new Error('Saved CRM ticket is unavailable for Tracker payload repair.'), { permanent: true });
+          const routeValue = String(ticket.owner_queue || '').split('·').pop()?.trim().toUpperCase();
+          const approvedPair = parseCatalogPair(ticket.contact_reason);
+          const catalogApproved = await isTrackerApprovedPair(sb, ticket.contact_reason);
+          if (!['FMH', 'LMH'].includes(routeValue || '') || !catalogApproved || !approvedPair ||
+              approvedPair.category !== ticket.global_category || approvedPair.subcategory !== ticket.global_sub_category ||
+              ticket.tracker_push_enabled === false || ticket.global_sync_status !== 'PENDING') {
+            throw Object.assign(new Error('This exact category/subcategory is not approved for Tracker hub delivery.'), { permanent: true });
+          }
+          const { data: reporter } = await sb.from('profiles').select('email').eq('id', ticket.created_by).maybeSingle();
+          const details = String(ticket.issue_details || '').trim();
+          if (!reporter?.email || details.length < 20 || details.length > 2000 || (!ticket.consignment_id && !ticket.caller_name)) {
+            throw Object.assign(new Error('Saved CRM ticket does not meet the Tracker API required fields.'), { permanent: true });
+          }
+          payload = {
+            external_id: ticket.ticket_id,
+            reporter_email: reporter.email,
+            ...(ticket.consignment_id ? { consignment_id: ticket.consignment_id } : { merchant_name: ticket.caller_name }),
+            concern_hub: ticket.delivery_hub,
+            issue_category: ticket.global_category,
+            issue_sub_category: ticket.global_sub_category,
+            issue_details: details,
+          };
+          const { error: payloadRepairError } = await sb.from('sync_outbox').update({ payload }).eq('id', item.id);
+          if (payloadRepairError) throw new Error('Could not save canonical Tracker payload before delivery.');
         }
-        let globalIssueId: string | null = null;
-        let overflowWarning = false;
-
-        {
-          const resp = await fetch(`${env.GLOBAL_TRACKER_API_URL.replace(/\/$/, '')}/api/escalations`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(env.GLOBAL_TRACKER_API_TOKEN
-                ? { Authorization: `Bearer ${env.GLOBAL_TRACKER_API_TOKEN}` }
-                : {}),
-              'X-Idempotency-Key': item.idempotency_key,
-            },
-            body: JSON.stringify(safePayload),
-          });
-          const resJson = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
-          if (!resp.ok) {
-            throw new Error(`Global API ${resp.status}: ${JSON.stringify(resJson)}`);
-          }
-          if (typeof resJson.issue_id !== 'string' || !resJson.issue_id.trim()) {
-            throw new Error('Global Tracker API returned no issue_id; delivery is unconfirmed.');
-          }
-          globalIssueId = resJson.issue_id;
-          if (String(JSON.stringify(resJson)).includes('grid limits')) {
-            overflowWarning = true;
-          }
+        const baseUrl = env.TRACKER_BASE_URL || 'https://carrybee-escalation-tracker.vercel.app';
+        if (!env.TRACKER_MX_API_KEY) {
+          throw Object.assign(new Error('Tracker MX create API key is not configured in the Worker.'), { permanent: true });
+        }
+        const resp = await fetch(`${baseUrl.replace(/\/$/, '')}/api/mx/issues`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${env.TRACKER_MX_API_KEY}`,
+          },
+          // external_id is the contract's idempotency key. Preserve this exact
+          // payload across retries; never create a second ID for an uncertain result.
+          body: JSON.stringify(payload),
+        });
+        const resJson = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!resp.ok) {
+          const validationErrors = Array.isArray(resJson.errors)
+            ? resJson.errors.map((item: any) => `${item.field || 'field'}: ${item.message || 'invalid'}`).join('; ')
+            : '';
+          const apiMessage = validationErrors || (typeof resJson.error === 'string' ? resJson.error : `HTTP ${resp.status}`);
+          const permanent = [400, 401, 403, 413].includes(resp.status) ||
+            (resp.status === 409 && resJson.code === 'external_id_conflict');
+          throw Object.assign(new Error(`Tracker create failed: ${apiMessage}`), { permanent });
+        }
+        if (typeof resJson.issue_id !== 'string' || !resJson.issue_id.trim()) {
+          throw new Error('Tracker returned no issue_id; delivery is unconfirmed.');
         }
 
-        await sb
+        const syncedAt = new Date().toISOString();
+        const update = await sb
           .from('crm_tickets')
           .update({
-            global_issue_id: globalIssueId,
-            global_sync_status: overflowWarning ? 'OVERFLOW_WATCH' : 'PUSHED',
-            global_ops_status: 'Open',
-            global_last_synced_at: new Date().toISOString(),
+            global_issue_id: resJson.issue_id,
+            global_sync_status: 'PUSHED',
+            global_ops_status: String(resJson.ops_status || 'Pending'),
+            global_last_synced_at: syncedAt,
+            global_tracker_snapshot: resJson,
             handover_status: 'Handed Over',
-            handed_over_at: new Date().toISOString(),
+            handed_over_at: syncedAt,
           })
           .eq('ticket_id', item.ticket_id);
-
-        if (overflowWarning) {
-          await sb.from('global_overflow_watch').upsert({
-            overflow_id: `OVF-${Date.now().toString().slice(-6)}`,
-            ticket_id: item.ticket_id,
-            global_issue_id: globalIssueId,
-            zone: String((p as Record<string, unknown>).zone || 'OSD'),
-            failure_type: 'OSD_GRID_LIMIT_EXCEEDED',
-            issue_summary: `${item.ticket_id} -> ${globalIssueId}: Global sheet hit row limit; persisted in Supabase.`,
-            recovery_status: 'Queued (In Supabase)',
-          });
-        }
+        if (update.error) throw new Error(`Tracker issue saved, but CRM link update failed: ${update.error.message}`);
       } else if (item.target === 'STAKEHOLDER_SHEET' || item.target === 'FALLBACK_HUB') {
         const p = item.payload as { sheet_key?: string; row_values?: string[] };
         if (env.GOOGLE_SERVICE_ACCOUNT_JSON && Array.isArray(p.row_values)) {
@@ -530,12 +659,16 @@ async function flushOutboxQueue(env: Env, sb: SupabaseClient, filterTicketId?: s
         .eq('id', item.id);
       delivered++;
     } catch (err) {
-      const nextRetry = new Date(Date.now() + Math.pow(2, item.attempts + 1) * 60000).toISOString();
+      const permanent = Boolean((err as Error & { permanent?: boolean }).permanent);
+      const nextAttempts = permanent ? 5 : item.attempts + 1;
+      const nextRetry = permanent
+        ? new Date().toISOString()
+        : new Date(Date.now() + Math.pow(2, item.attempts + 1) * 60000).toISOString();
       await sb
         .from('sync_outbox')
         .update({
           status: 'failed',
-          attempts: item.attempts + 1,
+          attempts: nextAttempts,
           last_error: (err as Error).message,
           next_retry_at: nextRetry,
         })
@@ -595,59 +728,84 @@ async function syncMerchantKamSheet(env: Env, sb: SupabaseClient) {
 
 // Direct Global Issue Tracker Read-Through (60s cron — Workaround W-2 & W-3)
 async function pollGlobalTrackerReadThrough(env: Env, sb: SupabaseClient) {
-  if (!env.GLOBAL_SUPABASE_URL || !env.GLOBAL_SUPABASE_READONLY_KEY) return;
-  const globalSb = createClient(env.GLOBAL_SUPABASE_URL, env.GLOBAL_SUPABASE_READONLY_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  const baseUrl = env.TRACKER_BASE_URL || 'https://carrybee-escalation-tracker.vercel.app';
+  if (!env.TRACKER_CRM_READ_API_KEY) return;
 
   const { data: cursor } = await sb
     .from('sync_cursors')
-    .select('last_cursor_ts')
+    .select('last_cursor_ts,updated_at')
     .eq('sync_key', 'GLOBAL_MX_READ')
     .maybeSingle();
+  if (cursor?.updated_at && Date.now() - new Date(cursor.updated_at).getTime() < 2 * 60_000) return;
 
-  let q = globalSb
-    .from('escalations')
-    .select(
-      'issue_id, ops_status, validation, ops_category, layer1_response, layer2_response, layer3_response, final_response, cm_assigned, duplicate_of, row_version, updated_at'
-    )
-    .eq('channel', 'MX')
-    .order('updated_at', { ascending: true })
-    .limit(500);
+  let since = cursor?.last_cursor_ts ? new Date(cursor.last_cursor_ts).getTime() : Date.now() - 24 * 60 * 60_000;
+  // Small overlap prevents missing records when an update and cursor share a timestamp.
+  since = Math.max(0, since - 2 * 60_000);
+  const updatedSince = new Date(since).toISOString();
+  let pageCursor: string | null = null;
+  let processed = 0;
+  let latestUpdatedAt = cursor?.last_cursor_ts || updatedSince;
 
-  if (cursor?.last_cursor_ts) {
-    q = q.gt('updated_at', cursor.last_cursor_ts);
-  }
+  for (let page = 0; page < 5; page++) {
+    const url = new URL(`${baseUrl.replace(/\/$/, '')}/api/crm/escalations`);
+    url.searchParams.set('updated_since', updatedSince);
+    url.searchParams.set('limit', '500');
+    if (pageCursor) url.searchParams.set('cursor', pageCursor);
 
-  const { data: escalations } = await q;
-  if (!escalations || escalations.length === 0) return;
+    const response = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${env.TRACKER_CRM_READ_API_KEY}` },
+    });
+    if (!response.ok) {
+      console.error('Tracker CRM read API failed', { status: response.status });
+      await sb.from('sync_cursors').upsert({
+        sync_key: 'GLOBAL_MX_READ', last_cursor_ts: cursor?.last_cursor_ts || null,
+        last_run_status: `Read API HTTP ${response.status}`, updated_at: new Date().toISOString(),
+      });
+      return;
+    }
+    const payload = await response.json() as Record<string, unknown>;
+    const rows = (Array.isArray(payload.data) ? payload.data : Array.isArray(payload.rows) ? payload.rows : []) as Array<Record<string, unknown>>;
 
-  for (const esc of escalations) {
-    const solved = ['Solved', 'Resolved', 'Completed'].includes(String(esc.ops_status || ''));
-    await sb
-      .from('crm_tickets')
-      .update({
-        global_ops_status: esc.ops_status,
-        global_validation: esc.validation,
-        global_ops_category: esc.ops_category,
-        global_layer1_response: esc.layer1_response,
-        global_layer2_response: esc.layer2_response,
-        global_layer3_response: esc.layer3_response,
-        global_final_response: esc.final_response,
-        global_cm_assigned: esc.cm_assigned,
-        global_duplicate_of: esc.duplicate_of,
-        global_row_version: esc.row_version,
+    for (const esc of rows) {
+      const externalId = typeof esc.external_id === 'string' ? esc.external_id : '';
+      if (!externalId) continue; // Tracker re-escalations without an external_id are linked separately by reference_issue_id.
+      const updatedAt = typeof esc.updated_at === 'string' ? esc.updated_at : null;
+      if (updatedAt && updatedAt > latestUpdatedAt) latestUpdatedAt = updatedAt;
+
+      const solved = ['Resolved', 'Completed'].includes(String(esc.ops_issue_status || '')) ||
+        ['Completed', 'Not possible'].includes(String(esc.ops_status || ''));
+      const update: Record<string, unknown> = {
+        global_issue_id: esc.issue_id || null,
+        global_sync_status: 'PUSHED',
+        global_ops_status: esc.ops_status || null,
+        global_validation: esc.validation || null,
+        global_ops_category: esc.ops_category || null,
+        global_layer1_response: esc.layer1_response || null,
+        global_layer2_response: esc.layer2_response || null,
+        global_layer3_response: esc.layer3_response || null,
+        global_final_response: esc.final_response || null,
+        global_cm_assigned: esc.cm_owner_email || esc.cm_assigned || null,
+        global_duplicate_of: esc.duplicate_of || null,
+        global_row_version: esc.row_version || null,
+        global_tracker_snapshot: esc,
         global_last_synced_at: new Date().toISOString(),
         ...(solved ? { crm_status: 'Resolved - Awaiting Caller Confirm' } : {}),
-      })
-      .eq('global_issue_id', esc.issue_id);
+      };
+      const { error } = await sb.from('crm_tickets').update(update).eq('ticket_id', externalId);
+      if (!error) processed++;
+      else console.error('Tracker result could not be mirrored to CRM', { ticket_id: externalId, code: error.code });
+    }
+
+    const hasMore = payload.has_more === true;
+    const nextCursor = typeof payload.next_cursor === 'string' ? payload.next_cursor : null;
+    if (!hasMore || !nextCursor) break;
+    pageCursor = nextCursor;
   }
 
-  const lastTs = escalations[escalations.length - 1].updated_at;
   await sb.from('sync_cursors').upsert({
     sync_key: 'GLOBAL_MX_READ',
-    last_cursor_ts: lastTs,
-    last_run_status: `Synced ${escalations.length} MX tickets`,
+    last_cursor_ts: latestUpdatedAt,
+    last_run_status: `Synced ${processed} Tracker updates`,
     updated_at: new Date().toISOString(),
   });
 }

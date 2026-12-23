@@ -372,6 +372,12 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
               cmAssigned: t.global_cm_assigned || 'Auto-assigning',
               duplicateOf: t.global_duplicate_of || null,
               finalResponse: t.global_final_response || '',
+              trackerIssueStatus: t.global_tracker_snapshot?.issue_status || '',
+              trackerOpsIssueStatus: t.global_tracker_snapshot?.ops_issue_status || '',
+              trackerOpsStatus: t.global_tracker_snapshot?.ops_status || '',
+              trackerKamFeedbackStatus: t.global_tracker_snapshot?.kam_feedback_status || '',
+              trackerPriorityScale: t.global_tracker_snapshot?.priority_scale || '',
+              trackerResolutionDueAt: t.global_tracker_snapshot?.sla_resolution_due_at || '',
             }
           : null,
         prio: t.priority_scale || 'P2',
@@ -403,22 +409,22 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
         opsLayers: isTrackA
           ? [
               {
-                layer: 'Layer 1 · Central Ops',
-                by: t.global_cm_assigned || 'Central Ops (MX)',
-                at: new Date(t.created_at),
-                text: t.global_layer1_response || `Submitted as ${t.global_issue_id || 'MX'} [${t.global_category || ''} › ${t.global_sub_category || ''}].`,
+                layer: 'Layer 1 · Hub response',
+                by: t.global_layer1_response ? 'Tracker team' : 'Pending',
+                at: t.global_tracker_snapshot?.layer1_response_time ? new Date(t.global_tracker_snapshot.layer1_response_time) : null,
+                text: t.global_layer1_response || `Awaiting Tracker response${t.global_issue_id ? ` for ${t.global_issue_id}` : ''}.`,
               },
               {
-                layer: 'Layer 2 · Hub Supervisor',
-                by: t.global_layer2_response ? `${t.delivery_hub || 'Hub'} Lead` : 'Pending',
-                at: t.global_layer2_response ? new Date(t.updated_at) : null,
-                text: t.global_layer2_response || 'Awaiting hub review.',
+                layer: 'Layer 2 · Cluster Lead',
+                by: t.global_layer2_response ? 'Tracker team' : 'Pending',
+                at: t.global_tracker_snapshot?.layer2_response_time ? new Date(t.global_tracker_snapshot.layer2_response_time) : null,
+                text: t.global_layer2_response || 'Awaiting cluster lead response.',
               },
               {
-                layer: 'Layer 3 · Final Response',
-                by: t.global_final_response ? 'Global Ops QA' : 'Pending',
-                at: t.global_final_response ? new Date(t.updated_at) : null,
-                text: t.global_final_response || 'Awaiting Ops final_response.',
+                layer: 'Layer 3 · Regional Lead / Final',
+                by: t.global_layer3_response || t.global_final_response ? 'Tracker team' : 'Pending',
+                at: t.global_tracker_snapshot?.layer3_response_time ? new Date(t.global_tracker_snapshot.layer3_response_time) : null,
+                text: t.global_final_response || t.global_layer3_response || 'Awaiting Tracker final response.',
               },
             ]
           : null,
@@ -621,32 +627,24 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
     assertSaved('Save ticket timeline', eventError);
   }
 
-  if (!issue.pushBlocked && issue.trackerPushEnabled !== false && (track === 'GLOBAL_MX' || track === 'DUAL_PUSH')) {
-    const { error: outboxError } = await supabase.from('sync_outbox').upsert({
-      idempotency_key: `${issue.id}:GLOBAL_API`, ticket_id: issue.id, target: 'GLOBAL_API',
-      payload: { channel: 'MX', issue_type: issue.gIssueType || 'Regular', call_type: issue.trackerCallType || (['Issue', 'Complaint'].includes(String(issue.callType || '')) ? 'Issue' : issue.callType), category: issue.gCat, subcategory: issue.gSub, hub: issue.hub, consignment_id: issue.consignment, summary: issue.summary, merchant_phone: issue.phone }, status: 'queued',
-    }, { onConflict: 'idempotency_key', ignoreDuplicates: true });
-    assertSaved('Queue Global Tracker sync', outboxError);
-  }
-  if (issue.routeClass !== 'internal' && (track === 'STAKEHOLDER_SHEET' || track === 'DUAL_PUSH')) {
-    const { error: outboxError } = await supabase.from('sync_outbox').upsert({
-      idempotency_key: `${issue.id}:STAKEHOLDER_SHEET`, ticket_id: issue.id, target: 'STAKEHOLDER_SHEET',
-      payload: { sheet_key: mapOwnerToSheetKey(issue.owner || ''), row_values: [issue.id, new Date().toISOString(), issue.timeline?.[0]?.by || 'Agent', issue.callerType, issue.callerName, issue.phone, issue.kam, issue.consignment || '', issue.hub || '', issue.zone || '', issue.reasonCode, issue.reasonName, issue.theme, issue.prio, issue.summary] }, status: 'queued',
-    }, { onConflict: 'idempotency_key', ignoreDuplicates: true });
-    assertSaved('Queue stakeholder sheet sync', outboxError);
-  }
-
-  callWorkerApi('/api/outbox/process', { method: 'POST', body: JSON.stringify({ ticket_id: issue.id }) }).then((response) => {
-    if (!response.ok) {
-      const message = `Outbox processing request failed: HTTP ${response.status}`;
-      console.error(`[InboundIQ] ${message}`);
+  if (!issue.pushBlocked && issue.trackerPushEnabled !== false && (
+    track === 'GLOBAL_MX' || track === 'DUAL_PUSH' ||
+    (issue.routeClass !== 'internal' && track === 'STAKEHOLDER_SHEET')
+  )) {
+    // The Worker verifies ticket ownership and queues through its service-role client.
+    // Never write sync_outbox directly from this browser session: user RLS is intentionally restrictive.
+    callWorkerApi('/api/outbox/queue', { method: 'POST', body: JSON.stringify({ ticket_id: issue.id }) }).then((response) => {
+      if (!response.ok) {
+        const message = `Outbox queue request failed: HTTP ${response.status}`;
+        console.error(`[InboundIQ] ${message}`);
+        window.dispatchEvent(new CustomEvent('inboundiq:persistence-error', { detail: { operation: 'Start external sync', message } }));
+      }
+    }).catch((error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('[InboundIQ] Outbox queue request failed', error);
       window.dispatchEvent(new CustomEvent('inboundiq:persistence-error', { detail: { operation: 'Start external sync', message } }));
-    }
-  }).catch((error) => {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error('[InboundIQ] Outbox processor request failed', error);
-    window.dispatchEvent(new CustomEvent('inboundiq:persistence-error', { detail: { operation: 'Start external sync', message } }));
-  });
+    });
+  }
 }
 
 function mapOwnerToSheetKey(owner: string): string {
@@ -655,7 +653,7 @@ function mapOwnerToSheetKey(owner: string): string {
   if (owner.includes('Accounts')) return 'TEAM_ACCOUNTS';
   if (owner.includes('Activation')) return 'TEAM_ACTIVATION';
   if (owner.includes('Supply')) return 'TEAM_SUPPLY_SAFETY';
-  if (owner.includes('Issue Resolution')) return 'TEAM_ISSUE_RESOLUTION';
+  if (owner.includes('Issue Resolution') || /^IR(?:\b|\s)/i.test(owner)) return 'TEAM_ISSUE_RESOLUTION';
   return 'MASTER_FALLBACK_HUB';
 }
 

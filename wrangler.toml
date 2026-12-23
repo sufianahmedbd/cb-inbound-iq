@@ -17,6 +17,7 @@ run_worker_first = ["/api/*"]
 APP_TIMEZONE = "Asia/Dhaka"
 GLOBAL_TRACKER_CHANNEL = "MX"
 GLOBAL_TRACKER_SUPABASE_PROJECT = "kssypfibhlmoxucabhdu"
+TRACKER_BASE_URL = "https://carrybee-escalation-tracker.vercel.app"
 CRM_SUPABASE_URL = "https://cvgrryozzonwfnwpjxuf.supabase.co"
 CRM_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImN2Z3JyeW96em9ud2Zud3BqeHVmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU0NTgzOTAsImV4cCI6MjExMTAzNDM5MH0.397QtwewcThwKAJ_Kjvl-Ijo7XyqMVUyr6VVUmCO2Qo"
 
