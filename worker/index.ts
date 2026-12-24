@@ -453,7 +453,10 @@ app.post('/api/outbox/queue', async (c) => {
     .select('ticket_id,created_at,created_by,created_by_name,team_id,caller_phone_norm,caller_name,user_type,assigned_kam,merchant_or_da_id,consignment_id,delivery_hub,delivery_zone,last_parcel_status,call_type,tracker_call_type,matrix_id,gap_code,contact_reason,contact_reason_theme,theme,action_taken,issue_details,priority_scale,priority_flags,sla_due_at,crm_status,chase_count,reopened,stakeholder_status,acknowledged_by,acknowledged_at,progress_note,resolution_summary,resolved_by,resolved_at,global_issue_type,global_category,global_sub_category,tracker_push_enabled,global_sync_status,track,owner_queue,target_sheet_key,sheet_sync_status')
     .eq('ticket_id', ticketId)
     .maybeSingle();
-  if (ticketError) return c.json({ error: 'Could not load ticket for sync queueing' }, 500);
+  if (ticketError) {
+    console.error('Outbox queue ticket load failed', { ticket_id: ticketId, code: ticketError.code, message: ticketError.message });
+    return c.json({ error: 'Could not load ticket for sync queueing', code: ticketError.code, detail: ticketError.message }, 500);
+  }
   if (!ticket) return c.json({ error: 'Ticket not found' }, 404);
   if (ticket.created_by !== profile.id && profile.role !== 'Admin') {
     return c.json({ error: 'You may only queue sync for tickets you created' }, 403);
@@ -547,7 +550,7 @@ app.post('/api/outbox/queue', async (c) => {
   });
   if (queueError) {
     console.error('Trusted outbox queue insert failed', { ticket_id: ticket.ticket_id, code: queueError.code });
-    return c.json({ error: 'Could not queue external sync' }, 500);
+    return c.json({ error: 'Could not queue external sync', code: queueError.code, detail: queueError.message }, 500);
   }
   const result = await flushOutboxQueue(c.env, sb, ticket.ticket_id);
   return c.json({ queued: entries.length, ...result });

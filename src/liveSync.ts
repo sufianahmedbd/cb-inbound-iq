@@ -684,9 +684,11 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
   )) {
     // The Worker verifies ticket ownership and queues through its service-role client.
     // Never write sync_outbox directly from this browser session: user RLS is intentionally restrictive.
-    callWorkerApi('/api/outbox/queue', { method: 'POST', body: JSON.stringify({ ticket_id: issue.id }) }).then((response) => {
+    callWorkerApi('/api/outbox/queue', { method: 'POST', body: JSON.stringify({ ticket_id: issue.id }) }).then(async (response) => {
       if (!response.ok) {
-        const message = `Outbox queue request failed: HTTP ${response.status}`;
+        const detail = await response.json().catch(() => null) as { error?: string; code?: string; detail?: string } | null;
+        const suffix = detail?.code ? ` (${detail.code})` : detail?.detail ? `: ${detail.detail}` : detail?.error ? `: ${detail.error}` : '';
+        const message = `Outbox queue request failed: HTTP ${response.status}${suffix}`;
         console.error(`[InboundIQ] ${message}`);
         window.dispatchEvent(new CustomEvent('inboundiq:persistence-error', { detail: { operation: 'Start external sync', message } }));
       }
