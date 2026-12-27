@@ -1,8 +1,9 @@
 /**
  * Carrybee InboundIQ — Google Apps Script Webhook (PRD v3.2 Appendix D)
- * Install as an Installable onEdit(e) trigger on each of the 6 Track B Stakeholder Team Sheets:
+ * Install as an Installable onEdit(e) trigger on each Track B Stakeholder Team Sheet:
  *   02 Business Team (KAM), 03 Tech & Product, 04 Accounts,
- *   05 Activation, 06 Supply & Safety, 07 Issue Resolution.
+ *   05 Activation, 06 Supply & Safety, 07 Issue Resolution,
+ *   and the combined Central Sort & TNL sheet (Revamp taxonomy in Col X).
  */
 
 const CRM_WEBHOOK_URL = 'https://cb-inbound-iq.workers.dev/api/webhooks/stakeholder-sheet';
@@ -24,13 +25,13 @@ function onStakeholderEdit(e) {
   if (!issueId) return;
 
   const status = (rowValues[19] || '').trim();           // Col T
-  const rootCause = (rowValues[23] || '').trim();        // Col X (RC-01..RC-64)
+  const issueCategoryPair = (rowValues[23] || '').trim();// Col X (Issue Category › Subcategory — Revamp)
   const resolutionSummary = (rowValues[25] || '').trim();// Col Z
 
   // Client-side Hard Closure Gate warning (Server enforces too)
-  if (status === 'Resolved' && (!rootCause || resolutionSummary.length < 20)) {
+  if (status === 'Resolved' && (!issueCategoryPair || resolutionSummary.length < 20)) {
     SpreadsheetApp.getActiveSpreadsheet().toast(
-      'Hard Closure Gate: Select Confirmed Root Cause (Col X: RC-01..RC-64) and enter ≥20 chars in Col Z before marking Resolved.',
+      'Hard Closure Gate: Select Issue Category › Subcategory (Revamp) in Col X and enter ≥20 chars in Col Z before marking Resolved.',
       'Carrybee InboundIQ Validation',
       8
     );

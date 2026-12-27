@@ -440,7 +440,7 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
         slaLabel: t.sla_label || 'SLA',
         reminderAt: t.reminder_at ? new Date(t.reminder_at) : null,
         reminderNote: t.reminder_note || t.progress_note || '',
-        rcCode: t.confirmed_rc_code || '',
+        revampPair: t.global_category && t.global_sub_category ? `${t.global_category} › ${t.global_sub_category}` : '',
         accountability: t.derived_accountability || '',
         resolutionSummary: t.resolution_summary || t.global_final_response || '',
         parcelSnapshot: null,
@@ -684,9 +684,11 @@ export async function persistNewTicket(issue: Record<string, any>, profileId?: s
   )) {
     // The Worker verifies ticket ownership and queues through its service-role client.
     // Never write sync_outbox directly from this browser session: user RLS is intentionally restrictive.
-    callWorkerApi('/api/outbox/queue', { method: 'POST', body: JSON.stringify({ ticket_id: issue.id }) }).then((response) => {
+    callWorkerApi('/api/outbox/queue', { method: 'POST', body: JSON.stringify({ ticket_id: issue.id }) }).then(async (response) => {
       if (!response.ok) {
-        const message = `Outbox queue request failed: HTTP ${response.status}`;
+        const detail = await response.json().catch(() => null) as { error?: string; code?: string; detail?: string } | null;
+        const suffix = detail?.code ? ` (${detail.code})` : detail?.detail ? `: ${detail.detail}` : detail?.error ? `: ${detail.error}` : '';
+        const message = `Outbox queue request failed: HTTP ${response.status}${suffix}`;
         console.error(`[InboundIQ] ${message}`);
         window.dispatchEvent(new CustomEvent('inboundiq:persistence-error', { detail: { operation: 'Start external sync', message } }));
       }
@@ -705,6 +707,7 @@ function mapOwnerToSheetKey(owner: string): string {
   if (owner.includes('Activation')) return 'TEAM_ACTIVATION';
   if (owner.includes('Supply')) return 'TEAM_SUPPLY_SAFETY';
   if (owner.includes('Issue Resolution') || /^IR(?:\b|\s)/i.test(owner)) return 'TEAM_ISSUE_RESOLUTION';
+  if (owner.includes('Central Sort') || /\bTNL\b/i.test(owner)) return 'TEAM_CENTRAL_TNL';
   return 'MASTER_FALLBACK_HUB';
 }
 

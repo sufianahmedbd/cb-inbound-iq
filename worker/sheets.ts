@@ -111,6 +111,26 @@ export async function appendSheetRow(
   return { updatedRange: json.updates?.updatedRange };
 }
 
+export async function updateSheetValues(
+  accessToken: string,
+  spreadsheetId: string,
+  rangeA1: string,
+  values: string[][]
+): Promise<void> {
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(rangeA1)}?valueInputOption=USER_ENTERED`;
+  const resp = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ majorDimension: 'ROWS', values }),
+  });
+  if (!resp.ok) {
+    throw new Error(`Sheets update failed (${resp.status}): ${await resp.text()}`);
+  }
+}
+
 export async function readSheetRange(
   accessToken: string,
   spreadsheetId: string,

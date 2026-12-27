@@ -24,6 +24,7 @@ export interface Env {
   SHEET_TEAM_ACTIVATION_ID: string;
   SHEET_TEAM_SUPPLY_SAFETY_ID: string;
   SHEET_TEAM_ISSUE_RES_ID: string;
+  SHEET_TEAM_CENTRAL_TNL_ID: string;
   SHEET_MERCHANT_KAM_MASTER_ID: string;
   SHEET_TAXONOMY_V4_REF_ID: string;
 }
