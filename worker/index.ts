@@ -851,25 +851,60 @@ async function flushOutboxQueue(env: Env, sb: SupabaseClient, filterTicketId?: s
         if (!env.TRACKER_MX_API_KEY) {
           throw Object.assign(new Error('Tracker MX create API key is not configured in the Worker.'), { permanent: true });
         }
-        const resp = await fetch(`${baseUrl.replace(/\/$/, '')}/api/mx/issues`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${env.TRACKER_MX_API_KEY}`,
-          },
-          // external_id is the contract's idempotency key. Preserve this exact
-          // payload across retries; never create a second ID for an uncertain result.
-          body: JSON.stringify(payload),
-        });
-        const resJson = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
-        if (!resp.ok) {
-          const validationErrors = Array.isArray(resJson.errors)
-            ? resJson.errors.map((item: any) => `${item.field || 'field'}: ${item.message || 'invalid'}`).join('; ')
-            : '';
-          const apiMessage = validationErrors || (typeof resJson.error === 'string' ? resJson.error : `HTTP ${resp.status}`);
-          const permanent = [400, 401, 403, 413].includes(resp.status) ||
-            (resp.status === 409 && resJson.code === 'external_id_conflict');
-          throw Object.assign(new Error(`Tracker create failed: ${apiMessage}`), { permanent });
+        const baseClean = baseUrl.replace(/\/$/, '');
+        let resJson: Record<string, unknown> | null = null;
+        // Phase 3 reconcile: on retry (attempts>0) a previous attempt may have
+        // saved the issue but its response was lost. Ask the tracker by
+        // external_id first: 200 replays the saved summary (no duplicate),
+        // 202 means still processing (retry shortly), 404 means nothing was
+        // saved so fall through to the idempotent POST.
+        if ((item.attempts || 0) > 0) {
+          try {
+            const lookup = await fetch(
+              `${baseClean}/api/mx/issues?external_id=${encodeURIComponent(String(payload.external_id || item.ticket_id))}`,
+              { headers: { Authorization: `Bearer ${env.TRACKER_MX_API_KEY}` } }
+            );
+            const lookupJson = (await lookup.json().catch(() => ({}))) as Record<string, unknown>;
+            if (lookup.ok && typeof lookupJson.issue_id === 'string' && lookupJson.issue_id.trim()) {
+              resJson = lookupJson;
+            } else if (lookup.status === 202) {
+              throw new Error('Tracker is still processing this external_id; will retry shortly.');
+            } else if (lookup.status !== 404) {
+              console.warn('Tracker reconcile lookup inconclusive, falling back to idempotent POST', {
+                ticket_id: item.ticket_id,
+                status: lookup.status,
+              });
+            }
+          } catch (e) {
+            if (e instanceof Error && e.message.startsWith('Tracker is still processing')) throw e;
+            console.warn('Tracker reconcile lookup failed, falling back to idempotent POST', {
+              ticket_id: item.ticket_id,
+              error: String(e),
+            });
+          }
+        }
+        if (!resJson) {
+          const resp = await fetch(`${baseClean}/api/mx/issues`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${env.TRACKER_MX_API_KEY}`,
+            },
+            // external_id is the contract's idempotency key. Preserve this exact
+            // payload across retries; never create a second ID for an uncertain result.
+            body: JSON.stringify(payload),
+          });
+          const postJson = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+          if (!resp.ok) {
+            const validationErrors = Array.isArray(postJson.errors)
+              ? postJson.errors.map((item: any) => `${item.field || 'field'}: ${item.message || 'invalid'}`).join('; ')
+              : '';
+            const apiMessage = validationErrors || (typeof postJson.error === 'string' ? postJson.error : `HTTP ${resp.status}`);
+            const permanent = [400, 401, 403, 413].includes(resp.status) ||
+              (resp.status === 409 && postJson.code === 'external_id_conflict');
+            throw Object.assign(new Error(`Tracker create failed: ${apiMessage}`), { permanent });
+          }
+          resJson = postJson;
         }
         if (typeof resJson.issue_id !== 'string' || !resJson.issue_id.trim()) {
           throw new Error('Tracker returned no issue_id; delivery is unconfirmed.');
