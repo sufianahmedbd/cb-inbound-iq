@@ -896,6 +896,181 @@ async function pollGlobalTrackerReadThrough(env: Env, sb: SupabaseClient) {
   });
 }
 
+// Stakeholder Sheet Poll Sync (pull-based).
+// Apps Script cannot fetch *.workers.dev (UrlFetchApp DNS error), so instead of
+// the Appendix D push webhook the Worker polls each team sheet's Issues tab
+// every minute and applies Col T/U/W/X/Z/AA changes to crm_tickets, mirroring
+// the webhook handler above. A per-ticket signature in
+// stakeholder_sheet_poll_state ensures unchanged rows are skipped.
+const STAKEHOLDER_POLL_SHEETS = [
+  { key: 'TEAM_BUSINESS_KAM', label: 'Business Sheet' },
+  { key: 'TEAM_TECH_PRODUCT', label: 'Tech & Product Sheet' },
+  { key: 'TEAM_ACCOUNTS', label: 'Accounts Sheet' },
+  { key: 'TEAM_ACTIVATION', label: 'Activation Sheet' },
+  { key: 'TEAM_SUPPLY_SAFETY', label: 'Supply & Safety Sheet' },
+  { key: 'TEAM_ISSUE_RESOLUTION', label: 'Issue Resolution Sheet' },
+  { key: 'TEAM_CENTRAL_TNL', label: 'Central Sheet' },
+];
+
+function parseSheetBdtDateTime(value: string): string | null {
+  const v = (value || '').trim();
+  if (!v) return null;
+  const m = v.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (m) {
+    const [, y, mo, d, h, mi, s] = m;
+    return new Date(
+      Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h) - 6, Number(mi), Number(s || 0))
+    ).toISOString();
+  }
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
+}
+
+async function pollStakeholderSheets(env: Env, sb: SupabaseClient) {
+  if (!env.GOOGLE_SERVICE_ACCOUNT_JSON) return;
+  let token: string;
+  try {
+    token = await getGoogleAccessToken(env.GOOGLE_SERVICE_ACCOUNT_JSON);
+  } catch (e) {
+    console.error('Sheet poll: Google token failed', e);
+    return;
+  }
+  for (const sheet of STAKEHOLDER_POLL_SHEETS) {
+    try {
+      const spreadsheetId = getTargetSheetId(env, sheet.key);
+      const rows = await readSheetRange(token, spreadsheetId, 'Issues!A2:AC2000');
+      const rowByTicket = new Map<string, { rowNumber: number; vals: string[] }>();
+      rows.forEach((vals, idx) => {
+        const id = String(vals[0] || '').trim();
+        if (id.startsWith('INB-')) rowByTicket.set(id, { rowNumber: idx + 2, vals });
+      });
+      if (rowByTicket.size === 0) continue;
+      const ids = [...rowByTicket.keys()];
+      for (let i = 0; i < ids.length; i += 200) {
+        const chunk = ids.slice(i, i + 200);
+        const { data: tickets, error: ticketErr } = await sb
+          .from('crm_tickets')
+          .select('ticket_id,target_sheet_key,target_sheet_row,stakeholder_status,acknowledged_by,progress_note,resolution_summary,global_category,global_sub_category')
+          .in('ticket_id', chunk)
+          .eq('target_sheet_key', sheet.key);
+        if (ticketErr) {
+          console.error('Sheet poll ticket load failed', sheet.key, ticketErr.message);
+          continue;
+        }
+        if (!tickets?.length) continue;
+        const ticketIds = tickets.map((t) => t.ticket_id as string);
+        const { data: states } = await sb
+          .from('stakeholder_sheet_poll_state')
+          .select('ticket_id,sig')
+          .in('ticket_id', ticketIds);
+        const sigByTicket = new Map<string, string>(
+          (states || []).map((s) => [s.ticket_id as string, String(s.sig || '')])
+        );
+        for (const ticket of tickets) {
+          const entry = rowByTicket.get(ticket.ticket_id as string);
+          if (!entry) continue;
+          const vals = entry.vals;
+          const colT = String(vals[19] || '').trim();
+          const colU = String(vals[20] || '').trim();
+          const colV = String(vals[21] || '').trim();
+          const colW = String(vals[22] || '').trim();
+          const colX = String(vals[23] || '').trim();
+          const colY = String(vals[24] || '').trim();
+          const colZ = String(vals[25] || '').trim();
+          const colAA = String(vals[26] || '').trim();
+          const colAB = String(vals[27] || '').trim();
+          const sig = [colT, colU, colW, colX, colZ, colAA].join('\u001f');
+          if (sigByTicket.get(ticket.ticket_id as string) === sig) continue;
+          const nowIso = new Date().toISOString();
+          const taxonomyPair = parseCatalogPair(colX);
+          const catalogPair = taxonomyPair ? await getActiveCatalogPair(sb, taxonomyPair) : null;
+          const hasRevampPair = Boolean(taxonomyPair && catalogPair);
+          if (colT === 'Resolved' && (!hasRevampPair || colZ.length < 20)) {
+            await sb
+              .from('crm_tickets')
+              .update({
+                sheet_sync_status: 'VALIDATION_REJECTED',
+                progress_note: colW || null,
+                target_sheet_row: entry.rowNumber,
+                updated_at: nowIso,
+              })
+              .eq('ticket_id', ticket.ticket_id);
+            await sb.from('crm_ticket_events').insert({
+              ticket_id: ticket.ticket_id,
+              event_type: 'VALIDATION_REJECTED',
+              actor: `${sheet.label} (poll)`,
+              note: 'Rejected Resolved status: Revamp Issue Category › Subcategory and ≥20-char Resolution Summary required.',
+              payload: { sig, row_number: entry.rowNumber, source: 'sheet_poll' },
+            });
+          } else {
+            const updates: Record<string, unknown> = {
+              stakeholder_status: colT || 'Pending',
+              sheet_sync_status: 'SYNCED',
+              target_sheet_row: entry.rowNumber,
+              updated_at: nowIso,
+            };
+            if (['Acknowledged', 'In Progress', 'Resolved'].includes(colT)) updates.handover_status = 'Accepted';
+            if (colT === 'Resolved') updates.crm_status = 'Resolved - Awaiting Caller Confirm';
+            else if (colT === 'In Progress') updates.crm_status = 'In Progress';
+            else if (colT === 'Acknowledged') updates.crm_status = 'Acknowledged';
+            if (colU) {
+              updates.acknowledged_by = colU;
+              updates.acknowledged_at = parseSheetBdtDateTime(colV) || nowIso;
+            }
+            if (colW) updates.progress_note = colW;
+            if (taxonomyPair && catalogPair) {
+              updates.global_category = taxonomyPair.category;
+              updates.global_sub_category = taxonomyPair.subcategory;
+              updates.confirmed_rc_code = null;
+              const accountableEnd = String(catalogPair.accountable_end || '').trim() || colY;
+              if (accountableEnd) updates.derived_accountability = accountableEnd;
+            }
+            if (colZ) updates.resolution_summary = colZ;
+            if (colT === 'Resolved') {
+              updates.resolved_by = colAA || sheet.label;
+              updates.resolved_at = parseSheetBdtDateTime(colAB) || nowIso;
+            }
+            const changed =
+              String(ticket.stakeholder_status || 'Pending') !== (colT || 'Pending') ||
+              (!!colU && colU !== String(ticket.acknowledged_by || '')) ||
+              (!!colW && colW !== String(ticket.progress_note || '')) ||
+              (!!colZ && colZ !== String(ticket.resolution_summary || '')) ||
+              (hasRevampPair &&
+                taxonomyPair !== null &&
+                (taxonomyPair.category !== ticket.global_category ||
+                  taxonomyPair.subcategory !== ticket.global_sub_category));
+            const { error: updErr } = await sb
+              .from('crm_tickets')
+              .update(updates)
+              .eq('ticket_id', ticket.ticket_id);
+            if (updErr) {
+              console.error('Sheet poll update failed', ticket.ticket_id, updErr.message);
+              continue;
+            }
+            if (changed) {
+              await sb.from('crm_ticket_events').insert({
+                ticket_id: ticket.ticket_id,
+                event_type: 'STAKEHOLDER_SHEET_SYNC',
+                actor: `${sheet.label} (poll)`,
+                note: `Sheet updated -> Col T: ${colT}${taxonomyPair ? ` · ${taxonomyPair.category} › ${taxonomyPair.subcategory}` : ''}`,
+                payload: { sig, row_number: entry.rowNumber, source: 'sheet_poll' },
+              });
+            }
+          }
+          await sb.from('stakeholder_sheet_poll_state').upsert({
+            ticket_id: ticket.ticket_id,
+            sig,
+            row_number: entry.rowNumber,
+            updated_at: nowIso,
+          });
+        }
+      }
+    } catch (e) {
+      console.error('Sheet poll failed for', sheet.key, e);
+    }
+  }
+}
+
 // Static SPA fallback for Cloudflare Workers Assets
 app.all('*', async (c) => {
   if (c.env.ASSETS) {
@@ -913,6 +1088,7 @@ export default {
         await flushOutboxQueue(env, sb);
         if (event.cron === '* * * * *') {
           await pollGlobalTrackerReadThrough(env, sb);
+          await pollStakeholderSheets(env, sb);
         } else if (event.cron === '*/2 * * * *') {
           // SLA Breach Watchdog
           await sb
