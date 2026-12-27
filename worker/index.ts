@@ -481,6 +481,9 @@ app.post('/api/outbox/queue', async (c) => {
     if (!consignmentId && !merchantName) {
       return c.json({ error: 'Tracker requires a consignment ID or merchant name.' }, 422);
     }
+    if (consignmentId && !/^[A-Za-z0-9-]{6,30}$/.test(consignmentId)) {
+      return c.json({ error: 'Consignment ID must be 6–30 letters, digits or dashes (no spaces or underscores) for Tracker sync.' }, 422);
+    }
     if (!profile.email) return c.json({ error: 'The raising agent profile has no email address.' }, 422);
 
     entries.push({
@@ -810,6 +813,9 @@ async function pollGlobalTrackerReadThrough(env: Env, sb: SupabaseClient) {
     const url = new URL(`${baseUrl.replace(/\/$/, '')}/api/crm/escalations`);
     url.searchParams.set('updated_since', updatedSince);
     url.searchParams.set('limit', '500');
+    // MX channel only: the tracker returns KAM + MX issues by default, and KAM
+    // rows (incl. their re-escalations) are outside CRM sync scope.
+    url.searchParams.set('channel', 'MX');
     if (pageCursor) url.searchParams.set('cursor', pageCursor);
 
     const response = await fetch(url.toString(), {
@@ -846,14 +852,17 @@ async function pollGlobalTrackerReadThrough(env: Env, sb: SupabaseClient) {
       }
       if (!crmTicketId) {
         if (referenceIssueId) {
-          updateFailures++;
+          // Tracker-native re-escalation whose original issue is not CRM-linked:
+          // outside sync scope. Warn only — counting it as a failure froze the
+          // read cursor on the same window indefinitely.
           console.warn('Tracker re-escalation has no linked CRM ticket yet', { reference_issue_id: referenceIssueId });
         }
         continue; // unrelated Tracker rows without CRM linkage are outside the sync scope.
       }
 
+      const opsStatus = String(esc.ops_status || '').toLowerCase();
       const solved = String(esc.ops_issue_status || '').toLowerCase() === 'resolved' ||
-        String(esc.ops_status || '').toLowerCase() === 'completed';
+        opsStatus === 'completed' || opsStatus === 'solved' || opsStatus === 'resolved';
       const update: Record<string, unknown> = {
         ...(isReescalation ? {} : { global_issue_id: esc.issue_id || null }),
         global_sync_status: 'PUSHED',
@@ -864,7 +873,7 @@ async function pollGlobalTrackerReadThrough(env: Env, sb: SupabaseClient) {
         global_layer2_response: esc.layer2_response || null,
         global_layer3_response: esc.layer3_response || null,
         global_final_response: esc.final_response || null,
-        global_cm_assigned: esc.cm_owner_email || esc.cm_assigned || null,
+        global_cm_assigned: esc.cm_owner_email || null,
         global_duplicate_of: esc.duplicate_of || null,
         global_row_version: esc.row_version || null,
         global_tracker_snapshot: isReescalation ? { ...esc, linked_reescalation: true, primary_issue_id: referenceIssueId } : esc,
