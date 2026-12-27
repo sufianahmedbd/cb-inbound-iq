@@ -1,6 +1,6 @@
 // @ts-nocheck
 import './styles.css';
-import { supabase } from './supabaseClient';
+import { supabase, callWorkerApi } from './supabaseClient';
 import { getTrackerApprovedPair } from './trackerAllowlist';
 import {
   ROLE_TO_UI,
@@ -183,7 +183,8 @@ import {
         { id: 'admin_kam', icon: 'users', label: 'Merchant KAM Master (5-Col)' },
         { id: 'admin_sheets', icon: 'table', label: '8-Sheet Registry & Overflow' },
         { id: 'admin_rules', icon: 'compass', label: 'Taxonomy v4 & Role Access' },
-        { id: 'admin_taxonomy', icon: 'tag', label: 'Issue Category Catalog' }
+        { id: 'admin_taxonomy', icon: 'tag', label: 'Issue Category Catalog' },
+        { id: 'admin_sync', icon: 'alert', label: 'Sync Failures & Tracker Ref' }
       ]
     }
   };
@@ -1252,6 +1253,7 @@ import {
       else if (STATE.tab === 'admin_sheets') renderAdminSheets();
       else if (STATE.tab === 'admin_rules') renderAdminRules();
       else if (STATE.tab === 'admin_taxonomy') renderAdminTaxonomy();
+      else if (STATE.tab === 'admin_sync') renderAdminSync();
     } catch (error) {
       console.error('InboundIQ view render failed', error);
       const message = error instanceof Error ? error.message : String(error);
@@ -4489,6 +4491,115 @@ import {
       showToast(`Simulated OSD row ${row} overflow — ${gid} safely persisted in Supabase!`);
       renderAdminSheets();
     });
+  }
+
+  async function renderAdminSync() {
+    if (CURRENT_USER?.role !== 'admin') { showToast('Admin access required.'); STATE.tab = 'desk'; render(); return; }
+    const appEl = document.getElementById('app');
+    const fmtDt = (v) => {
+      if (!v) return '—';
+      const d = new Date(v);
+      return Number.isNaN(d.getTime()) ? esc(v) : `${d.toLocaleDateString('en-GB')} ${fmtTimeAMPM(d)}`;
+    };
+    appEl.innerHTML = `
+      <div class="view-head">
+        <div>
+          <h1>Admin · Sync Failures &amp; Tracker Reference</h1>
+          <p>Failed outbox deliveries (Tracker GLOBAL_API + stakeholder sheets) with one-click requeue, read-poll cursor health, and Hub Master / category-pair cache freshness used for pre-queue validation.</p>
+        </div>
+        <button class="btn" id="syncRefreshBtn">${ic('refresh', 'sm')} Reload</button>
+      </div>
+      <section class="dc s12"><p class="muted">Loading sync health…</p></section>`;
+    const reload = () => renderAdminSync();
+    document.getElementById('syncRefreshBtn')?.addEventListener('click', reload);
+    try {
+      const resp = await callWorkerApi('/api/admin/sync-failures');
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      const failures = Array.isArray(data.failures) ? data.failures : [];
+      const cursor = data.cursor || {};
+      const reference = data.reference || null;
+      appEl.innerHTML = `
+      <div class="view-head">
+        <div>
+          <h1>Admin · Sync Failures &amp; Tracker Reference</h1>
+          <p>Failed outbox deliveries (Tracker GLOBAL_API + stakeholder sheets) with one-click requeue, read-poll cursor health, and Hub Master / category-pair cache freshness used for pre-queue validation.</p>
+        </div>
+        <button class="btn" id="syncRefreshBtn">${ic('refresh', 'sm')} Reload</button>
+      </div>
+      <div class="dash-grid">
+        <section class="dc s7">
+          <h2>${ic('alert')} Failed Sync Rows (${failures.length})</h2>
+          <div class="subt">Permanent or exhausted retries. Requeue resets the row — the per-minute cron delivers it.</div>
+          <div class="tbl-wrap">
+            ${failures.length ? `<table class="clean">
+              <thead><tr><th>Ticket</th><th>Target</th><th>Attempts</th><th>Last Error</th><th>Next Retry</th><th>Action</th></tr></thead>
+              <tbody>
+                ${failures.map(f => `<tr>
+                  <td><b class="mono">${esc(f.ticket_id)}</b>${f.ticket ? `<div class="muted" style="font-size:11.5px">${esc(f.ticket.owner_queue || '')} · CRM: ${esc(f.ticket.crm_status || '—')} · Global: ${esc(f.ticket.global_sync_status || '—')} · Sheet: ${esc(f.ticket.sheet_sync_status || '—')}${f.ticket.global_issue_id ? ` · ${esc(f.ticket.global_issue_id)}` : ''}</div>` : ''}</td>
+                  <td>${esc(f.target)}</td>
+                  <td>${esc(f.attempts)}</td>
+                  <td class="muted" style="max-width:340px;overflow-wrap:anywhere">${esc(f.last_error || '—')}</td>
+                  <td class="muted">${fmtDt(f.next_retry_at)}</td>
+                  <td><button type="button" class="btn xs pri" data-requeue="${esc(f.id)}">Requeue</button></td>
+                </tr>`).join('')}
+              </tbody>
+            </table>` : `<p class="pill good">${ic('check', 'sm')} No failed sync rows — everything is delivering.</p>`}
+          </div>
+        </section>
+        <section class="dc s5">
+          <h2>Tracker Read Poll (GLOBAL_MX_READ)</h2>
+          <div class="subt">Cursor advances only when a run has zero mirror failures.</div>
+          <div class="tbl-wrap">
+            <table class="clean"><tbody>
+              <tr><td><b>Last run status</b></td><td>${esc(cursor.last_run_status || '—')}</td></tr>
+              <tr><td><b>Cursor timestamp</b></td><td class="muted">${fmtDt(cursor.last_cursor_ts)}</td></tr>
+              <tr><td><b>Last run at</b></td><td class="muted">${fmtDt(cursor.updated_at)}</td></tr>
+            </tbody></table>
+          </div>
+          <h2 style="margin-top:18px">Tracker Reference Cache</h2>
+          <div class="subt">Hub Master + active requester pairs, refreshed hourly by the Worker. Used to validate hub/pair before queueing Tracker pushes.</div>
+          <div class="tbl-wrap">
+            <table class="clean"><tbody>
+              <tr><td><b>Fetched at</b></td><td class="muted">${reference ? fmtDt(reference.fetched_at) : 'Not fetched yet'}</td></tr>
+              <tr><td><b>Hubs</b></td><td>${reference ? esc(reference.hubs_count) : '—'}</td></tr>
+              <tr><td><b>Category pairs</b></td><td>${reference ? esc(reference.pairs_count) : '—'}</td></tr>
+              <tr><td><b>Tracker generated at</b></td><td class="muted">${reference ? fmtDt(reference.generated_at) : '—'}</td></tr>
+            </tbody></table>
+          </div>
+          <p style="margin-top:10px"><button type="button" class="btn warn-btn" id="refRefreshBtn">${ic('refresh', 'sm')} Refresh Reference Now</button></p>
+        </section>
+      </div>`;
+      document.getElementById('syncRefreshBtn')?.addEventListener('click', reload);
+      document.getElementById('refRefreshBtn')?.addEventListener('click', async () => {
+        try {
+          const r = await callWorkerApi('/api/admin/tracker-reference/refresh', { method: 'POST', body: JSON.stringify({}) });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+          showToast(`Tracker reference refreshed: ${j.hubs ?? '?'} hubs, ${j.pairs ?? '?'} pairs.`);
+        } catch (e) { showToast(`Reference refresh failed: ${e?.message || e}`); }
+        reload();
+      });
+      appEl.querySelectorAll('[data-requeue]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const id = btn.getAttribute('data-requeue');
+          btn.disabled = true;
+          try {
+            const r = await callWorkerApi(`/api/admin/sync-failures/${encodeURIComponent(id)}/requeue`, { method: 'POST', body: JSON.stringify({}) });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+            showToast(`Requeued ${j.ticket_id || ''} (${j.target || ''}) — cron will deliver within a minute.`);
+          } catch (e) { showToast(`Requeue failed: ${e?.message || e}`); }
+          reload();
+        });
+      });
+    } catch (e) {
+      appEl.innerHTML = `
+      <div class="view-head"><div><h1>Admin · Sync Failures &amp; Tracker Reference</h1></div>
+      <button class="btn" id="syncRefreshBtn">${ic('refresh', 'sm')} Retry</button></div>
+      <section class="dc s12" role="alert"><h2>Could not load sync health</h2><p class="muted">${esc(e?.message || e)}</p></section>`;
+      document.getElementById('syncRefreshBtn')?.addEventListener('click', reload);
+    }
   }
 
   function renderAdminTaxonomy() {
