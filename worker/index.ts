@@ -479,6 +479,31 @@ app.post('/api/admin/tracker-reference/refresh', async (c) => {
   }
 });
 
+// Tracker detail proxy (Phase 2): single-escalation read incl. history and
+// follow-ups from GET /api/crm/escalations/{id} on the Global Tracker. Any
+// authenticated CRM profile may view; the read key stays server-side.
+app.get('/api/tracker/escalations/:issueId', async (c) => {
+  const issueId = String(c.req.param('issueId') || '').trim();
+  if (!/^[A-Za-z0-9-]{1,40}$/.test(issueId)) return c.json({ error: 'Invalid issue_id' }, 400);
+  if (!c.env.TRACKER_CRM_READ_API_KEY) {
+    return c.json({ error: 'Tracker read is not configured in the Worker.' }, 503);
+  }
+  const baseUrl = c.env.TRACKER_BASE_URL || 'https://carrybee-escalation-tracker.vercel.app';
+  let resp: Response;
+  try {
+    resp = await fetch(`${baseUrl.replace(/\/$/, '')}/api/crm/escalations/${encodeURIComponent(issueId)}`, {
+      headers: { Authorization: `Bearer ${c.env.TRACKER_CRM_READ_API_KEY}` },
+    });
+  } catch (e) {
+    return c.json({ error: `Tracker unreachable: ${e instanceof Error ? e.message : String(e)}` }, 502);
+  }
+  const body: unknown = await resp.json().catch(() => ({}));
+  return new Response(JSON.stringify(body), {
+    status: resp.status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+});
+
 // Per-user menu allowlist. This controls visible navigation only; data authorization remains role/RLS enforced.
 const ROLE_MENU_TABS: Record<string, string[]> = {
   Agent: ['desk', 'followups', 'calllogs', 'stream'],

@@ -3003,6 +3003,14 @@ import {
           </div>
         ` : ''}
 
+        ${t.globalId ? `
+          <div class="sim-box">
+            <div class="eyebrow" style="margin-bottom:7px;color:var(--accent)">${ic('globe', 'sm')} Tracker Detail · ${esc(t.globalId)} (live from Global Tracker)</div>
+            <div id="trackerDetailBody"><span class="muted" style="font-size:12px">History, follow-ups, layer responses and SLA breached/due status from the Issue Escalation Tracker.</span></div>
+            <button class="btn sm" id="loadTrackerDetailBtn" style="margin-top:8px">${ic('refresh', 'sm')} Load Tracker History</button>
+          </div>
+        ` : ''}
+
         ${t.track === 'B' && t.status !== 'Closed' ? `
           <div class="sim-box">
             <div class="eyebrow" style="margin-bottom:7px;color:var(--accent)">${ic('flask', 'sm')} Simulate Stakeholder Sheet Edit (${esc(t.owner)} · Revamp Hard Gate)</div>
@@ -3051,6 +3059,42 @@ import {
   function bindDetailEvents(t) {
     const vGlob = document.getElementById('viewSubmittedGlobalBtn');
     if (vGlob) vGlob.addEventListener('click', () => openGlobalPreview('ticket', t));
+
+    const tdBtn = document.getElementById('loadTrackerDetailBtn');
+    if (tdBtn && t.globalId) tdBtn.addEventListener('click', async () => {
+      const body = document.getElementById('trackerDetailBody');
+      tdBtn.disabled = true;
+      tdBtn.textContent = 'Loading…';
+      try {
+        const resp = await callWorkerApi(`/api/tracker/escalations/${encodeURIComponent(t.globalId)}`);
+        const j = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(j.error || `HTTP ${resp.status}`);
+        const d = j.data || {};
+        const fmtD = (v) => { if (!v) return '—'; const dt = new Date(v); return Number.isNaN(dt.getTime()) ? String(v) : fmtStamp(dt); };
+        const layers = [['Layer 1', d.layer1_response, d.layer1_response_time], ['Layer 2', d.layer2_response, d.layer2_response_time], ['Layer 3', d.layer3_response, d.layer3_response_time], ['Final Response', d.final_response, d.completed_at]].filter(([, txt]) => txt);
+        const history = Array.isArray(j.history) ? j.history : [];
+        const followups = Array.isArray(j.followups) ? j.followups : [];
+        body.innerHTML = `
+          <div class="ops-meta-bar">
+            <span>Issue: <b>${esc(d.issue_status || '—')}</b></span> ·
+            <span>Ops Issue: <b>${esc(d.ops_issue_status || '—')}</b></span> ·
+            <span>Ops: <b>${esc(d.ops_status || '—')}</b></span> ·
+            <span>Validation: <b>${esc(d.validation || '—')}</b></span> ·
+            <span>Ops Category: <b>${esc(d.ops_category || '—')}</b></span> ·
+            <span>CM Owner: <b>${esc(d.cm_owner_email || '—')}</b></span> ·
+            <span>SLA due: <b>${esc(fmtD(d.sla_resolution_due_at))}</b>${d.sla_resolution_breached ? ' · <span class="pill bad">SLA breached</span>' : ''}</span>
+          </div>
+          ${layers.length ? `<div class="ops-layers">${layers.map(([label, txt, at]) => `<div class="ops-layer"><div class="ops-layer-h"><b>${esc(label)}</b><span>${esc(fmtD(at))}</span></div><div>${esc(txt)}</div></div>`).join('')}</div>` : ''}
+          ${followups.length ? `<div class="muted" style="font-size:12px;margin-top:8px">Follow-ups: ${followups.map(f => `${esc(f.kind)} L${esc(f.level)} done ${esc(fmtD(f.done_at))}`).join(' · ')}</div>` : ''}
+          ${history.length ? `<div class="sub-sec" style="margin-top:10px"><div class="eyebrow">Tracker History (${history.length})</div><div class="timeline">${history.slice().reverse().map(h => `<div class="tl-item"><span class="tl-dot"></span><div><div class="tl-meta"><b>${esc(h.field || 'update')}</b><span>· ${esc(fmtD(h.at))} · via ${esc(h.source || '—')}</span></div><div class="tl-text">${esc(h.old_value ?? '—')} → ${esc(h.new_value ?? '—')}</div></div></div>`).join('')}</div></div>` : ''}`;
+        tdBtn.textContent = 'Reload Tracker History';
+      } catch (e) {
+        if (body) body.innerHTML = `<span style="color:var(--bad);font-size:12px">Could not load tracker detail: ${esc(e?.message || e)}</span>`;
+        tdBtn.textContent = 'Retry Tracker History';
+      } finally {
+        tdBtn.disabled = false;
+      }
+    });
 
     const escIr = document.getElementById('supEscalateIRBtn');
     if (escIr) escIr.addEventListener('click', () => {
