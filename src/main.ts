@@ -3693,15 +3693,15 @@ import {
     return `
       <div class="kpi-card">
         <div class="k-top">
-          <div class="kl">${esc(k.label)}</div>
+          <div class="kl">${esc(plainText(k.label))}</div>
           <span class="ctrl-tag c${k.ctrl}">${CTRL_LABELS[k.ctrl]}</span>
         </div>
         <div class="kv" ${k.color ? `style="color:${k.color}"` : ''}>${esc(k.val)}</div>
-        <div class="kd"><span class="dl ${dirCls}">${esc(k.delta)}</span>${k.sub ? `<span class="muted">${esc(k.sub)}</span>` : ''}</div>
+        <div class="kd"><span class="dl ${dirCls}">${esc(k.delta)}</span>${k.sub ? `<span class="muted">${esc(plainText(k.sub))}</span>` : ''}</div>
         ${k.spark ? sparkSVG(k.spark, k.sparkColor || 'var(--accent)') : ''}
         <details class="kpi-def" ${STATE.mgmtDefsOpen ? 'open' : ''}>
           <summary>${ic('compass', 'sm')} Definition</summary>
-          <div class="def-body"><b>Formula:</b> ${esc(k.formula)}<br><b>Source:</b> <span class="mono">${esc(k.source)}</span></div>
+          <div class="def-body"><b>Formula:</b> ${esc(plainText(k.formula))}${isAdminView() ? `<br><b>Source:</b> <span class="mono">${esc(k.source)}</span>` : ''}</div>
         </details>
       </div>
     `;
