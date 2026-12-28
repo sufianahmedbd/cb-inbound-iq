@@ -257,7 +257,7 @@ app.post('/api/webhooks/stakeholder-sheet', async (c) => {
       ticket_id: body.issue_id,
       event_type: 'VALIDATION_REJECTED',
       actor: body.edited_by || body.source_team_sheet,
-      note: 'Rejected Resolved status: Revamp Issue Category › Subcategory and ≥20-char Resolution Summary required.',
+      note: 'Resolved needs an issue category › subcategory and a resolution note of 20+ characters.',
     });
 
     return c.json({ ok: false, reason: 'HARD_CLOSURE_GATE_FAILED' }, 200);
@@ -308,7 +308,7 @@ app.post('/api/webhooks/stakeholder-sheet', async (c) => {
     ticket_id: body.issue_id,
     event_type: 'STAKEHOLDER_SHEET_SYNC',
     actor: body.edited_by || body.source_team_sheet,
-    note: `Sheet updated -> Col T: ${colT}${taxonomyPair ? ` · ${taxonomyPair.category} › ${taxonomyPair.subcategory}` : ''}`,
+    note: `Status updated to ${colT}${taxonomyPair ? ` · ${taxonomyPair.category} › ${taxonomyPair.subcategory}` : ''}`,
   });
 
   return c.json({ ok: true, issue_id: body.issue_id, crm_status: crmStatus });
@@ -1250,8 +1250,8 @@ async function pollStakeholderSheets(env: Env, sb: SupabaseClient) {
             await sb.from('crm_ticket_events').insert({
               ticket_id: ticket.ticket_id,
               event_type: 'VALIDATION_REJECTED',
-              actor: `${sheet.label} (poll)`,
-              note: 'Rejected Resolved status: Revamp Issue Category › Subcategory and ≥20-char Resolution Summary required.',
+              actor: `${sheet.label}`,
+              note: 'Resolved needs an issue category › subcategory and a resolution note of 20+ characters.',
               payload: { sig, row_number: entry.rowNumber, source: 'sheet_poll' },
             });
           } else {
@@ -1303,8 +1303,8 @@ async function pollStakeholderSheets(env: Env, sb: SupabaseClient) {
               await sb.from('crm_ticket_events').insert({
                 ticket_id: ticket.ticket_id,
                 event_type: 'STAKEHOLDER_SHEET_SYNC',
-                actor: `${sheet.label} (poll)`,
-                note: `Sheet updated -> Col T: ${colT}${taxonomyPair ? ` · ${taxonomyPair.category} › ${taxonomyPair.subcategory}` : ''}`,
+                actor: `${sheet.label}`,
+                note: `Status updated to ${colT}${taxonomyPair ? ` · ${taxonomyPair.category} › ${taxonomyPair.subcategory}` : ''}`,
                 payload: { sig, row_number: entry.rowNumber, source: 'sheet_poll' },
               });
             }
