@@ -8,6 +8,7 @@ import {
   fetchWorkspaceBundle,
   persistCallLog,
   persistCallbackClaim,
+  persistCallbackSnooze,
   persistNewTicket,
   persistTicketUpdate,
   persistKamMerchant,
@@ -727,6 +728,7 @@ import {
   /* ========================================================================
      APP STATE
      ======================================================================== */
+  const MY_DEFAULTS_KEY = 'carrybee_inboundiq_my_defaults_v1';
   const STATE = {
     role: 'agent',
     tab: 'desk',
@@ -747,13 +749,14 @@ import {
   };
 
   function newCallDraft() {
+    const md = loadMyDefaults() || {};
     return {
-      direction: 'Incoming',
-      outcome: 'connected',
+      direction: md.direction || 'Incoming',
+      outcome: md.outcome || 'connected',
       phone: '',
       startedAt: null,
       secs: 0,
-      callerType: '',
+      callerType: md.callerType || '',
       unverifiedType: false, // E-02
       callType: '',
       reasonId: '',
@@ -770,11 +773,11 @@ import {
       parcel: null,
       parcelLoading: false,
       note: '',
-      sentiment: 'Neutral',
+      sentiment: md.sentiment || 'Neutral',
       threatChurn: false, // E-12
       daId: '', // E-10 (M#42)
       disputedAmount: '', // E-10 (M#42)
-      prio: 'P2',
+      prio: md.prio || 'P2',
       prioEdited: false,
       robberyDualPush: true, // E-09
       merchant: null,
@@ -785,8 +788,8 @@ import {
       autoQueueDropCb: true,
       linkedCallbackId: null,
       // Editable Track A Global Tracker Payload (with 1-to-1 / 1-to-many Sub-Category + E-14 Override)
-      trkHub: '',
-      trkZone: '',
+      trkHub: md.trkHub || '',
+      trkZone: md.trkZone || '',
       trkGCat: '',
       trkGSub: '',
       trkEdited: { hub: false, zone: false },
@@ -871,6 +874,20 @@ import {
     showToast._t = setTimeout(() => { el.hidden = true; }, 3600);
   }
 
+  async function copyTextToClipboard(text, label) {
+    const msg = `${label || 'Text'} copied`;
+    try { await navigator.clipboard.writeText(String(text)); showToast(msg); }
+    catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = String(text); document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); showToast(msg); } catch (_) { showToast(String(text)); }
+      ta.remove();
+    }
+  }
+  function copyBtn(text, label) {
+    return `<button type="button" class="btn xs soft copy-btn" data-copy="${esc(text)}" data-copy-label="${esc(label || 'Text')}" title="Copy ${esc(label || 'text')}">⧉</button>`;
+  }
+
   window.addEventListener('inboundiq:persistence-error', event => {
     const detail = event.detail || {};
     showToast(`${detail.operation || 'Save'} failed: ${detail.message || 'database error'}`);
@@ -899,12 +916,53 @@ import {
         theme: c.theme, actionTaken: c.actionTaken,
         sentiment: c.sentiment, note: c.note, consignment: c.consignment, savedAt: Date.now()
       };
-      if (c.phone || c.note || c.reasonId || c.issueCategory) localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(snap));
+      if (c.phone || c.note || c.reasonId || c.issueCategory) {
+        localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(snap));
+        const dh = document.getElementById('draftSavedHint');
+        if (dh) { dh.hidden = false; dh.textContent = `Draft saved · ${fmtTimeAMPM(new Date())}`; }
+      }
     } catch (e) {}
   }
 
   function clearCallDraftStorage() {
     try { localStorage.removeItem(DRAFT_STORAGE_KEY); } catch (e) {}
+    const dh = document.getElementById('draftSavedHint');
+    if (dh) dh.hidden = true;
+  }
+
+  function myDefaultsKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${MY_DEFAULTS_KEY}:${id}`; }
+  function loadMyDefaults() { try { return JSON.parse(localStorage.getItem(myDefaultsKey()) || 'null'); } catch (e) { return null; } }
+  function saveMyDefaults(c) {
+    try {
+      localStorage.setItem(myDefaultsKey(), JSON.stringify({
+        direction: c.direction, outcome: c.outcome, callerType: c.callerType,
+        sentiment: c.sentiment, prio: c.prio, trkHub: c.trkHub || '', trkZone: c.trkZone || ''
+      }));
+    } catch (e) {}
+  }
+
+  const PENDING_SAVES_KEY = 'carrybee_inboundiq_pending_saves_v1';
+  function loadPendingSaves() { try { const q = JSON.parse(localStorage.getItem(PENDING_SAVES_KEY) || '[]'); return Array.isArray(q) ? q : []; } catch (e) { return []; } }
+  function storePendingSaves(q) { try { if (q.length) localStorage.setItem(PENDING_SAVES_KEY, JSON.stringify(q)); else localStorage.removeItem(PENDING_SAVES_KEY); } catch (e) {} }
+  function queuePendingSave(entry) { const q = loadPendingSaves(); q.push(entry); storePendingSaves(q); }
+  async function retryPendingSaves() {
+    const q = loadPendingSaves();
+    if (!q.length) { showToast('No saved calls waiting to retry.'); return; }
+    const remaining = [];
+    for (const e of q) {
+      try {
+        if (!e.logSaved) { await persistCallLog(e.log, CURRENT_USER?.id, CURRENT_USER?.team); e.logSaved = true; }
+        if (e.issue && !e.ticketSaved) { await persistNewTicket(e.issue, CURRENT_USER?.id, CURRENT_USER?.team, e.log?.id); e.ticketSaved = true; }
+        if (e.callbackId && !e.callbackDone) {
+          const r = await persistCallbackClaim(e.callbackId, null, null, null, 'Completed');
+          if (!r.ok) throw new Error(`Callback completion rejected (${r.reason || 'not owned'}).`);
+          e.callbackDone = true;
+        }
+      } catch (err) { remaining.push(e); }
+    }
+    storePendingSaves(remaining);
+    showToast(remaining.length ? `${remaining.length} call(s) still waiting — check your connection and try Retry again.` : 'All waiting calls saved to CRM ✓');
+    renderCallDesk(true);
   }
 
   function restoreCallDraftFromStorage() {
@@ -1037,7 +1095,7 @@ import {
 
   let realtimeChannel = null;
 
-  async function hydrateFromSupabase() {
+  async function hydrateFromSupabase(opts = {}) {
     try {
       const bundle = await fetchWorkspaceBundle();
       // Hydrate the independently loaded taxonomy first so a malformed optional
@@ -1095,23 +1153,62 @@ import {
       }
       const pillTxt = document.getElementById('dbLiveText');
       if (pillTxt) pillTxt.textContent = `Supabase Live · ${ISSUES.length} Tickets`;
-      if (CURRENT_USER) render();
+      if (CURRENT_USER && (opts.forceRender || (!opts.skipRender && !isCallDeskBusy()))) render();
     } catch (err) {
       console.warn('Supabase sync warning:', err);
       // Keep successfully loaded taxonomy visible even if an unrelated optional
       // dataset fails later in the hydration sequence.
-      if (CURRENT_USER && ISSUE_TAXONOMY_CATALOG.length) render();
+      if (CURRENT_USER && ISSUE_TAXONOMY_CATALOG.length && !opts.skipRender && !isCallDeskBusy()) render();
     }
+  }
+
+  let pendingLiveCount = 0;
+  let liveHydrateTimer = null;
+  function isCallDeskBusy() {
+    return STATE.tab === 'desk' && Boolean(STATE.call && (STATE.call.startedAt || STATE.call.phone || (STATE.call.note || '').trim()));
+  }
+  function updateLivePill() {
+    const el = document.getElementById('livePendingPill');
+    if (!el) return;
+    el.hidden = pendingLiveCount === 0;
+    el.textContent = pendingLiveCount > 0 ? `${pendingLiveCount} update${pendingLiveCount === 1 ? '' : 's'} waiting · tap to refresh` : '';
+  }
+  function scheduleLiveHydrate() {
+    pendingLiveCount += 1;
+    updateLivePill();
+    if (liveHydrateTimer) clearTimeout(liveHydrateTimer);
+    liveHydrateTimer = setTimeout(async () => {
+      liveHydrateTimer = null;
+      await hydrateFromSupabase({ skipRender: isCallDeskBusy() });
+      if (!isCallDeskBusy()) { pendingLiveCount = 0; updateLivePill(); }
+    }, 2000);
+  }
+
+  async function scheduleSessionExpiryWarning() {
+    try {
+      const { data } = await supabase.auth.getSession();
+      const exp = data?.session?.expires_at;
+      if (!exp) return;
+      const msUntilWarn = exp * 1000 - Date.now() - 5 * 60 * 1000;
+      if (msUntilWarn < 0) return;
+      setTimeout(async () => {
+        try {
+          const { data: d2 } = await supabase.auth.getSession();
+          const exp2 = d2?.session?.expires_at;
+          if (!exp2 || exp2 - Date.now() / 1000 < 6 * 60) showToast('Session expires soon — save your call now; your draft stays on this device. Sign in again if needed.');
+        } catch (e) {}
+      }, Math.min(msUntilWarn, 2147483647));
+    } catch (e) {}
   }
 
   function startRealtimeSubscriptions() {
     if (realtimeChannel) return;
     realtimeChannel = supabase
       .channel('inboundiq-live-v32')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_tickets' }, () => hydrateFromSupabase())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'call_logs' }, () => hydrateFromSupabase())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'global_overflow_watch' }, () => hydrateFromSupabase())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'merchant_kam_directory' }, () => hydrateFromSupabase())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_tickets' }, scheduleLiveHydrate)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'call_logs' }, scheduleLiveHydrate)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'global_overflow_watch' }, scheduleLiveHydrate)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'merchant_kam_directory' }, scheduleLiveHydrate)
       .subscribe();
   }
 
@@ -1159,6 +1256,7 @@ import {
       };
       await hydrateFromSupabase();
       startRealtimeSubscriptions();
+      scheduleSessionExpiryWarning();
       signInUser(userObj);
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = 'Sign In to Carrybee InboundIQ'; }
@@ -1231,6 +1329,54 @@ import {
     window.scrollTo(0, 0);
   });
 
+  const livePillEl = document.getElementById('livePendingPill');
+  if (livePillEl) livePillEl.addEventListener('click', async () => {
+    if (liveHydrateTimer) { clearTimeout(liveHydrateTimer); liveHydrateTimer = null; }
+    pendingLiveCount = 0;
+    updateLivePill();
+    await hydrateFromSupabase({ forceRender: true });
+  });
+
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-copy]');
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    copyTextToClipboard(b.dataset.copy || '', b.dataset.copyLabel || 'Text');
+  });
+  const isEditableEl = el => Boolean(el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || '') || el.isContentEditable));
+  document.addEventListener('paste', e => {
+    if (!CURRENT_USER || STATE.tab !== 'desk') return;
+    if (isEditableEl(document.activeElement)) return;
+    const text = (e.clipboardData?.getData('text') || '').trim();
+    if (!text || text.length > 60) return;
+    const clean = text.replace(/[\s-]/g, '');
+    if (!STATE.call.phone && /^\+?\d{10,15}$/.test(clean)) { lookupPhone(text); renderCallDesk(true); showToast('Phone filled from paste'); return; }
+    const cn = text.toUpperCase().replace(/\s+/g, '');
+    if (!STATE.call.consignment && isConsignmentId(cn) && STATE.call.callType !== 'None' && !['dropped', 'callback', 'no_answer'].includes(STATE.call.outcome)) {
+      STATE.call.consignment = cn; renderCallDesk(true); triggerParcelLookup(cn);
+    }
+  });
+  window.addEventListener('afterprint', () => document.body.classList.remove('print-ticket'));
+  window.addEventListener('online', () => { if (loadPendingSaves().length) showToast('Back online — tap “Retry sending” on the Call Desk to save waiting call(s).'); });
+  document.addEventListener('keydown', e => {
+    if (!CURRENT_USER) return;
+    if (STATE.tab === 'followups' && e.altKey && (e.key === 'f' || e.key === 'F')) {
+      const sEl = document.getElementById('boardSearch');
+      if (sEl) { e.preventDefault(); sEl.focus(); sEl.select(); }
+      return;
+    }
+    if (STATE.tab !== 'desk') return;
+    if (e.altKey && ['1', '2', '3', '4', '5'].includes(e.key)) {
+      e.preventDefault();
+      STATE.call.outcome = ['connected', 'dropped', 'callback', 'outgoing', 'no_answer'][Number(e.key) - 1];
+      renderCallDesk(true);
+      return;
+    }
+    if (isEditableEl(document.activeElement)) return;
+    if (e.key === '/') { const ph = document.getElementById('phoneInput'); if (ph) { e.preventDefault(); ph.focus(); ph.select(); } }
+    else if (e.key === '?') { STATE.showShortcuts = !STATE.showShortcuts; renderCallDesk(true); }
+  });
+
   document.getElementById('friBtn').addEventListener('click', () => {
     STATE.fridayBuffer = !STATE.fridayBuffer;
     const b = document.getElementById('friBtn');
@@ -1288,6 +1434,8 @@ import {
   }
 
   function render() {
+    pendingLiveCount = 0;
+    updateLivePill();
     const appEl = document.getElementById('app');
     try {
       document.getElementById('liveClock').textContent = fmtTimeAMPM(nowDyn());
@@ -1875,6 +2023,7 @@ import {
           <div>
             <div class="timer" id="callTimer">${mmss(c.secs)}</div>
             <small>${c.startedAt ? `Started ${fmtTimeAMPM(c.startedAt)}` : 'Auto-starts on number entry'}</small>
+            <small id="draftSavedHint" class="draft-hint" hidden></small>
           </div>
         </div>
 
@@ -1907,6 +2056,8 @@ import {
         </details>
       ` : ''}
 
+      ${(() => { const q = loadPendingSaves(); return q.length ? `<div class="pending-saves-bar"><span><b>${q.length} call(s) saved on this device only</b> — not yet in the CRM. Reconnect, then retry.</span><button type="button" class="btn sm warn-btn" id="retryPendingBtn">Retry sending</button></div>` : ''; })()}
+      ${STATE.showShortcuts ? `<div class="shortcut-hint"><span><kbd>Alt</kbd>+<kbd>1–5</kbd> call outcome</span><span><kbd>/</kbd> phone number</span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> save</span><span><kbd>Alt</kbd>+<kbd>F</kbd> search in Follow-Ups</span><span><kbd>?</kbd> show/hide this help</span><button type="button" class="btn xs soft" id="hideShortcutsBtn">Hide</button></div>` : ''}
       <div class="live-grid">
         <!-- LEFT: Strict 5-Col Merchant KAM Master Lookup + E-04 completed_trips + 7-Day Repeat Guard -->
         <aside class="panel sticky">
@@ -2153,6 +2304,7 @@ import {
                   <button type="button" class="btn" id="pullHiveParcelBtn" title="Pull the matching order previously captured from Hive in this browser">Pull from Hive</button>
                   <button type="button" class="btn" id="addExtraConsBtn" title="Attach additional consignment IDs to this issue">${isAdminView() ? '+ Multi-Parcel (E-03)' : '+ Add parcel'}</button>
                 </div>
+                ${(() => { const rec = [...new Set(ISSUES.flatMap(t => [t.consignment, ...(t.extraConsignments || [])].filter(Boolean)))].filter(x => x !== c.consignment).slice(0, 5); return rec.length ? `<div class="recent-cb-row"><span class="muted" style="font-size:11.5px">Recent:</span>${rec.map(x => `<button type="button" class="btn xs soft mono" data-recent-cb="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''; })()}
                 ${c.extraConsignments.length ? `
                   <div class="tag-chip-row">
                     <span class="muted" style="font-size:11.5px;align-self:center">${isAdminView() ? 'Extra parcels (E-03):' : 'Extra parcels:'}</span>
@@ -2163,7 +2315,7 @@ import {
                 ${c.parcel ? `
                   <div class="parcel-card">
                     <div class="parcel-sections">
-                      <section><h4>1. Consignment Info</h4><div class="parcel-grid"><div><span>Consignment ID</span><b>${esc(c.parcel.id)}</b></div><div><span>Created Ago</span><b>${esc(c.parcel.created_ago || '—')}</b></div><div><span>Created At</span><b>${esc(c.parcel.created_at || '—')}</b></div></div></section>
+                      <section><h4>1. Consignment Info</h4><div class="parcel-grid"><div><span>Consignment ID</span><b>${esc(c.parcel.id)}</b> ${copyBtn(c.parcel.id, 'Consignment ID')}</div><div><span>Created Ago</span><b>${esc(c.parcel.created_ago || '—')}</b></div><div><span>Created At</span><b>${esc(c.parcel.created_at || '—')}</b></div></div></section>
                       <section><h4>2. Business Info</h4><div class="parcel-grid"><div><span>Business Name</span><b>${esc(c.parcel.business_name || '—')}</b></div><div><span>Business ID</span><b>${esc(c.parcel.business_id || '—')}</b></div><div><span>Business Owner Number</span><b>${esc(c.parcel.business_owner_number || '—')}</b></div></div></section>
                       <section><h4>3. Receiver Info</h4><div class="parcel-grid"><div><span>Customer Name</span><b>${esc(c.parcel.customer_name || '—')}</b></div><div><span>Customer Number</span><b>${esc(c.parcel.customer_number || '—')}</b></div><div><span>Customer Address</span><b>${esc(c.parcel.customer_address || '—')}</b></div></div></section>
                       <section><h4>4. Order Status</h4><div class="parcel-grid"><div><span>Delivery Attempt Count</span><b>${esc(c.parcel.delivery_attempt_count || '—')}</b></div><div><span>Current Parcel Status</span><b>${esc(c.parcel.current_parcel_status || '—')}</b></div></div></section>
@@ -2445,7 +2597,7 @@ import {
     const amtEl = document.getElementById('dispAmtInput');
     if (amtEl) amtEl.addEventListener('input', e => { STATE.call.disputedAmount = e.target.value; renderCallDesk(true); });
 
-    document.querySelectorAll('[data-sample-cb]').forEach(b => b.addEventListener('click', () => triggerParcelLookup(b.dataset.sampleCb)));
+    document.querySelectorAll('[data-sample-cb], [data-recent-cb]').forEach(b => b.addEventListener('click', () => triggerParcelLookup(b.dataset.sampleCb || b.dataset.recentCb)));
     const lBtn = document.getElementById('lookupParcelBtn');
     if (lBtn) lBtn.addEventListener('click', () => triggerParcelLookup(document.getElementById('consInput').value));
     const hiveBtn = document.getElementById('pullHiveParcelBtn');
@@ -2520,6 +2672,10 @@ import {
     document.querySelectorAll('[data-prio]').forEach(b => b.addEventListener('click', () => { STATE.call.prio = b.dataset.prio; STATE.call.prioEdited = true; renderCallDesk(); }));
 
     document.getElementById('clearCallBtn').addEventListener('click', () => { stopCallTimer(); clearCallDraftStorage(); STATE.call = newCallDraft(); renderCallDesk(); });
+    const hideScBtn = document.getElementById('hideShortcutsBtn');
+    if (hideScBtn) hideScBtn.addEventListener('click', () => { STATE.showShortcuts = false; renderCallDesk(true); });
+    const retryPendBtn = document.getElementById('retryPendingBtn');
+    if (retryPendBtn) retryPendBtn.addEventListener('click', async () => { retryPendBtn.disabled = true; retryPendBtn.textContent = 'Sending…'; await retryPendingSaves(); });
     document.getElementById('saveCallBtn').addEventListener('click', () => saveCallSubmission(false));
     const saveAnBtn = document.getElementById('saveAndAnotherBtn');
     if (saveAnBtn) saveAnBtn.addEventListener('click', () => saveCallSubmission(true));
@@ -2561,6 +2717,25 @@ import {
     if (activeId) {
       const target = document.getElementById(activeId);
       if (target) { target.focus(); if (selStart !== null && target.setSelectionRange) { try { target.setSelectionRange(selStart, selStart); } catch(_) {} } }
+    }
+  }
+
+  async function snoozeCallback(logId) {
+    const cb = CALL_LOGS.find(l => l.id === logId);
+    if (!cb) return;
+    try {
+      const r = await persistCallbackSnooze(cb.id);
+      if (!r.ok) {
+        showToast(r.reason === 'locked' ? `Callback is locked by ${r.claimed_by_name || 'another agent'} — cannot snooze.` : `Snooze failed (${r.reason || 'error'}). Refresh the queue and try again.`);
+        return;
+      }
+      cb.callbackAt = r.callback_scheduled_at ? new Date(r.callback_scheduled_at) : new Date(Math.max(Date.now(), cb.callbackAt ? new Date(cb.callbackAt).getTime() : Date.now()) + 30 * 60000);
+      showToast(`Callback snoozed to ${fmtTimeAMPM(cb.callbackAt)} (${fmtStamp(cb.callbackAt)})`);
+      if (STATE.tab === 'calllogs') renderCallLogs();
+      else if (STATE.tab === 'stream') renderActivityStream();
+      else renderFollowUpBoard();
+    } catch (e) {
+      showToast(`Snooze failed: ${e instanceof Error ? e.message : 'database error'}`);
     }
   }
 
@@ -2622,20 +2797,26 @@ import {
       });
       const fastLog = CALL_LOGS[0];
       const fastSaveMessage = `${logId} saved (${label} · Log Only)${cbAt ? ` — Callback queued for ${fmtStamp(cbAt)}` : ''}.`;
+      let fastLogSaved = false;
+      let fastCbDone = !callbackToComplete;
       persistCallLog(fastLog, CURRENT_USER?.id, CURRENT_USER?.team)
         .then(async () => {
+          fastLogSaved = true;
           if (callbackToComplete) {
             const result = await persistCallbackClaim(callbackToComplete.id, null, null, null, 'Completed');
             if (!result.ok) throw new Error(`Callback completion rejected (${result.reason || 'not owned'}).`);
             callbackToComplete.callbackStatus = 'Completed'; callbackToComplete.claimedBy = null; callbackToComplete.claimedUntil = null;
+            fastCbDone = true;
           }
           STATE.lastSaved = { issueId: null, msg: fastSaveMessage };
           showToast(fastSaveMessage);
         })
-        .catch(error => showToast(callbackToComplete
-          ? `Call log saved, but callback completion failed: ${error instanceof Error ? error.message : 'database error'}`
-          : `Call log save failed: ${error instanceof Error ? error.message : 'database error'}`));
+        .catch(error => {
+          queuePendingSave({ log: fastLog, issue: null, logSaved: fastLogSaved, ticketSaved: true, callbackId: callbackToComplete?.id || null, callbackDone: fastCbDone, at: Date.now() });
+          showToast(`Saved on this device — tap Retry sending on the Call Desk when back online. (${error instanceof Error ? error.message : 'database error'})`);
+        });
       GLOBAL_FEED.unshift({ issueId: logId, caller: callerName, kind: c.outcome === 'dropped' ? 'chase' : 'reminder', by: CURRENT_AGENT, at: now, text: `[${c.direction} · ${label} · Log Only] ${noteText}` });
+      saveMyDefaults(c);
       stopCallTimer();
       clearCallDraftStorage();
       STATE.lastSaved = { issueId: null, msg: `Saving ${logId} to CRM…` };
@@ -2726,6 +2907,7 @@ import {
       : `${logId} saved as Non-Ticketed Call Log (${catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : (r?.name || 'Unclassified')}).`;
     let callLogSaved = false;
     let ticketSaved = !issueForPersistence;
+    let callbackCompleted = !callbackToComplete;
     const persistence = persistCallLog(savedCallLog, CURRENT_USER?.id, CURRENT_USER?.team)
       .then(async callLogId => {
         callLogSaved = true;
@@ -2739,6 +2921,7 @@ import {
           const result = await persistCallbackClaim(callbackToComplete.id, null, null, null, 'Completed');
           if (!result.ok) throw new Error(`Callback completion rejected (${result.reason || 'not owned'}).`);
           callbackToComplete.callbackStatus = 'Completed'; callbackToComplete.claimedBy = null; callbackToComplete.claimedUntil = null;
+          callbackCompleted = true;
         }
       });
     persistence.then(() => {
@@ -2751,7 +2934,8 @@ import {
         : !ticketSaved
           ? `Call log saved, but ticket ${createdIssueId} failed: ${detail}`
           : `Call/ticket saved, but callback completion failed: ${detail}`;
-      showToast(message);
+      queuePendingSave({ log: savedCallLog, issue: issueForPersistence, logSaved: callLogSaved, ticketSaved: ticketSaved, callbackId: callbackToComplete?.id || null, callbackDone: callbackCompleted, at: Date.now() });
+      showToast(`${message} Saved on this device — use Retry sending on the Call Desk when back online.`);
     });
 
     if (keepCallForAnother) {
@@ -2771,6 +2955,7 @@ import {
       return;
     }
 
+    saveMyDefaults(c);
     stopCallTimer();
     clearCallDraftStorage();
     STATE.lastSaved = { issueId: createdIssueId, msg: `Saving ${logId}${createdIssueId ? ` and ticket ${createdIssueId}` : ''}…` };
@@ -2829,6 +3014,7 @@ import {
                 <div style="display:flex;gap:6px;flex-wrap:wrap">
                   <button class="btn xs pri" data-cb-dial="${cb.id}">${ic('phone-out', 'sm')} ${isClaimed ? 'Resume Call' : 'Claim & Call'}</button>
                   <button class="btn xs" data-cb-done="${cb.id}">${ic('check', 'sm')} Done</button>
+                  <button class="btn xs" data-cb-snooze="${cb.id}" title="Move this callback 30 minutes later">Snooze +30m</button>
                   ${isClaimed && canActAsSupervisor(STATE.role) ? `<button class="btn xs warn" data-cb-release="${cb.id}">${ic('x', 'sm')} Release Lock</button>` : ''}
                 </div>
               </div>
@@ -2932,6 +3118,7 @@ import {
         renderFollowUpBoard();
       } catch (error) { showToast(`Could not complete callback: ${error instanceof Error ? error.message : 'database error'}`); }
     }));
+    document.querySelectorAll('[data-cb-snooze]').forEach(b => b.addEventListener('click', () => snoozeCallback(b.dataset.cbSnooze)));
     document.querySelectorAll('#teamStrip button').forEach(b => b.addEventListener('click', () => { STATE.boardFilter.team = b.dataset.team; renderFollowUpBoard(); }));
     document.getElementById('boardSearch').addEventListener('input', e => { STATE.boardFilter.q = e.target.value; renderFollowUpBoard(); const el = document.getElementById('boardSearch'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); });
     document.querySelectorAll('[data-chip]').forEach(b => b.addEventListener('click', () => { STATE.boardFilter.chip = b.dataset.chip; renderFollowUpBoard(); }));
@@ -2959,8 +3146,8 @@ import {
     return `
       <div class="detail-pad">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-          <span class="mono" style="font-weight:700">${esc(t.id)}</span>
-          ${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : `<span class="pill purple">${isAdminView() ? 'Track B Sheet' : esc(displayOwner(t.owner))}</span>`}
+          <span class="mono" style="font-weight:700">${esc(t.id)}</span> ${copyBtn(t.id, 'Ticket ID')} <button type="button" class="btn xs soft" id="printTicketBtn" title="Print a clean ticket summary">Print</button>
+          ${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : `<span class="pill purple">${isAdminView() ? 'Track B Sheet' : esc(displayOwner(t.owner))}</span>`} ${t.globalId ? copyBtn(t.globalId, 'Tracker ID') : ''}
           <span class="pill ${sl.pill}">${esc(sl.label)}</span>
           <span class="pill mute">${esc(displayPriority(t.prio))}</span>
           ${t.threatChurn ? `<span class="pill bad">${ic('alert', 'sm')} ${isAdminView() ? 'Churn Threat (E-12)' : 'Churn risk'}</span>` : ''}
@@ -3037,7 +3224,7 @@ import {
             <div class="ops-meta-bar">
               <span>Validation: <b style="color:${om.validation === 'Invalid' ? 'var(--bad)' : 'var(--good)'}">${esc(om.validation || 'Valid')}</b></span> ·
               <span>${isAdminView() ? 'Ops Cat' : 'Ops category'}: <b>${esc(om.opsCategory || 'Pending Ops Triage')}</b></span> ·
-              <span>CM: <b>${esc(om.cmAssigned || 'Unassigned')}</b></span> ·
+              <span>CM: <b>${esc(om.cmAssigned || 'Unassigned')}</b>${om.cmAssigned && om.cmAssigned.includes('@') ? ' ' + copyBtn(om.cmAssigned, 'CM email') : ''}</span> ·
               ${isAdminView() ? `<span>Dup Of: <b class="mono">${esc(om.duplicateOf || 'None')}</b></span>` : ''}
               ${om.trackerIssueStatus ? `<span>Tracker Issue: <b>${esc(om.trackerIssueStatus)}</b></span>` : ''}
               ${om.trackerOpsIssueStatus ? `<span>Tracker Ops Issue: <b>${esc(om.trackerOpsIssueStatus)}</b></span>` : ''}
@@ -3109,6 +3296,8 @@ import {
   }
 
   function bindDetailEvents(t) {
+    const printBtn = document.getElementById('printTicketBtn');
+    if (printBtn) printBtn.addEventListener('click', () => { document.body.classList.add('print-ticket'); window.print(); });
     const vGlob = document.getElementById('viewSubmittedGlobalBtn');
     if (vGlob) vGlob.addEventListener('click', () => openGlobalPreview('ticket', t));
 
@@ -3333,9 +3522,9 @@ import {
                     <td><span class="pill ${l.direction === 'Outgoing' ? 'purple' : 'mute'}">${l.direction === 'Outgoing' ? ic('phone-out', 'sm') + ' Outgoing' : ic('phone-in', 'sm') + ' Incoming'}</span><div style="margin-top:4px"><span class="pill ${om.pill}">${esc(om.label)}</span></div></td>
                     <td><b>${esc(l.callerName)}</b><div class="mono muted" style="font-size:11.5px">${esc(l.phone)}</div><span class="muted" style="font-size:11px">${esc(l.callerType)} · ${esc(l.sentiment)}</span></td>
                     <td style="max-width:340px"><div style="font-weight:600;font-size:12.5px">${esc(plainText(l.reasonName))}</div><div class="sub" style="font-size:12px">${esc(plainText(l.note))}</div>${l.callbackAt ? `<div style="margin-top:4px;font-size:11.5px;color:var(--warn);font-weight:600">${ic('calendar', 'sm')} Callback: ${fmtStamp(l.callbackAt)} (${esc(l.callbackStatus)})</div>` : ''}</td>
-                    <td>${l.ticketId ? `<button class="btn xs soft mono" data-open-tick="${l.ticketId}">${ic('tag', 'sm')} ${esc(l.ticketId)}</button>` : `<span class="pill mute">${isAdminView() ? 'Log Only · No Ticket' : 'No ticket'}</span>`}</td>
+                    <td>${l.ticketId ? `<button class="btn xs soft mono" data-open-tick="${l.ticketId}">${ic('tag', 'sm')} ${esc(l.ticketId)}</button> ${copyBtn(l.ticketId, 'Ticket ID')}` : `<span class="pill mute">${isAdminView() ? 'Log Only · No Ticket' : 'No ticket'}</span>`}</td>
                     <td>${esc(l.agent)}</td>
-                    <td class="r">${l.callbackStatus && l.callbackStatus !== 'Completed' ? `<button class="btn xs pri" data-cb-dial="${l.id}">${ic('phone-out', 'sm')} Call Back</button>` : `<span class="muted" style="font-size:11.5px">Recorded</span>`}</td>
+                    <td class="r">${l.callbackStatus && l.callbackStatus !== 'Completed' ? `<button class="btn xs pri" data-cb-dial="${l.id}">${ic('phone-out', 'sm')} Call Back</button> <button class="btn xs" data-cb-snooze="${l.id}" title="Move this callback 30 minutes later">Snooze +30m</button>` : `<span class="muted" style="font-size:11.5px">Recorded</span>`}</td>
                   </tr>
                 `;
               }).join('')}
@@ -3358,6 +3547,7 @@ import {
     });
     document.querySelectorAll('[data-lf]').forEach(b => b.addEventListener('click', () => { STATE.logFilter = b.dataset.lf; renderCallLogs(); }));
     document.querySelectorAll('[data-cb-dial]').forEach(b => b.addEventListener('click', () => startOutgoingCallback(b.dataset.cbDial)));
+    document.querySelectorAll('[data-cb-snooze]').forEach(b => b.addEventListener('click', () => snoozeCallback(b.dataset.cbSnooze)));
     document.querySelectorAll('[data-open-tick]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.openTick; STATE.tab = 'followups'; render(); }));
   }
 
@@ -3414,6 +3604,7 @@ import {
                 <div style="display:flex;justify-content:space-between;gap:6px"><b style="font-size:12.5px">${ic('calendar', 'sm')} ${esc(cb.callerName)}</b><span class="pill warn">${fmtTimeAMPM(cb.callbackAt)}</span></div>
                 <div class="muted" style="font-size:11.5px;margin:2px 0 6px">${esc(cb.note.slice(0, 65))}</div>
                 <button class="btn xs pri" data-cb-dial="${cb.id}">${ic('phone-out', 'sm')} Claim &amp; Call</button>
+                <button class="btn xs" data-cb-snooze="${cb.id}" title="Move this callback 30 minutes later">Snooze +30m</button>
               </div>
             `).join('')}
             ${ticketRems.map(t => `
@@ -3452,6 +3643,7 @@ import {
 
     document.querySelectorAll('#sfCtl button').forEach(b => b.addEventListener('click', () => { STATE.streamFilter = b.dataset.sf; renderActivityStream(); }));
     document.querySelectorAll('[data-cb-dial]').forEach(b => b.addEventListener('click', () => startOutgoingCallback(b.dataset.cbDial)));
+    document.querySelectorAll('[data-cb-snooze]').forEach(b => b.addEventListener('click', () => snoozeCallback(b.dataset.cbSnooze)));
     document.querySelectorAll('[data-open-tick]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.openTick; STATE.tab = 'followups'; render(); }));
   }
 
@@ -5200,6 +5392,7 @@ import {
         const uiRole = ROLE_TO_UI[prof.role] || 'agent';
         await hydrateFromSupabase();
         startRealtimeSubscriptions();
+        scheduleSessionExpiryWarning();
         signInUser({
           id: prof.id,
           email: prof.email,

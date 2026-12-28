@@ -579,6 +579,7 @@ export interface CallbackMutationResult {
   claimed_by_name?: string | null;
   claimed_until?: string | null;
   callback_status?: string | null;
+  callback_scheduled_at?: string | null;
 }
 
 export async function persistCallbackClaim(
@@ -603,6 +604,19 @@ export async function persistCallbackClaim(
     assertSaved('Update callback', { message: 'Unexpected response from callback service.' });
   }
   return result;
+}
+
+export async function persistCallbackSnooze(callId: string): Promise<CallbackMutationResult> {
+  const { data, error } = await supabase.rpc('fn_manage_callback', {
+    p_call_ref: callId,
+    p_action: 'snooze',
+    p_claimed_by_name: null,
+  });
+  if (error) {
+    assertSaved('Snooze callback', error);
+    return { ok: false, reason: error.message };
+  }
+  return (data || { ok: false, reason: 'no_response' }) as CallbackMutationResult;
 }
 
 export async function persistNewTicket(issue: Record<string, any>, profileId?: string, teamId = 'Inbound Desk A', callLogId?: string): Promise<void> {
