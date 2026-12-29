@@ -785,6 +785,7 @@ import {
       merchant: null,
       merchantInKamMaster: false,
       knownPerson: null,
+      merchantSearch: '',
       cbPreset: '30',
       cbCustomTime: '14:30',
       autoQueueDropCb: true,
@@ -861,6 +862,37 @@ import {
   }
 
   function stepIndex(t) { return t.reopened ? 2 : Math.max(0, STEPS.indexOf(t.status)); }
+
+  function trackerPillFor(t) {
+    if (!t || !t.globalId) return null;
+    const om = t.opsMeta || {};
+    const admin = isAdminView();
+    const low = v => String(v || '').trim().toLowerCase();
+    const opsIssue = String(om.trackerOpsIssueStatus || '').trim();
+    const opsLow = low(opsIssue), opsStatusLow = low(om.trackerOpsStatus), issueLow = low(om.trackerIssueStatus);
+    const kamFbLow = low(om.trackerKamFeedbackStatus);
+    if (om.validation === 'Invalid') return { label: admin ? 'Tracker: invalid' : 'Needs correction in Tracker', cls: 'bad' };
+    if (t.trackerPickMissed || om.trackerPickMissed) return { label: admin ? 'CM pick missed' : 'Global Ops pickup overdue', cls: 'bad' };
+    if (om.finalResponse && (!kamFbLow || kamFbLow === 'pending' || kamFbLow === 'waiting' || kamFbLow === 'not started')) return { label: 'KAM feedback due', cls: 'warn' };
+    if (opsLow === 'resolved' || opsStatusLow === 'completed') return { label: admin ? 'Tracker: resolved' : 'Resolved in Tracker', cls: 'good' };
+    if (opsLow === 'on hold') return { label: admin ? `Tracker: ${opsIssue}` : 'On hold in Tracker', cls: 'warn' };
+    if (opsLow) return { label: admin ? `Tracker: ${opsIssue}` : (opsLow === 'picked' ? 'Picked up in Tracker' : 'In progress in Tracker'), cls: 'acc' };
+    if (issueLow === 'closed') return { label: admin ? 'Tracker: closed' : 'Closed in Tracker', cls: 'mute' };
+    if (issueLow) return { label: admin ? `Tracker: ${String(om.trackerIssueStatus).trim()}` : 'In progress in Tracker', cls: 'acc' };
+    if (om.finalResponse) return { label: 'Tracker responded', cls: 'good' };
+    return { label: admin ? 'Sent to Tracker' : 'With Global Ops', cls: 'mute' };
+  }
+
+  function myTodayStats() {
+    const myName = (CURRENT_USER && CURRENT_USER.username) || CURRENT_AGENT;
+    const n = nowDyn();
+    const isToday = d => { const x = new Date(d); return x.getFullYear() === n.getFullYear() && x.getMonth() === n.getMonth() && x.getDate() === n.getDate(); };
+    const myCalls = CALL_LOGS.filter(l => l.agent === myName && isToday(l.startedAt));
+    const myTicketsToday = new Set(myCalls.map(l => l.ticketId).filter(Boolean)).size;
+    const myCallbacks = pendingCallbacks().filter(l => l.agent === myName).length;
+    const dueReminders = ISSUES.filter(t => t.status !== 'Closed' && t.reminderAt && new Date(t.reminderAt) <= n).length;
+    return { myName, callsToday: myCalls.length, ticketsToday: myTicketsToday, myCallbacks, dueReminders };
+  }
 
   function pushEvent(issue, kind, by, text) {
     const at = nowDyn();
@@ -1192,6 +1224,7 @@ import {
   }
   function scheduleLiveHydrate(payload) {
     queueLiveChange(payload || {});
+    if (document.hidden) { updateLivePill(); return; }
     if (liveHydrateTimer) clearTimeout(liveHydrateTimer);
     liveHydrateTimer = setTimeout(() => { liveHydrateTimer = null; flushLiveChanges(false); }, 2000);
   }
@@ -1240,6 +1273,7 @@ import {
     if (pillTxt) pillTxt.textContent = `Supabase Live · ${ISSUES.length} Tickets`;
   }
   async function flushLiveChanges(forceRender) {
+    if (document.hidden && !forceRender) { updateLivePill(); return; }
     const changes = [...pendingChanges.values()];
     pendingChanges.clear();
     if (!changes.length) { if (forceRender) render(); return; }
@@ -1413,6 +1447,12 @@ import {
   if (livePillEl) livePillEl.addEventListener('click', async () => {
     if (liveHydrateTimer) { clearTimeout(liveHydrateTimer); liveHydrateTimer = null; }
     await flushLiveChanges(true);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && pendingChanges.size) {
+      if (liveHydrateTimer) { clearTimeout(liveHydrateTimer); liveHydrateTimer = null; }
+      flushLiveChanges(false);
+    }
   });
 
   document.addEventListener('click', e => {
@@ -2028,7 +2068,14 @@ import {
     const c = STATE.call;
     const digits = c.phone.replace(/\D/g, '');
     const callerTickets = digits.length >= 10 ? ISSUES.filter(t => t.phone.replace(/\D/g, '') === digits) : [];
-    const callerCalls = digits.length >= 10 ? CALL_LOGS.filter(l => l.phone.replace(/\D/g, '') === digits).slice(0, 3) : [];
+    const callerCalls = digits.length >= 10 ? CALL_LOGS.filter(l => l.phone.replace(/\D/g, '') === digits) : [];
+    const allCnNow = [c.consignment, ...(c.extraConsignments || [])].filter(Boolean).map(x => String(x).trim().toUpperCase());
+    const dupCnTickets = allCnNow.length ? ISSUES.filter(t => [t.consignment, ...(t.extraConsignments || [])].filter(Boolean).some(x => allCnNow.includes(String(x).trim().toUpperCase()))) : [];
+    const mq = (c.merchantSearch || '').trim().toLowerCase();
+    const mqDigits = mq.replace(/\D/g, '');
+    const merchantMatches = mq.length >= 2 ? [...KAM_DIRECTORY, ...BUSINESS_FALLBACK].filter(m => String(m.bizName || '').toLowerCase().includes(mq) || (mqDigits.length >= 3 && String(m.phone || '').replace(/\D/g, '').includes(mqDigits))).slice(0, 6) : [];
+    const callerHistory = [...callerTickets.map(t => ({ kind: 'ticket', at: new Date(t.createdAt), t })), ...callerCalls.map(l => ({ kind: 'call', at: new Date(l.startedAt), l }))].sort((a, b) => b.at - a.at).slice(0, 8);
+    const todayStats = myTodayStats();
     const r = selectedReason();
     const activeIssueCatalog = ISSUE_TAXONOMY_CATALOG.filter(entry => entry.lifecycle_status === 'active');
     const issueCategories = [...new Set(activeIssueCatalog.map(entry => entry.category_name).filter(Boolean))].sort((a,b) => a.localeCompare(b));
@@ -2136,12 +2183,28 @@ import {
 
       ${(() => { const q = loadPendingSaves(); return q.length ? `<div class="pending-saves-bar"><span><b>${q.length} call(s) saved on this device only</b> — not yet in the CRM. Reconnect, then retry.</span><button type="button" class="btn sm warn-btn" id="retryPendingBtn">Retry sending</button></div>` : ''; })()}
       ${STATE.showShortcuts ? `<div class="shortcut-hint"><span><kbd>Alt</kbd>+<kbd>1–5</kbd> call outcome</span><span><kbd>/</kbd> phone number</span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> save</span><span><kbd>Alt</kbd>+<kbd>F</kbd> search in Follow-Ups</span><span><kbd>?</kbd> show/hide this help</span><button type="button" class="btn xs soft" id="hideShortcutsBtn">Hide</button></div>` : ''}
+      <div class="panel panel-pad" style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <b style="font-size:12.5px">${ic('check-circle', 'sm')} Today · ${esc(todayStats.myName)}</b>
+        <span class="pill acc">My calls today: ${todayStats.callsToday}</span>
+        <span class="pill acc">My tickets today: ${todayStats.ticketsToday}</span>
+        <span class="pill ${todayStats.myCallbacks ? 'warn' : 'mute'}">My callbacks waiting: ${todayStats.myCallbacks}</span>
+        <span class="pill ${todayStats.dueReminders ? 'bad' : 'mute'}">Reminders due now: ${todayStats.dueReminders}</span>
+      </div>
       <div class="live-grid">
         <!-- LEFT: Strict 5-Col Merchant KAM Master Lookup + E-04 completed_trips + 7-Day Repeat Guard -->
         <aside class="panel sticky">
           <details class="desk-disclosure">
             <summary>${isAdminView() ? 'Caller &amp; 5-Col KAM Master Lookup <span>Open to view caller data and repeat guard</span>' : 'Caller History <span>View caller’s past calls and merchant info</span>'}</summary>
             <div class="panel-pad">
+            <div class="sub-sec" style="margin-top:0">
+              <div class="eyebrow">${isAdminView() ? 'Merchant Name Search (loaded directory)' : 'Find merchant by business name'}</div>
+              <input type="text" id="merchantNameSearch" value="${esc(c.merchantSearch || '')}" placeholder="Type business name, e.g. Dhaka Glow" autocomplete="off" style="width:100%">
+              ${mq.length >= 2 ? (merchantMatches.length ? merchantMatches.map(m => `
+                <button type="button" class="btn xs" data-merchant-pick="${esc(String(m.phone || ''))}" style="display:block;width:100%;text-align:left;margin-top:6px;height:auto;padding:7px 10px">
+                  <b>${esc(m.bizName || '')}</b> <span class="mono muted">${esc(m.phone || '')}</span><br>
+                  <span class="muted" style="font-size:11px">${esc(m.kamName || 'Complaint Management')} · ${m.completedTrips || 0} trips</span>
+                </button>`).join('') : `<p class="muted" style="font-size:12px;margin:6px 0 0">No loaded merchant matches “${esc(mq)}”.</p>`) : `<p class="muted" style="font-size:11.5px;margin:6px 0 0">Type at least 2 letters — searches the merchants already loaded on this device.</p>`}
+            </div>
             ${c.merchant ? `
               <div class="caller-head">
                 <div class="avatar ${c.merchantInKamMaster ? 'kam' : ''}">${esc(c.merchant.bizName[0])}</div>
@@ -2188,18 +2251,21 @@ import {
               `).join('') : '<p class="muted" style="font-size:12px;margin:6px 0 0">No active tickets in the last 7 days.</p>'}
             </div>
 
-            ${callerCalls.length ? `
+            ${callerHistory.length ? `
               <div class="sub-sec">
-                <div class="eyebrow">Recent Call History</div>
-                ${callerCalls.map(l => `
+                <div class="eyebrow">${isAdminView() ? 'Unified Caller History (Tickets + Calls)' : 'Caller history — tickets & calls'}</div>
+                ${callerHistory.map(h => h.kind === 'ticket' ? `
                   <div class="mini-ticket">
-                    <div class="mini-ticket-top">
-                      <span class="pill ${outcomeMeta(l.outcome).pill}">${esc(outcomeMeta(l.outcome).short)}</span>
-                      <span class="muted" style="font-size:11px">${fmtStamp(l.startedAt)}</span>
-                    </div>
-                    <div style="font-size:12px;color:var(--ink-2)">${esc(plainText(l.note.slice(0, 72)))}${l.note.length > 72 ? '…' : ''}</div>
-                  </div>
-                `).join('')}
+                    <div class="mini-ticket-top"><span class="mono"><b>${esc(h.t.id)}</b></span><span class="pill ${slaStatus(h.t).pill}">${esc(h.t.status)}</span><span class="muted" style="font-size:11px">${fmtStamp(h.at)}</span></div>
+                    <div style="font-weight:600">${esc(plainText(h.t.reasonName))}</div>
+                    <div style="font-size:12px;color:var(--ink-2)">${esc(String(h.t.summary || '').slice(0, 90))}${String(h.t.summary || '').length > 90 ? '…' : ''}</div>
+                    <div style="display:flex;gap:6px;margin-top:4px"><button type="button" class="btn xs" data-view-existing="${esc(h.t.id)}">Timeline</button></div>
+                  </div>` : `
+                  <div class="mini-ticket">
+                    <div class="mini-ticket-top"><span class="pill ${outcomeMeta(h.l.outcome).pill}">${esc(outcomeMeta(h.l.outcome).short)}</span><span class="muted" style="font-size:11px">${fmtStamp(h.at)}</span></div>
+                    <div style="font-size:12px;color:var(--ink-2)">${esc(plainText(String(h.l.note || '').slice(0, 90)))}${String(h.l.note || '').length > 90 ? '…' : ''}</div>
+                    ${h.l.ticketId ? `<div class="muted" style="font-size:11.5px;margin-top:3px">Ticket <button type="button" class="btn xs soft mono" data-view-existing="${esc(h.l.ticketId)}">${esc(h.l.ticketId)}</button></div>` : ''}
+                  </div>`).join('')}
               </div>
             ` : ''}
             </div>
@@ -2383,6 +2449,19 @@ import {
                   <button type="button" class="btn" id="addExtraConsBtn" title="Attach additional consignment IDs to this issue">${isAdminView() ? '+ Multi-Parcel (E-03)' : '+ Add parcel'}</button>
                 </div>
                 ${(() => { const rec = [...new Set(ISSUES.flatMap(t => [t.consignment, ...(t.extraConsignments || [])].filter(Boolean)))].filter(x => x !== c.consignment).slice(0, 5); return rec.length ? `<div class="recent-cb-row"><span class="muted" style="font-size:11.5px">Recent:</span>${rec.map(x => `<button type="button" class="btn xs soft mono" data-recent-cb="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''; })()}
+                ${dupCnTickets.length ? `
+                  <div class="edge-box" style="margin-top:8px">
+                    <b style="color:var(--warn)">${ic('alert', 'sm')} This parcel already has a ticket${dupCnTickets.length > 1 ? 's' : ''}:</b>
+                    ${dupCnTickets.map(t => `
+                      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:5px">
+                        <span class="mono"><b>${esc(t.id)}</b></span>
+                        <span class="pill ${slaStatus(t).pill}">${esc(t.status)}</span>
+                        <span>${esc(t.callerName)}</span>
+                        <span class="muted" style="font-size:11.5px">${fmtStamp(t.createdAt)}</span>
+                        <button type="button" class="btn xs soft" data-view-existing="${esc(t.id)}">Open Timeline</button>
+                      </div>`).join('')}
+                    <div class="muted" style="font-size:11.5px;margin-top:5px">If this is the same issue, use “Link &amp; Chase” in Caller History instead of saving a duplicate.</div>
+                  </div>` : ''}
                 ${c.extraConsignments.length ? `
                   <div class="tag-chip-row">
                     <span class="muted" style="font-size:11.5px;align-self:center">${isAdminView() ? 'Extra parcels (E-03):' : 'Extra parcels:'}</span>
@@ -2567,6 +2646,16 @@ import {
     }));
 
     document.getElementById('phoneInput').addEventListener('input', e => { lookupPhone(e.target.value); renderCallDesk(true); });
+    const merchantSearchEl = document.getElementById('merchantNameSearch');
+    if (merchantSearchEl) merchantSearchEl.addEventListener('input', e => { STATE.call.merchantSearch = e.target.value; renderCallDesk(true); });
+    document.querySelectorAll('[data-merchant-pick]').forEach(b => b.addEventListener('click', () => {
+      const pickedPhone = b.dataset.merchantPick;
+      const picked = [...KAM_DIRECTORY, ...BUSINESS_FALLBACK].find(x => String(x.phone || '') === pickedPhone);
+      STATE.call.merchantSearch = '';
+      lookupPhone(pickedPhone);
+      renderCallDesk();
+      if (picked) showToast(`Merchant selected: ${picked.bizName} (${pickedPhone})`);
+    }));
     const mStart = document.getElementById('manualStartBtn');
     if (mStart) mStart.addEventListener('click', () => { startCallTimer(); renderCallDesk(); });
 
@@ -2815,6 +2904,25 @@ import {
     } catch (e) {
       showToast(`Snooze failed: ${e instanceof Error ? e.message : 'database error'}`);
     }
+  }
+
+  async function snoozeTicketReminder(ticketId) {
+    const t = ISSUES.find(x => x.id === ticketId);
+    if (!t) return;
+    const now = nowDyn();
+    const base = t.reminderAt && new Date(t.reminderAt) > now ? new Date(t.reminderAt) : now;
+    const target = new Date(base.getTime() + 30 * 60000);
+    t.reminderAt = target;
+    pushEvent(t, 'reminder', CURRENT_AGENT, `Reminder snoozed by 30 minutes to ${fmtStamp(target)}.`);
+    try {
+      await persistTicketUpdate(t.id, { followup_reminder_at: target.toISOString() }, { type: 'REMINDER_SNOOZED', actor: CURRENT_AGENT, note: `Reminder snoozed to ${fmtStamp(target)}` });
+      showToast(`Reminder for ${t.id} snoozed to ${fmtTimeAMPM(target)} (${fmtStamp(target)})`);
+    } catch (e) {
+      showToast(`Reminder snooze saved on this device only — server save failed: ${e instanceof Error ? e.message : 'database error'}`);
+    }
+    if (STATE.tab === 'followups') renderFollowUpBoard();
+    else if (STATE.tab === 'stream') renderActivityStream();
+    else render();
   }
 
   async function startOutgoingCallback(logId) {
@@ -3129,7 +3237,7 @@ import {
       <div class="board-grid">
         <section class="issue-list">
           ${list.map(t => {
-            const sl = slaStatus(t), si = stepIndex(t);
+            const sl = slaStatus(t), si = stepIndex(t), tp = trackerPillFor(t);
             return `
               <button class="irow ${t.id === STATE.selectedIssueId ? 'sel' : ''} ${t.reopened ? 'reopened-row' : ''}" data-issue="${t.id}" style="--pc:var(--p-${t.prio.toLowerCase()})">
                 <span class="pbar"></span>
@@ -3138,6 +3246,7 @@ import {
                     <b>${esc(t.callerName)}</b>
                     <span class="mono muted">${esc(t.id)}</span>
                     ${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : ''}
+                    ${tp ? `<span class="pill ${tp.cls}">${esc(tp.label)}</span>` : ''}
                     ${t.reopened ? `<span class="pill bad">${ic('repeat', 'sm')} ${isAdminView() ? 'E-16 Reopened' : 'Reopened'}</span>` : ''}${t._fromServer ? '<span class="pill mute">Older</span>' : ''}
                   </div>
                   <div class="irow-l2">${esc(plainText(t.reasonName))} — ${esc(t.summary)}</div>
@@ -3252,7 +3361,7 @@ import {
       <div class="detail-pad">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
           <span class="mono" style="font-weight:700">${esc(t.id)}</span> ${copyBtn(t.id, 'Ticket ID')} <button type="button" class="btn xs soft" id="printTicketBtn" title="Print a clean ticket summary">Print</button>
-          ${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : `<span class="pill purple">${isAdminView() ? 'Track B Sheet' : esc(displayOwner(t.owner))}</span>`} ${t.globalId ? copyBtn(t.globalId, 'Tracker ID') : ''}
+          ${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : `<span class="pill purple">${isAdminView() ? 'Track B Sheet' : esc(displayOwner(t.owner))}</span>`} ${t.globalId ? copyBtn(t.globalId, 'Tracker ID') : ''} ${trackerPillFor(t) ? `<span class="pill ${trackerPillFor(t).cls}">${esc(trackerPillFor(t).label)}</span>` : ''}
           <span class="pill ${sl.pill}">${esc(sl.label)}</span>
           <span class="pill mute">${esc(displayPriority(t.prio))}</span>
           ${t.threatChurn ? `<span class="pill bad">${ic('alert', 'sm')} ${isAdminView() ? 'Churn Threat (E-12)' : 'Churn risk'}</span>` : ''}
@@ -3381,6 +3490,7 @@ import {
               <button class="btn xs" data-rem="30">${ic('clock', 'sm')} +30m (${fmtTimeAMPM(minsAhead(30))})</button>
               <button class="btn xs" data-rem="60">${ic('clock', 'sm')} +1h (${fmtTimeAMPM(minsAhead(60))})</button>
               <button class="btn xs" data-rem="tomorrow">${ic('clock', 'sm')} Tomorrow 10:00 AM</button>
+              <button type="button" class="btn xs soft" data-ticket-snooze="${esc(t.id)}" title="Push the reminder 30 minutes later">Snooze +30m</button>
             </div>
           ` : ''}
         </div>
@@ -3481,6 +3591,7 @@ import {
     if (chaseBtn) chaseBtn.addEventListener('click', () => {
       pushEvent(t, 'chase', CURRENT_AGENT, (noteInp && noteInp.value.trim()) || `Chased ${t.owner} for immediate update.`);
       t.reminderAt = minsAhead(60);
+      persistTicketUpdate(t.id, { followup_reminder_at: t.reminderAt.toISOString() }, { type: 'REMINDER_SET', actor: CURRENT_AGENT, note: `Reminder set for ${fmtStamp(t.reminderAt)}.` }).catch(() => {});
       showToast(`Chased ${t.owner} · Reminder set for ${fmtTimeAMPM(t.reminderAt)}`);
       renderFollowUpBoard();
     });
@@ -3490,9 +3601,11 @@ import {
       const target = b.dataset.rem === 'tomorrow' ? new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 10, 0, 0) : minsAhead(Number(b.dataset.rem));
       t.reminderAt = target;
       pushEvent(t, 'reminder', CURRENT_AGENT, `Reminder scheduled for ${fmtStamp(target)}.`);
+      persistTicketUpdate(t.id, { followup_reminder_at: target.toISOString() }, { type: 'REMINDER_SET', actor: CURRENT_AGENT, note: `Reminder set for ${fmtStamp(target)}.` }).catch(e => showToast(`Reminder saved on this device only — server save failed: ${e instanceof Error ? e.message : 'database error'}`));
       showToast(`Reminder set for ${fmtStamp(target)}`);
       renderFollowUpBoard();
     }));
+    document.querySelectorAll('[data-ticket-snooze]').forEach(b => b.addEventListener('click', () => snoozeTicketReminder(b.dataset.ticketSnooze)));
 
     const cBtn = document.getElementById('confirmSolvedBtn');
     if (cBtn) cBtn.addEventListener('click', () => {
@@ -3717,6 +3830,7 @@ import {
                 <div style="display:flex;justify-content:space-between;gap:6px"><b style="font-size:12.5px">${ic('clock', 'sm')} ${esc(t.callerName)}</b><span class="pill mute">${t.reminderAt ? fmtTimeAMPM(t.reminderAt) : 'Now'}</span></div>
                 <div class="muted" style="font-size:11.5px;margin:2px 0 6px">${esc(t.id)} · ${esc(t.reminderNote || 'Confirm resolution')}</div>
                 <button class="btn xs soft" data-open-tick="${t.id}">Open Timeline →</button>
+                <button type="button" class="btn xs" data-ticket-snooze="${esc(t.id)}" title="Push this reminder 30 minutes later">Snooze +30m</button>
               </div>
             `).join('')}
           </div>
@@ -3750,6 +3864,7 @@ import {
     document.querySelectorAll('[data-cb-dial]').forEach(b => b.addEventListener('click', () => startOutgoingCallback(b.dataset.cbDial)));
     document.querySelectorAll('[data-cb-snooze]').forEach(b => b.addEventListener('click', () => snoozeCallback(b.dataset.cbSnooze)));
     document.querySelectorAll('[data-open-tick]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.openTick; STATE.tab = 'followups'; render(); }));
+    document.querySelectorAll('[data-ticket-snooze]').forEach(b => b.addEventListener('click', () => snoozeTicketReminder(b.dataset.ticketSnooze)));
   }
 
   /* ========================================================================
@@ -4780,10 +4895,12 @@ import {
           <input type="tel" id="newBizPhone" placeholder="Merchant Registered Number (e.g. 01799887766)">
           <input type="text" id="newKamName" placeholder="KAM Name (e.g. Tanvir Ahmed)">
         </div>
-        <div style="display:flex;gap:8px;margin-bottom:16px">
+        <div style="display:flex;gap:8px;margin-bottom:8px">
           <input type="text" id="newKamTeam" placeholder="Responsible Team (e.g. Enterprise KAM)" style="flex:1">
+          <input type="number" id="newBizTrips" min="0" step="1" placeholder="Completed trips (0 = new merchant)" style="width:210px">
           <button class="btn pri" id="addKamBtn">+ Add Merchant to 5-Col KAM Master</button>
         </div>
+        <div id="newBizDupWarn" class="edge-box" style="margin-bottom:12px" hidden></div>
         <div class="tbl-wrap">
           <table class="clean">
             <thead><tr><th>Col A: Business ID</th><th>Col B: Business Name</th><th>Col C: Merchant Registered Number</th><th>Col D: KAM Name</th><th>Col E: Responsible Team</th><th class="r">Completed Trips (E-04)</th></tr></thead>
@@ -4824,15 +4941,44 @@ import {
       </section>
     `;
 
+    const normPh = p => String(p || '').replace(/\D/g, '').replace(/^8801/, '01');
+    const dupWarnEl = document.getElementById('newBizDupWarn');
+    const bizPhoneEl = document.getElementById('newBizPhone');
+    if (bizPhoneEl) bizPhoneEl.addEventListener('input', () => {
+      const norm = normPh(bizPhoneEl.value);
+      if (!dupWarnEl) return;
+      if (norm.length < 10) { dupWarnEl.hidden = true; return; }
+      const dupKam = KAM_DIRECTORY.find(m => normPh(m.phone) === norm);
+      const dupFb = BUSINESS_FALLBACK.find(m => normPh(m.phone) === norm);
+      if (dupKam) { dupWarnEl.hidden = false; dupWarnEl.innerHTML = `This number is already registered to <b>${esc(dupKam.bizName)}</b> (KAM ${esc(dupKam.kamName || '—')}, ${dupKam.completedTrips || 0} trips). Saving will update that merchant instead of creating a duplicate.`; }
+      else if (dupFb) { dupWarnEl.hidden = false; dupWarnEl.innerHTML = `This number is a registered business (<b>${esc(dupFb.bizName)}</b>, ${dupFb.completedTrips || 0} trips) currently on Complaint Management fallback. Saving will promote it to the KAM Master.`; }
+      else dupWarnEl.hidden = true;
+    });
     document.getElementById('addKamBtn').addEventListener('click', () => {
       const bizName = document.getElementById('newBizName').value.trim();
-      const phone = document.getElementById('newBizPhone').value.replace(/\D/g, '');
+      const phone = normPh(document.getElementById('newBizPhone').value);
       const kamName = document.getElementById('newKamName').value.trim() || 'Tanvir Ahmed';
       const team = document.getElementById('newKamTeam').value.trim() || 'Enterprise KAM';
+      const tripsRaw = document.getElementById('newBizTrips') ? document.getElementById('newBizTrips').value.trim() : '';
+      const completedTrips = tripsRaw === '' ? 0 : Number(tripsRaw);
       if (!bizName || phone.length < 10) { showToast('Enter Business Name & valid 11-digit phone.'); return; }
-      KAM_DIRECTORY.unshift({ bizId: 'CB-M-' + (1300 + KAM_DIRECTORY.length), bizName, phone, kamName, team, completedTrips: 42, area: 'Dhaka', health: 'Healthy', sentiment: 'Positive', complaints30d: 0 });
+      if (!Number.isInteger(completedTrips) || completedTrips < 0) { showToast('Completed trips must be 0 or more. Use 0 for a new merchant.'); return; }
+      const dupKamIdx = KAM_DIRECTORY.findIndex(m => normPh(m.phone) === phone);
+      if (dupKamIdx >= 0) {
+        Object.assign(KAM_DIRECTORY[dupKamIdx], { bizName, phone, kamName, team, completedTrips });
+        persistKamMerchant(KAM_DIRECTORY[dupKamIdx]).catch(() => {});
+        showToast(`Updated existing merchant ${bizName} (${phone}) — no duplicate created.`);
+        renderAdminKAM();
+        return;
+      }
+      const dupFbIdx = BUSINESS_FALLBACK.findIndex(m => normPh(m.phone) === phone);
+      if (dupFbIdx >= 0) BUSINESS_FALLBACK.splice(dupFbIdx, 1);
+      let bizNum = 1300 + KAM_DIRECTORY.length;
+      let bizId = 'CB-M-' + bizNum;
+      while (KAM_DIRECTORY.some(m => m.bizId === bizId)) { bizNum += 1; bizId = 'CB-M-' + bizNum; }
+      KAM_DIRECTORY.unshift({ bizId, bizName, phone, kamName, team, completedTrips, area: 'Dhaka', health: 'Healthy', sentiment: 'Positive', complaints30d: 0 });
       persistKamMerchant(KAM_DIRECTORY[0]).catch(() => {});
-      showToast(`Added ${bizName} (${phone}) to 5-Col KAM Master! Switch to Agent View to test lookup.`);
+      showToast(`Added ${bizName} (${phone}) with ${completedTrips} completed trips. Switch to Agent View to test lookup.`);
       renderAdminKAM();
     });
   }
