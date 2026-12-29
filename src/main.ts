@@ -6,6 +6,7 @@ import {
   ROLE_TO_UI,
   UI_TO_DB_ROLE,
   fetchWorkspaceBundle,
+  fetchIncrementalBundle,
   persistCallLog,
   persistCallbackClaim,
   persistCallbackSnooze,
@@ -1173,15 +1174,93 @@ import {
     el.hidden = pendingLiveCount === 0;
     el.textContent = pendingLiveCount > 0 ? `${pendingLiveCount} update${pendingLiveCount === 1 ? '' : 's'} waiting · tap to refresh` : '';
   }
-  function scheduleLiveHydrate() {
-    pendingLiveCount += 1;
+  const pendingChanges = new Map();
+  let incrementalFlushes = 0;
+  function queueLiveChange(payload) {
+    const table = (payload && payload.table) || '';
+    if (!table) return;
+    const row = (payload && payload.new) || {};
+    const old = (payload && payload.old) || {};
+    const pkFields = { crm_tickets: ['ticket_id', 'id'], call_logs: ['id', 'call_ref'], merchant_kam_directory: ['id', 'business_id'], global_overflow_watch: ['overflow_id', 'id'] }[table] || ['id'];
+    let id = null;
+    for (const f of pkFields) { id = row[f] || old[f]; if (id) break; }
+    if (!id) pendingChanges.set('__full__', { table: '__full__', id: '__full__' });
+    else pendingChanges.set(`${table}:${id}`, { table, id: String(id) });
+    pendingLiveCount = pendingChanges.size;
     updateLivePill();
+  }
+  function scheduleLiveHydrate(payload) {
+    queueLiveChange(payload || {});
     if (liveHydrateTimer) clearTimeout(liveHydrateTimer);
-    liveHydrateTimer = setTimeout(async () => {
-      liveHydrateTimer = null;
-      await hydrateFromSupabase({ skipRender: isCallDeskBusy() });
-      if (!isCallDeskBusy()) { pendingLiveCount = 0; updateLivePill(); }
-    }, 2000);
+    liveHydrateTimer = setTimeout(() => { liveHydrateTimer = null; flushLiveChanges(false); }, 2000);
+  }
+  function applyIncrementalBundle(bundle, deletions) {
+    const upsert = (arr, items, keyFn) => {
+      for (const it of items || []) {
+        const k = keyFn(it);
+        const i = arr.findIndex(x => keyFn(x) === k);
+        if (i >= 0) arr[i] = it; else arr.push(it);
+      }
+    };
+    if (bundle.callLogs && bundle.callLogs.length) {
+      upsert(CALL_LOGS, bundle.callLogs, x => x.id);
+      CALL_LOGS.sort((a, b) => new Date(b.startedAt) - new Date(a.startedAt));
+    }
+    if (bundle.issues && bundle.issues.length) {
+      const changedIds = new Set(bundle.issues.map(x => x.id));
+      upsert(ISSUES, bundle.issues, x => x.id);
+      ISSUES.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      for (let i = GLOBAL_FEED.length - 1; i >= 0; i--) if (changedIds.has(GLOBAL_FEED[i].issueId)) GLOBAL_FEED.splice(i, 1);
+      if (bundle.globalFeed && bundle.globalFeed.length) {
+        GLOBAL_FEED.push(...bundle.globalFeed);
+        GLOBAL_FEED.sort((a, b) => new Date(b.at) - new Date(a.at));
+      }
+      if (!ISSUES.some(x => x.id === STATE.selectedIssueId) && ISSUES.length) STATE.selectedIssueId = ISSUES[0].id;
+    }
+    if (bundle.kamDirectory && bundle.kamDirectory.length) upsert(KAM_DIRECTORY, bundle.kamDirectory, x => x.bizId);
+    if (bundle.overflowLog && bundle.overflowLog.length) upsert(OVERFLOW_LOG, bundle.overflowLog, x => x.id);
+    for (const d of deletions || []) {
+      if (d.table === 'crm_tickets') {
+        const i = ISSUES.findIndex(x => x.id === d.id);
+        if (i >= 0) ISSUES.splice(i, 1);
+        for (let j = GLOBAL_FEED.length - 1; j >= 0; j--) if (GLOBAL_FEED[j].issueId === d.id) GLOBAL_FEED.splice(j, 1);
+      } else if (d.table === 'call_logs') {
+        const i = CALL_LOGS.findIndex(x => x.id === d.id || x.dbId === d.id);
+        if (i >= 0) CALL_LOGS.splice(i, 1);
+      } else if (d.table === 'merchant_kam_directory') {
+        const i = KAM_DIRECTORY.findIndex(x => x.bizId === d.id || x.dbId === d.id);
+        if (i >= 0) KAM_DIRECTORY.splice(i, 1);
+      } else if (d.table === 'global_overflow_watch') {
+        const i = OVERFLOW_LOG.findIndex(x => x.id === d.id);
+        if (i >= 0) OVERFLOW_LOG.splice(i, 1);
+      }
+    }
+    const pillTxt = document.getElementById('dbLiveText');
+    if (pillTxt) pillTxt.textContent = `Supabase Live · ${ISSUES.length} Tickets`;
+  }
+  async function flushLiveChanges(forceRender) {
+    const changes = [...pendingChanges.values()];
+    pendingChanges.clear();
+    if (!changes.length) { if (forceRender) render(); return; }
+    incrementalFlushes += 1;
+    const needsFull = changes.length > 25 || incrementalFlushes > 30 || changes.some(c => c.table === '__full__');
+    let didIncremental = false;
+    try {
+      if (needsFull) {
+        incrementalFlushes = 0;
+        await hydrateFromSupabase({ skipRender: isCallDeskBusy() && !forceRender, forceRender });
+      } else {
+        const { bundle, deletions } = await fetchIncrementalBundle(changes);
+        applyIncrementalBundle(bundle, deletions);
+        didIncremental = true;
+      }
+    } catch (e) {
+      console.warn('Incremental sync failed, falling back to full hydrate:', e);
+      await hydrateFromSupabase({ skipRender: isCallDeskBusy() && !forceRender, forceRender }).catch(() => {});
+    }
+    if (didIncremental && (!isCallDeskBusy() || forceRender)) render();
+    else if (!isCallDeskBusy()) { pendingLiveCount = 0; updateLivePill(); }
+    else updateLivePill();
   }
 
   async function scheduleSessionExpiryWarning() {
@@ -1332,9 +1411,7 @@ import {
   const livePillEl = document.getElementById('livePendingPill');
   if (livePillEl) livePillEl.addEventListener('click', async () => {
     if (liveHydrateTimer) { clearTimeout(liveHydrateTimer); liveHydrateTimer = null; }
-    pendingLiveCount = 0;
-    updateLivePill();
-    await hydrateFromSupabase({ forceRender: true });
+    await flushLiveChanges(true);
   });
 
   document.addEventListener('click', e => {
