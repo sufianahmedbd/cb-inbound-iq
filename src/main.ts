@@ -7,6 +7,7 @@ import {
   UI_TO_DB_ROLE,
   fetchWorkspaceBundle,
   fetchIncrementalBundle,
+  searchTicketsOnServer,
   persistCallLog,
   persistCallbackClaim,
   persistCallbackSnooze,
@@ -3117,13 +3118,14 @@ import {
       </details>
 
       <div class="toolbar">
-        <input type="search" id="boardSearch" value="${esc(f.q)}" placeholder="Search ticket ID, merchant, phone, consignment, KAM...">
+        <input type="search" id="boardSearch" value="${esc(f.q)}" placeholder="Search loaded tickets… press Enter to search ALL tickets" title="Typing filters loaded tickets. Press Enter to also search older tickets on the server (one query).">
         <button class="fchip ${f.chip === 'all' ? 'on' : ''}" data-chip="all">All (${ISSUES.length})</button>
         <button class="fchip ${f.chip === 'chase' ? 'live-on' : ''}" data-chip="chase">${ic('flame', 'sm')} Needs Follow-Up (${ISSUES.filter(needsFollowUp).length})</button>
         <button class="fchip ${f.chip === 'confirm' ? 'on' : ''}" data-chip="confirm">${ic('phone', 'sm')} Feedback Call (${ISSUES.filter(x => x.awaitingConfirm || x.status === 'Resolved').length})</button>
         <button class="fchip ${f.chip === 'reopen' ? 'on' : ''}" data-chip="reopen">${ic('repeat', 'sm')} Reopened (${ISSUES.filter(x => x.reopened).length})</button>
       </div>
 
+      ${f.serverSearching ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Searching all tickets on the server…</div>` : (f.serverTerm && f.serverTerm === f.q.trim()) ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Server search for “${esc(f.serverTerm)}”: ${f.serverFoundCount || 0} found — older ones are marked “Older” in the list.</div>` : ''}
       <div class="board-grid">
         <section class="issue-list">
           ${list.map(t => {
@@ -3136,7 +3138,7 @@ import {
                     <b>${esc(t.callerName)}</b>
                     <span class="mono muted">${esc(t.id)}</span>
                     ${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : ''}
-                    ${t.reopened ? `<span class="pill bad">${ic('repeat', 'sm')} ${isAdminView() ? 'E-16 Reopened' : 'Reopened'}</span>` : ''}
+                    ${t.reopened ? `<span class="pill bad">${ic('repeat', 'sm')} ${isAdminView() ? 'E-16 Reopened' : 'Reopened'}</span>` : ''}${t._fromServer ? '<span class="pill mute">Older</span>' : ''}
                   </div>
                   <div class="irow-l2">${esc(plainText(t.reasonName))} — ${esc(t.summary)}</div>
                   <div class="irow-l3">
@@ -3198,6 +3200,32 @@ import {
     document.querySelectorAll('[data-cb-snooze]').forEach(b => b.addEventListener('click', () => snoozeCallback(b.dataset.cbSnooze)));
     document.querySelectorAll('#teamStrip button').forEach(b => b.addEventListener('click', () => { STATE.boardFilter.team = b.dataset.team; renderFollowUpBoard(); }));
     document.getElementById('boardSearch').addEventListener('input', e => { STATE.boardFilter.q = e.target.value; renderFollowUpBoard(); const el = document.getElementById('boardSearch'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); });
+    document.getElementById('boardSearch').addEventListener('keydown', async e => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const term = STATE.boardFilter.q.trim();
+      if (term.length < 3) { showToast('Type at least 3 characters, then press Enter to search all tickets.'); return; }
+      STATE.boardFilter.serverSearching = true;
+      renderFollowUpBoard();
+      const refocus = () => { const el = document.getElementById('boardSearch'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } };
+      try {
+        const found = await searchTicketsOnServer(term);
+        let added = 0;
+        for (const item of found) {
+          if (!ISSUES.some(x => x.id === item.id)) { item._fromServer = true; ISSUES.push(item); added++; }
+        }
+        STATE.boardFilter.serverTerm = term;
+        STATE.boardFilter.serverFoundCount = found.length;
+        STATE.boardFilter.serverSearching = false;
+        if (found.length && !ISSUES.some(x => x.id === STATE.selectedIssueId)) STATE.selectedIssueId = found[0].id;
+        showToast(found.length ? `Server search: ${found.length} ticket(s) found${added ? ` (${added} older loaded now)` : ''}.` : 'No older ticket found for that search.');
+      } catch (err) {
+        STATE.boardFilter.serverSearching = false;
+        showToast(`Server search failed: ${err instanceof Error ? err.message : 'database error'}`);
+      }
+      renderFollowUpBoard();
+      refocus();
+    });
     document.querySelectorAll('[data-chip]').forEach(b => b.addEventListener('click', () => { STATE.boardFilter.chip = b.dataset.chip; renderFollowUpBoard(); }));
     document.querySelectorAll('[data-issue]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.issue; renderFollowUpBoard(); }));
     if (sel) bindDetailEvents(sel);

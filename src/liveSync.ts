@@ -327,6 +327,19 @@ function mapTicketRow(t: any, tl: any[] = [], feed?: any[]) {
   };
 }
 
+// B3: narrowed column lists for workspace reads (mapper-used, real schema columns only).
+// crm_tickets + profiles + taxonomy intentionally stay select('*'): their mappers
+// use ~50 fields (incl. the tracker snapshot jsonb) and the row counts are small.
+const KAM_COLS = 'id,business_id,business_name,reg_number_raw,reg_number_norm,kam_name,responsible_team,completed_trips';
+const FALLBACK_COLS = 'business_id,business_name,reg_number_norm,completed_trips';
+const CALL_LOG_COLS = 'id,call_ref,agent_name,user_type,caller_name,caller_phone_norm,contact_reason,theme,routing_overridden,linked_ticket_id,sentiment,callback_scheduled_at,callback_status,claimed_by_name,claimed_until,additional_context,call_direction,call_outcome,call_started_at,handle_time_seconds';
+const EVENT_COLS = 'ticket_id,event_type,actor,note,created_at';
+const AUDIT_COLS = 'actor_name,actor_role,action,scope,created_at';
+const CHURN_COLS = 'signal_code,signal_label,weight_points,description';
+const SHEET_COLS = 'registry_key,sheet_title,owner_queue,spreadsheet_id,tab_name,sync_status';
+const PARCEL_COLS = 'consignment_id,merchant_name,merchant_phone,customer_name,customer_phone,delivery_hub,delivery_zone,last_parcel_status,cod_amount,discrepancy_hint';
+const OVERFLOW_COLS = 'overflow_id,ticket_id,global_issue_id,zone,recovery_status,cleared_at';
+
 export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundle>> {
   const [
     profRes,
@@ -343,18 +356,18 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
     taxonomyRes,
   ] = await Promise.all([
     supabase.from('profiles').select('*').order('created_at', { ascending: true }),
-    supabase.from('merchant_kam_directory').select('*').order('business_id', { ascending: true }),
-    supabase.from('merchant_business_fallback').select('*').order('business_id', { ascending: true }),
-    supabase.from('parcel_lookup_cache').select('*'),
-    supabase.from('sheet_registry').select('*'),
+    supabase.from('merchant_kam_directory').select(KAM_COLS).order('business_id', { ascending: true }),
+    supabase.from('merchant_business_fallback').select(FALLBACK_COLS).order('business_id', { ascending: true }),
+    supabase.from('parcel_lookup_cache').select(PARCEL_COLS),
+    supabase.from('sheet_registry').select(SHEET_COLS),
     // This table has no detected_at column in the deployed schema; avoid a
     // PostgREST 400 and sort the stable overflow identifier instead.
-    supabase.from('global_overflow_watch').select('*').order('overflow_id', { ascending: false }),
-    supabase.from('churn_score_config').select('*'),
-    supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(50),
-    supabase.from('call_logs').select('*').order('call_started_at', { ascending: false }).limit(200),
+    supabase.from('global_overflow_watch').select(OVERFLOW_COLS).order('overflow_id', { ascending: false }),
+    supabase.from('churn_score_config').select(CHURN_COLS),
+    supabase.from('audit_logs').select(AUDIT_COLS).order('created_at', { ascending: false }).limit(50),
+    supabase.from('call_logs').select(CALL_LOG_COLS).order('call_started_at', { ascending: false }).limit(200),
     supabase.from('crm_tickets').select('*').order('created_at', { ascending: false }).limit(200),
-    supabase.from('crm_ticket_events').select('*').order('created_at', { ascending: true }).limit(500),
+    supabase.from('crm_ticket_events').select(EVENT_COLS).order('created_at', { ascending: true }).limit(500),
     supabase.from('issue_taxonomy_catalog').select('*').order('category_name').order('subcategory_name'),
   ]);
 
@@ -428,7 +441,7 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
 
   if (parcelRes.data && parcelRes.data.length > 0) {
     const pmap: Record<string, any> = {};
-    for (const p of parcelRes.data) {
+    for (const p of (parcelRes.data as any[])) {
       pmap[p.consignment_id] = {
         id: p.consignment_id,
         bizName: p.business_name,
@@ -463,7 +476,7 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
 
   if (cwRes.data && cwRes.data.length > 0) {
     const cw: Record<string, { label: string; pts: number }> = {};
-    for (const c of cwRes.data) {
+    for (const c of (cwRes.data as any[])) {
       const shortMap: Record<string, string> = {
         THREAT_CHURN: 'T',
         RECURRING_30D: 'R',
@@ -528,7 +541,7 @@ export async function fetchIncrementalBundle(changes: LiveChange[]): Promise<{ b
     jobs.push((async () => {
       const [tRes, eRes] = await Promise.all([
         supabase.from('crm_tickets').select('*').in('ticket_id', ticketIds),
-        supabase.from('crm_ticket_events').select('*').in('ticket_id', ticketIds).order('created_at', { ascending: true }),
+        supabase.from('crm_ticket_events').select(EVENT_COLS).in('ticket_id', ticketIds).order('created_at', { ascending: true }),
       ]);
       if (tRes.error) throw new Error(tRes.error.message);
       const eventsByTicket = buildEventsByTicket(eRes.data || []);
@@ -543,7 +556,7 @@ export async function fetchIncrementalBundle(changes: LiveChange[]): Promise<{ b
   const callIds = idsByTable.get('call_logs');
   if (callIds?.length) {
     jobs.push((async () => {
-      const { data, error } = await supabase.from('call_logs').select('*').in('id', callIds).order('call_started_at', { ascending: false });
+      const { data, error } = await supabase.from('call_logs').select(CALL_LOG_COLS).in('id', callIds).order('call_started_at', { ascending: false });
       if (error) throw new Error(error.message);
       bundle.callLogs = (data || []).map(mapCallLogRow);
       const found = new Set((data || []).map((l: any) => String(l.id)));
@@ -554,7 +567,7 @@ export async function fetchIncrementalBundle(changes: LiveChange[]): Promise<{ b
   const kamIds = idsByTable.get('merchant_kam_directory');
   if (kamIds?.length) {
     jobs.push((async () => {
-      const { data, error } = await supabase.from('merchant_kam_directory').select('*').in('id', kamIds).order('business_id', { ascending: true });
+      const { data, error } = await supabase.from('merchant_kam_directory').select(KAM_COLS).in('id', kamIds).order('business_id', { ascending: true });
       if (error) throw new Error(error.message);
       bundle.kamDirectory = (data || []).map(mapKamRow);
       const found = new Set((data || []).map((m: any) => String(m.id)));
@@ -565,7 +578,7 @@ export async function fetchIncrementalBundle(changes: LiveChange[]): Promise<{ b
   const ovfIds = idsByTable.get('global_overflow_watch');
   if (ovfIds?.length) {
     jobs.push((async () => {
-      const { data, error } = await supabase.from('global_overflow_watch').select('*').in('overflow_id', ovfIds).order('overflow_id', { ascending: false });
+      const { data, error } = await supabase.from('global_overflow_watch').select(OVERFLOW_COLS).in('overflow_id', ovfIds).order('overflow_id', { ascending: false });
       if (error) throw new Error(error.message);
       bundle.overflowLog = (data || []).map(mapOverflowRow);
       const found = new Set((data || []).map((o: any) => String(o.overflow_id)));
@@ -575,6 +588,23 @@ export async function fetchIncrementalBundle(changes: LiveChange[]): Promise<{ b
 
   await Promise.all(jobs);
   return { bundle, deletions };
+}
+
+export async function searchTicketsOnServer(term: string): Promise<any[]> {
+  const t = String(term || '').trim();
+  if (t.length < 3) return [];
+  const safe = t.replace(/[%_,()*]/g, ' ').trim();
+  if (!safe) return [];
+  const pattern = `"%${safe}%"`;
+  const orFilter = ['ticket_id', 'global_issue_id', 'caller_phone_norm', 'consignment_id', 'caller_name']
+    .map(c => `${c}.ilike.${pattern}`).join(',');
+  const { data, error } = await supabase.from('crm_tickets').select('*').or(orFilter).order('created_at', { ascending: false }).limit(20);
+  if (error) throw new Error(error.message);
+  if (!data?.length) return [];
+  const ids = data.map((r: any) => r.ticket_id);
+  const { data: evData } = await supabase.from('crm_ticket_events').select(EVENT_COLS).in('ticket_id', ids).order('created_at', { ascending: true });
+  const eventsByTicket = buildEventsByTicket(evData || []);
+  return data.map((r: any) => mapTicketRow(r, eventsByTicket.get(r.ticket_id) || [], undefined));
 }
 
 function assertSaved(operation: string, error: { message: string } | null, count?: number | null) {
