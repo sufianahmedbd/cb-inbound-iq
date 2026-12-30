@@ -549,7 +549,7 @@ import {
     { name: 'Activation Issues', id: '1ivLXZ9Ph7wiyC-pMiptaX9lqwvbfutOoO0TS0HqQisU', tabs: 'Issues, _Dropdowns, _Instructions', status: 'Synced · 11:26 AM' },
     { name: 'Supply & Safety Issues', id: '1XBHcL8WyBmqoselx3_WU9lmpaVpJCpnHyiJ-sbZOK7Y', tabs: 'Issues, _Dropdowns, _Instructions', status: 'Synced · 11:29 AM' },
     { name: 'Issue Resolution Escalations', id: '12OvnVgG0geVfZtys6RuVxslpxvc8k6VBnIJcf9c7zYI', tabs: 'Issues, _Dropdowns, _Instructions', status: 'Synced · 11:28 AM' },
-    { name: 'Merchant KAM Master (5-Col)', id: '1PEVhZtbunfZB7qAvC6N1NQ5pSMZYQOsDYOjHXgfb2vg', tabs: 'KAM_Merchants, _Instructions', status: 'Live Read · 11:30 AM' }
+    { name: 'Merchant KAM Master- Backend', id: '1tt47C7F_vt6Jsi1UcG4w80OwJ6UIVth9m9gUTkim5bI', tabs: 'KAM_Merchants, _Instructions', status: 'Sheet-Synced · Admin → Sync from sheet now' }
   ];
 
   const OVERFLOW_LOG = [
