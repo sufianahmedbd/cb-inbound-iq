@@ -3367,10 +3367,10 @@ import {
             const sl = slaStatus(t), si = stepIndex(t), tp = trackerPillFor(t);
             return `
               <button class="irow ${t.id === STATE.selectedIssueId ? 'sel' : ''} ${t.reopened ? 'reopened-row' : ''}" data-issue="${t.id}" style="--pc:var(--p-${t.prio.toLowerCase()})">
-                <span class="export-check" title="Select for export"><input type="checkbox" data-export-ticket="${esc(t.id)}" ${STATE.exportSelTickets.includes(t.id) ? 'checked' : ''} style="width:auto;min-height:0" aria-label="Select ticket for export"></span>
                 <span class="pbar"></span>
                 <div class="mid">
                   <div class="irow-l1">
+                    <span class="export-check" title="Select for export" style="display:inline-flex;align-items:center"><input type="checkbox" data-export-ticket="${esc(t.id)}" ${STATE.exportSelTickets.includes(t.id) ? 'checked' : ''} style="width:auto;min-height:0" aria-label="Select ticket for export"></span>
                     <b>${esc(t.callerName)}</b>
                     <span class="mono muted">${esc(t.id)}</span>
                     ${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : ''}
