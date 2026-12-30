@@ -1051,8 +1051,8 @@ async function syncMerchantKamSheet(env: Env, sb: SupabaseClient) {
       (existingPage || []).forEach((e: any) => tripsByPhone.set(String(e.reg_number_norm), Number(e.completed_trips ?? 0)));
       if (!existingPage || existingPage.length < 1000) break;
     }
-    updated = tripsByPhone.size;
-    inserted = Math.max(0, payload.length - updated);
+    inserted = payload.filter(pRow => !tripsByPhone.has(String(pRow.reg_number_norm))).length;
+    updated = payload.length - inserted;
     payload.forEach(p => {
       const phone = String(p.reg_number_norm);
       p.completed_trips = tripsByPhone.has(phone)
