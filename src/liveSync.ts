@@ -99,6 +99,7 @@ function mapKamRow(m: any) {
     kamName: m.kam_name,
     team: m.responsible_team,
     completedTrips: m.completed_trips ?? 0,
+    merchantStatus: m.merchant_status || '',
     area: m.area || 'Dhaka',
     health: m.health_status || 'Healthy',
     sentiment: m.last_sentiment || 'Neutral',
@@ -330,7 +331,7 @@ function mapTicketRow(t: any, tl: any[] = [], feed?: any[]) {
 // B3: narrowed column lists for workspace reads (mapper-used, real schema columns only).
 // crm_tickets + profiles + taxonomy intentionally stay select('*'): their mappers
 // use ~50 fields (incl. the tracker snapshot jsonb) and the row counts are small.
-const KAM_COLS = 'id,business_id,business_name,reg_number_raw,reg_number_norm,kam_name,responsible_team,completed_trips';
+const KAM_COLS = 'id,business_id,business_name,reg_number_raw,reg_number_norm,kam_name,responsible_team,completed_trips,merchant_status';
 const FALLBACK_COLS = 'business_id,business_name,reg_number_norm,completed_trips';
 const CALL_LOG_COLS = 'id,call_ref,agent_name,user_type,caller_name,caller_phone_norm,contact_reason,theme,routing_overridden,linked_ticket_id,sentiment,callback_scheduled_at,callback_status,claimed_by_name,claimed_until,additional_context,call_direction,call_outcome,call_started_at,handle_time_seconds';
 const EVENT_COLS = 'ticket_id,event_type,actor,note,created_at';
@@ -880,6 +881,7 @@ export async function persistKamMerchant(m: {
   kamName: string;
   team: string;
   completedTrips: number;
+  merchantStatus?: string;
 }) {
   const norm = m.phone.replace(/\D/g, '').replace(/^8801/, '01');
   const { error } = await supabase.from('merchant_kam_directory').upsert(
@@ -891,6 +893,7 @@ export async function persistKamMerchant(m: {
       kam_name: m.kamName,
       responsible_team: m.team,
       completed_trips: m.completedTrips,
+      ...(m.merchantStatus ? { merchant_status: m.merchantStatus } : {}),
     },
     { onConflict: 'reg_number_norm' }
   );

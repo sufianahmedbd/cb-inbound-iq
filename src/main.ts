@@ -1705,7 +1705,7 @@ import {
         c.merchant = kamMatch;
         c.merchantInKamMaster = true;
         // Edge Case E-04: completed_trips > 0 => Existing Merchant, 0 => New Merchant
-        c.callerType = kamMatch.completedTrips > 0 ? 'Existing Merchant' : 'New Merchant';
+        c.callerType = kamMatch.merchantStatus || (kamMatch.completedTrips > 0 ? 'Existing Merchant' : 'New Merchant');
       } else if (fbMatch) {
         c.merchant = Object.assign({}, fbMatch, { kamName: 'Complaint Management', team: 'Fallback (Not in KAM Master)' });
         c.merchantInKamMaster = false;
@@ -2308,7 +2308,7 @@ import {
               ${mq.length >= 2 ? (merchantMatches.length ? merchantMatches.map(m => `
                 <button type="button" class="btn xs" data-merchant-pick="${esc(String(m.phone || ''))}" style="display:block;width:100%;text-align:left;margin-top:6px;height:auto;padding:7px 10px">
                   <b>${esc(m.bizName || '')}</b> <span class="mono muted">${esc(m.phone || '')}</span><br>
-                  <span class="muted" style="font-size:11px">${esc(m.kamName || 'Complaint Management')} · ${m.completedTrips || 0} trips</span>
+                  <span class="muted" style="font-size:11px">${esc(m.kamName || 'Complaint Management')} · ${esc(m.merchantStatus || `${m.completedTrips || 0} trips`)}</span>
                 </button>`).join('') : `<p class="muted" style="font-size:12px;margin:6px 0 0">No loaded merchant matches “${esc(mq)}”.</p>`) : `<p class="muted" style="font-size:11.5px;margin:6px 0 0">Type at least 2 letters — searches the merchants already loaded on this device.</p>`}
             </div>
             ${c.merchant ? `
@@ -5110,15 +5110,35 @@ import {
      ADMIN VIEWS (5-COL KAM MASTER, 8-SHEET REGISTRY, TAXONOMY & REVAMP CATALOG)
      ======================================================================== */
   function renderAdminKAM() {
+    const kamStatusOf = m => m.merchantStatus || (m.completedTrips > 0 ? 'Existing Merchant' : 'New Merchant');
+    const kamStatusCounts = { existing: KAM_DIRECTORY.filter(m => kamStatusOf(m) === 'Existing Merchant').length, newMerchant: KAM_DIRECTORY.filter(m => kamStatusOf(m) === 'New Merchant').length };
+    let lastKamSyncText = '';
+    try { const lastSync = JSON.parse(localStorage.getItem('carrybee_kam_sync_last_v1') || 'null'); if (lastSync && lastSync.at) lastKamSyncText = `Last sync ${fmtStamp(new Date(lastSync.at))}: ${lastSync.count} merchants (${lastSync.inserted} new, ${lastSync.updated} updated, ${lastSync.skippedInvalid} invalid skipped).`; } catch (e) {}
+    let adminKamQuery = '';
     document.getElementById('app').innerHTML = `
       <div class="view-head">
         <div>
-          <h1>Admin · Strict 5-Col Merchant KAM Master</h1>
-          <p>Live-synced with Agent Call Desk. Only merchants listed in this 5-col sheet get a dedicated KAM; all other registered businesses automatically fall back to <b>Complaint Management</b>.</p>
+          <h1>Admin · Merchant KAM Master (Sheet-Synced)</h1>
+          <p>Source of truth: Google Sheet tab <b>KAM_Merchants</b> (“CarryBee Inbound CRM — Merchant KAM Master- Backend”). Edit the sheet (daily regular registrations = <b>New Merchant</b>; monthly funnel update = <b>Existing Merchant</b>), then click <b>Sync from sheet now</b>. Agents pick up changes live. Merchants not in this list fall back to <b>Complaint Management</b>.</p>
         </div>
       </div>
 
       <section class="panel panel-pad">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+          <b style="font-size:13px">${ic('refresh', 'sm')} Sync from Google Sheet (KAM_Merchants)</b>
+          <span class="pill acc">In CRM: ${KAM_DIRECTORY.length}</span>
+          <span class="pill acc">Existing: ${kamStatusCounts.existing}</span>
+          <span class="pill warn">New: ${kamStatusCounts.newMerchant}</span>
+          <span class="muted" style="font-size:12px">Columns: Business ID · Business Name · Reg Number · KAM Name · Responsible Team · Merchant Status</span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
+          <button type="button" class="btn pri" id="syncKamSheetBtn">${ic('refresh', 'sm')} Sync from sheet now</button>
+          <span class="muted" id="kamSyncResult" style="font-size:12px">${esc(lastKamSyncText)}</span>
+        </div>
+        <p class="muted" style="font-size:12px;margin:0 0 12px">Process: (1) update the sheet — new daily registrations get Merchant Status “New Merchant”, monthly funnel rows get “Existing Merchant”; (2) click sync. Sync adds/updates by Reg Number (bottom row wins for duplicates) and never deletes CRM merchants. Trips recorded before are preserved; Merchant Status from the sheet decides New vs Existing.</p>
+        <details style="margin-bottom:14px">
+          <summary style="cursor:pointer;font-weight:650;font-size:12.5px">Add one merchant manually (one-off — normally edit the sheet instead)</summary>
+          <div style="margin-top:10px">
         <div class="cols3" style="gap:8px;margin-bottom:8px">
           <input type="text" id="newBizName" placeholder="Business Name (e.g. Dhaka Glow)">
           <input type="tel" id="newBizPhone" placeholder="Merchant Registered Number (e.g. 01799887766)">
@@ -5130,21 +5150,14 @@ import {
           <button class="btn pri" id="addKamBtn">+ Add Merchant to 5-Col KAM Master</button>
         </div>
         <div id="newBizDupWarn" class="edge-box" style="margin-bottom:12px" hidden></div>
+          </div>
+        </details>
+        <input type="search" id="kamAdminSearch" placeholder="Search this list by business name, phone, KAM, team or status…" style="width:100%;margin-bottom:8px">
+        <div class="muted" id="kamAdminCount" style="font-size:12px;margin-bottom:6px"></div>
         <div class="tbl-wrap">
           <table class="clean">
-            <thead><tr><th>Col A: Business ID</th><th>Col B: Business Name</th><th>Col C: Merchant Registered Number</th><th>Col D: KAM Name</th><th>Col E: Responsible Team</th><th class="r">Completed Trips (E-04)</th></tr></thead>
-            <tbody>
-              ${KAM_DIRECTORY.map(m => `
-                <tr>
-                  <td class="mono">${esc(m.bizId)}</td>
-                  <td><b>${esc(m.bizName)}</b></td>
-                  <td class="mono">${esc(m.phone)}</td>
-                  <td><span class="pill purple">${esc(m.kamName)}</span></td>
-                  <td>${esc(m.team)}</td>
-                  <td class="r"><b>${m.completedTrips}</b> (${m.completedTrips > 0 ? 'Existing' : 'New'})</td>
-                </tr>
-              `).join('')}
-            </tbody>
+            <thead><tr><th>Business ID</th><th>Business Name</th><th>Reg Number</th><th>KAM Name</th><th>Responsible Team</th><th>Merchant Status</th><th class="r">Completed Trips</th></tr></thead>
+            <tbody id="kamAdminTbody"></tbody>
           </table>
         </div>
 
@@ -5179,6 +5192,51 @@ import {
       </section>
     `;
 
+    const renderKamRows = () => {
+      const tbody = document.getElementById('kamAdminTbody');
+      const countEl = document.getElementById('kamAdminCount');
+      if (!tbody) return;
+      const q = (adminKamQuery || '').trim().toLowerCase();
+      const filtered = q ? KAM_DIRECTORY.filter(m => [m.bizId, m.bizName, m.phone, m.kamName, m.team, kamStatusOf(m)].join(' ').toLowerCase().includes(q)) : KAM_DIRECTORY;
+      const shown = filtered.slice(0, 200);
+      tbody.innerHTML = shown.map(m => {
+        const st = kamStatusOf(m);
+        return `
+                <tr>
+                  <td class="mono">${esc(m.bizId)}</td>
+                  <td><b>${esc(m.bizName)}</b></td>
+                  <td class="mono">${esc(m.phone)}</td>
+                  <td><span class="pill purple">${esc(m.kamName)}</span></td>
+                  <td>${esc(m.team)}</td>
+                  <td><span class="pill ${st === 'Existing Merchant' ? 'acc' : 'warn'}">${esc(st)}</span></td>
+                  <td class="r"><b>${m.completedTrips}</b></td>
+                </tr>`;
+      }).join('') || '<tr><td colspan="7" class="muted" style="text-align:center">No merchants match.</td></tr>';
+      if (countEl) countEl.textContent = `Showing ${shown.length} of ${filtered.length} merchants${q ? ` matching “${adminKamQuery.trim()}”` : ''} (${KAM_DIRECTORY.length} in CRM) — refine the search to narrow the list.`;
+    };
+    renderKamRows();
+    const kamSearchEl = document.getElementById('kamAdminSearch');
+    if (kamSearchEl) kamSearchEl.addEventListener('input', e => { adminKamQuery = e.target.value; renderKamRows(); });
+    const syncKamBtn = document.getElementById('syncKamSheetBtn');
+    if (syncKamBtn) syncKamBtn.addEventListener('click', async () => {
+      const resultEl = document.getElementById('kamSyncResult');
+      syncKamBtn.disabled = true; syncKamBtn.textContent = 'Syncing from sheet…';
+      try {
+        const resp = await callWorkerApi('/api/sync/kam-master', { method: 'POST' });
+        const j = await resp.json().catch(() => ({}));
+        if (!resp.ok || j.ok === false) throw new Error(j.error || `HTTP ${resp.status}`);
+        const summary = { at: new Date().toISOString(), count: j.count, inserted: j.inserted, updated: j.updated, skippedInvalid: j.skippedInvalid };
+        try { localStorage.setItem('carrybee_kam_sync_last_v1', JSON.stringify(summary)); } catch (e) {}
+        if (resultEl) resultEl.textContent = `Last sync ${fmtStamp(new Date(summary.at))}: ${summary.count} merchants from sheet (${summary.inserted} new, ${summary.updated} updated, ${summary.skippedInvalid} invalid skipped).`;
+        showToast(`KAM sheet sync complete: ${j.count} merchants (${j.inserted} new, ${j.updated} updated).`);
+        await hydrateFromSupabase({ forceRender: true });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'sync failed';
+        if (resultEl) resultEl.textContent = `Sync failed: ${msg}`;
+        showToast(`KAM sheet sync failed: ${msg}`);
+        syncKamBtn.disabled = false; syncKamBtn.innerHTML = `${ic('refresh', 'sm')} Sync from sheet now`;
+      }
+    });
     const fbImportBtn = document.getElementById('fbImportBtn');
     if (fbImportBtn) fbImportBtn.addEventListener('click', async () => {
       const resultEl = document.getElementById('fbImportResult');
@@ -5243,7 +5301,7 @@ import {
       if (!Number.isInteger(completedTrips) || completedTrips < 0) { showToast('Completed trips must be 0 or more. Use 0 for a new merchant.'); return; }
       const dupKamIdx = KAM_DIRECTORY.findIndex(m => normPh(m.phone) === phone);
       if (dupKamIdx >= 0) {
-        Object.assign(KAM_DIRECTORY[dupKamIdx], { bizName, phone, kamName, team, completedTrips });
+        Object.assign(KAM_DIRECTORY[dupKamIdx], { bizName, phone, kamName, team, completedTrips, merchantStatus: completedTrips > 0 ? 'Existing Merchant' : 'New Merchant' });
         persistKamMerchant(KAM_DIRECTORY[dupKamIdx]).catch(() => {});
         showToast(`Updated existing merchant ${bizName} (${phone}) — no duplicate created.`);
         renderAdminKAM();
@@ -5254,7 +5312,7 @@ import {
       let bizNum = 1300 + KAM_DIRECTORY.length;
       let bizId = 'CB-M-' + bizNum;
       while (KAM_DIRECTORY.some(m => m.bizId === bizId)) { bizNum += 1; bizId = 'CB-M-' + bizNum; }
-      KAM_DIRECTORY.unshift({ bizId, bizName, phone, kamName, team, completedTrips, area: 'Dhaka', health: 'Healthy', sentiment: 'Positive', complaints30d: 0 });
+      KAM_DIRECTORY.unshift({ bizId, bizName, phone, kamName, team, completedTrips, merchantStatus: completedTrips > 0 ? 'Existing Merchant' : 'New Merchant', area: 'Dhaka', health: 'Healthy', sentiment: 'Positive', complaints30d: 0 });
       persistKamMerchant(KAM_DIRECTORY[0]).catch(() => {});
       showToast(`Added ${bizName} (${phone}) with ${completedTrips} completed trips. Switch to Agent View to test lookup.`);
       renderAdminKAM();

@@ -985,25 +985,42 @@ async function flushOutboxQueue(env: Env, sb: SupabaseClient, filterTicketId?: s
 
 async function syncMerchantKamSheet(env: Env, sb: SupabaseClient) {
   if (!env.GOOGLE_SERVICE_ACCOUNT_JSON) {
-    return {
-      ok: true,
-      mode: 'supabase_cached',
-      message: 'GOOGLE_SERVICE_ACCOUNT_JSON secret not set yet; serving live Supabase merchant_kam_directory.',
-    };
+    return { ok: false, error: 'Google Sheets service account is not configured on the Worker (GOOGLE_SERVICE_ACCOUNT_JSON secret missing).' };
   }
-  const token = await getGoogleAccessToken(env.GOOGLE_SERVICE_ACCOUNT_JSON);
-  const rows = await readSheetRange(token, env.SHEET_MERCHANT_KAM_MASTER_ID, 'KAM_Merchants!A2:E5000');
+  const sourceId = env.SHEET_KAM_MERCHANTS_SOURCE_ID || env.SHEET_MERCHANT_KAM_MASTER_ID;
+  if (!sourceId) {
+    return { ok: false, error: 'KAM sheet source spreadsheet is not configured (SHEET_KAM_MERCHANTS_SOURCE_ID).' };
+  }
+  let rows: string[][];
+  try {
+    const token = await getGoogleAccessToken(env.GOOGLE_SERVICE_ACCOUNT_JSON);
+    rows = await readSheetRange(token, sourceId, 'KAM_Merchants!A2:F20000');
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Google Sheets read failed';
+    return { ok: false, error: `Could not read the KAM_Merchants sheet (${msg}). Check the sheet is shared with the Worker service account as Viewer.` };
+  }
+  const mapMerchantStatus = (raw: unknown): string => {
+    const t = String(raw || '').trim().toLowerCase();
+    if (t.includes('funnel') || t.includes('exist')) return 'Existing Merchant';
+    if (t.includes('regular') || t.includes('new')) return 'New Merchant';
+    return '';
+  };
   const dedup = new Map<string, Record<string, unknown>>();
+  let skippedInvalid = 0;
+  let validRows = 0;
   rows.forEach((r, idx) => {
-    const bizId = (r[0] || '').trim();
-    const bizName = (r[1] || '').trim();
-    const rawPhone = (r[2] || '').trim();
-    const kamName = (r[3] || '').trim();
-    const team = (r[4] || 'Business Team (KAM)').trim();
-    if (!bizId || !rawPhone) return;
+    const bizIdIn = String(r[0] || '').trim();
+    const bizName = String(r[1] || '').trim();
+    const rawPhone = String(r[2] || '').trim();
+    const kamName = String(r[3] || '').trim();
+    const team = String(r[4] || '').trim() || 'Business Team (KAM)';
+    const merchantStatus = mapMerchantStatus(r[5]);
     let norm = rawPhone.replace(/\D/g, '');
     if (norm.startsWith('8801') && norm.length === 13) norm = norm.slice(2);
     if (norm.length === 10 && norm.startsWith('1')) norm = '0' + norm;
+    if (!bizName || norm.length < 10 || norm.length > 15) { skippedInvalid++; return; }
+    validRows++;
+    const bizId = bizIdIn || `CB-M-${norm.slice(-6)}`;
     // Bottom-most row wins per PRD §4.3
     dedup.set(norm, {
       business_id: bizId,
@@ -1012,22 +1029,69 @@ async function syncMerchantKamSheet(env: Env, sb: SupabaseClient) {
       reg_number_norm: norm,
       kam_name: kamName || 'Complaint Management',
       responsible_team: team,
+      merchant_status: merchantStatus || null,
       sheet_row_number: idx + 2,
       synced_at: new Date().toISOString(),
     });
   });
 
   const payload = Array.from(dedup.values());
+  let inserted = payload.length;
+  let updated = 0;
   if (payload.length > 0) {
-    await sb.from('merchant_kam_directory').upsert(payload, { onConflict: 'reg_number_norm' });
+    const tripsByPhone = new Map<string, number>();
+    for (let from = 0; ; from += 1000) {
+      const { data: existingPage, error: existingError } = await sb
+        .from('merchant_kam_directory')
+        .select('reg_number_norm,completed_trips')
+        .range(from, from + 999);
+      if (existingError) {
+        return { ok: false, error: `Could not read existing CRM merchants: ${existingError.message}` };
+      }
+      (existingPage || []).forEach((e: any) => tripsByPhone.set(String(e.reg_number_norm), Number(e.completed_trips ?? 0)));
+      if (!existingPage || existingPage.length < 1000) break;
+    }
+    updated = tripsByPhone.size;
+    inserted = Math.max(0, payload.length - updated);
+    payload.forEach(p => {
+      const phone = String(p.reg_number_norm);
+      p.completed_trips = tripsByPhone.has(phone)
+        ? tripsByPhone.get(phone)
+        : (p.merchant_status === 'New Merchant' ? 0 : 10);
+    });
+    for (let i = 0; i < payload.length; i += 500) {
+      const { error } = await sb
+        .from('merchant_kam_directory')
+        .upsert(payload.slice(i, i + 500), { onConflict: 'reg_number_norm' });
+      if (error) {
+        return { ok: false, error: `Database upsert failed at row ${i + 1}: ${error.message}` };
+      }
+    }
   }
+  const statusCounts = { existing: 0, newMerchant: 0, unspecified: 0 };
+  payload.forEach(p => {
+    if (p.merchant_status === 'Existing Merchant') statusCounts.existing++;
+    else if (p.merchant_status === 'New Merchant') statusCounts.newMerchant++;
+    else statusCounts.unspecified++;
+  });
   await sb.from('sync_cursors').upsert({
     sync_key: 'KAM_MASTER',
     last_cursor_ts: new Date().toISOString(),
-    last_run_status: `Synced ${payload.length} merchants`,
+    last_run_status: `Synced ${payload.length} merchants (${inserted} new, ${updated} updated) from KAM_Merchants sheet`,
     updated_at: new Date().toISOString(),
   });
-  return { ok: true, count: payload.length };
+  return {
+    ok: true,
+    count: payload.length,
+    rowsRead: rows.length,
+    validRows,
+    inserted,
+    updated,
+    skippedInvalid,
+    duplicatesCollapsed: Math.max(0, validRows - payload.length),
+    statusCounts,
+    syncedAt: new Date().toISOString(),
+  };
 }
 
 // Direct Global Issue Tracker Read-Through (60s cron — Workaround W-2 & W-3)
