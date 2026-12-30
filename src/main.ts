@@ -14,6 +14,7 @@ import {
   persistNewTicket,
   persistTicketUpdate,
   persistKamMerchant,
+  persistBusinessFallbackBulk,
   persistOverflowSimulation,
   persistChurnWeights,
   logCsvExportAudit,
@@ -739,6 +740,8 @@ import {
     lastSaved: null,
     selectedIssueId: 'INB-901',
     boardFilter: { team: '', q: '', chip: 'all' },
+    exportSelTickets: [],
+    exportSelLogs: [],
     logFilter: 'all',
     streamFilter: 'all',
     dashPeriod: 'wow',
@@ -892,6 +895,104 @@ import {
     const myCallbacks = pendingCallbacks().filter(l => l.agent === myName).length;
     const dueReminders = ISSUES.filter(t => t.status !== 'Closed' && t.reminderAt && new Date(t.reminderAt) <= n).length;
     return { myName, callsToday: myCalls.length, ticketsToday: myTicketsToday, myCallbacks, dueReminders };
+  }
+
+  function suggestCategories(noteText, curCat, curSub) {
+    const text = String(noteText || '').toLowerCase();
+    if (text.trim().length < 12) return [];
+    const tokens = [...new Set(text.match(/[a-z][a-z0-9]{2,}/g) || [])];
+    if (!tokens.length) return [];
+    const stop = new Set(['the','and','for','with','from','this','that','have','been','call','caller','issue','please','since','when','what','merchant','customer','parcel','delivery','today','now','has','are','was','were','will','your','you','our','get','got']);
+    const scored = [];
+    for (const entry of ISSUE_TAXONOMY_CATALOG) {
+      if (entry.lifecycle_status !== 'active') continue;
+      if (entry.category_name === curCat && entry.subcategory_name === curSub) continue;
+      const subName = String(entry.subcategory_name || '').toLowerCase();
+      const catName = String(entry.category_name || '').toLowerCase();
+      const when = String(entry.when_to_select || '').toLowerCase();
+      const rule = String(entry.resolution_rule || '').toLowerCase();
+      let score = 0;
+      if (subName.length > 3 && text.includes(subName)) score += 6;
+      if (catName.length > 3 && text.includes(catName)) score += 4;
+      for (const tok of tokens) {
+        if (stop.has(tok) || tok.length < 4) continue;
+        if (subName.includes(tok)) score += 3;
+        else if (when.includes(tok)) score += 2;
+        if (catName.includes(tok)) score += 2;
+        if (rule.includes(tok)) score += 1;
+      }
+      if (score >= 3) scored.push({ entry, score });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    const out = []; const seenPairs = new Set();
+    for (const item of scored) {
+      const key = item.entry.category_name + '|' + item.entry.subcategory_name;
+      if (seenPairs.has(key)) continue;
+      seenPairs.add(key); out.push(item);
+      if (out.length >= 3) break;
+    }
+    return out;
+  }
+
+  function feedbackScriptFor(t) {
+    const who = t.callerName || 'there';
+    const subject = plainText(t.reasonName || 'your issue');
+    const cons = [t.consignment, ...(t.extraConsignments || [])].filter(Boolean).join(', ');
+    const consPart = cons ? ` for parcel ${cons}` : '';
+    const updatePart = t.resolutionSummary ? `The update we received was: ${plainText(t.resolutionSummary)} ` : '';
+    return `Hello ${who}, this is ${CURRENT_AGENT} from Carrybee InboundIQ. I am calling to confirm your ticket ${t.id} (${subject})${consPart} is now resolved. ${updatePart}Has this been fully resolved for you?`;
+  }
+
+  function parseFallbackImport(text) {
+    const rows = []; let invalid = 0;
+    let firstContentSeen = false;
+    String(text || '').split(/\r?\n/).forEach(line => {
+      const raw = line.trim();
+      if (!raw) return;
+      const parts = raw.split(/[\t|,;]+/).map(x => x.trim()).filter(x => x !== '');
+      if (!parts.length) { invalid++; return; }
+      const hasPhonePart = parts.some(x => x.replace(/\D/g, '').length >= 10);
+      if (!firstContentSeen) {
+        firstContentSeen = true;
+        if (!hasPhonePart && /business|phone|mobile|name|trips/i.test(raw)) return;
+      }
+      const phonePart = parts.find(x => x.replace(/\D/g, '').length >= 10);
+      if (!phonePart) { invalid++; return; }
+      const phone = phonePart.replace(/\D/g, '').replace(/^8801/, '01');
+      if (phone.length < 10 || phone.length > 15) { invalid++; return; }
+      const nonPhone = parts.filter(x => x !== phonePart);
+      const numeric = nonPhone.filter(x => /^\d{1,7}$/.test(x));
+      const trips = numeric.length ? Number(numeric[numeric.length - 1]) : 0;
+      const nameParts = nonPhone.filter(x => !/^\d{1,7}$/.test(x));
+      rows.push({ bizName: nameParts.join(' ').trim() || `Business (${phone})`, phone, completedTrips: trips || 0 });
+    });
+    return { rows, invalid };
+  }
+
+  function computeRealBI() {
+    const openList = ISSUES.filter(t => t.status !== 'Closed');
+    const byTeam = {};
+    openList.forEach(t => { byTeam[t.owner] = (byTeam[t.owner] || 0) + 1; });
+    const teamList = Object.entries(byTeam).sort((a, b) => b[1] - a[1]);
+    const byPrio = { P1: 0, P2: 0, P3: 0, P4: 0 };
+    ISSUES.forEach(t => { if (byPrio[t.prio] !== undefined) byPrio[t.prio] += 1; });
+    const connectedCalls = CALL_LOGS.filter(l => l.outcome === 'connected' || l.outcome === 'outgoing').length;
+    const logOnlyCalls = CALL_LOGS.filter(l => !l.ticketId).length;
+    return {
+      totalTickets: ISSUES.length,
+      openTickets: openList.length,
+      closedTickets: ISSUES.length - openList.length,
+      awaitingConfirm: ISSUES.filter(t => t.awaitingConfirm || t.status === 'Resolved').length,
+      reopened: ISSUES.filter(t => t.reopened).length,
+      overdue: ISSUES.filter(t => t.status !== 'Closed' && slaStatus(t).key === 'over').length,
+      teamList, byPrio,
+      totalCalls: CALL_LOGS.length,
+      connectedCalls,
+      connRate: CALL_LOGS.length ? ((connectedCalls / CALL_LOGS.length) * 100).toFixed(1) : '0.0',
+      ticketedCalls: CALL_LOGS.length - logOnlyCalls,
+      logOnlyCalls,
+      pendingCallbacks: pendingCallbacks().length
+    };
   }
 
   function pushEvent(issue, kind, by, text) {
@@ -2076,6 +2177,7 @@ import {
     const merchantMatches = mq.length >= 2 ? [...KAM_DIRECTORY, ...BUSINESS_FALLBACK].filter(m => String(m.bizName || '').toLowerCase().includes(mq) || (mqDigits.length >= 3 && String(m.phone || '').replace(/\D/g, '').includes(mqDigits))).slice(0, 6) : [];
     const callerHistory = [...callerTickets.map(t => ({ kind: 'ticket', at: new Date(t.createdAt), t })), ...callerCalls.map(l => ({ kind: 'call', at: new Date(l.startedAt), l }))].sort((a, b) => b.at - a.at).slice(0, 8);
     const todayStats = myTodayStats();
+    const noteSuggestions = suggestCategories(c.note, c.issueCategory, c.issueSubcategory);
     const r = selectedReason();
     const activeIssueCatalog = ISSUE_TAXONOMY_CATALOG.filter(entry => entry.lifecycle_status === 'active');
     const issueCategories = [...new Set(activeIssueCatalog.map(entry => entry.category_name).filter(Boolean))].sort((a,b) => a.localeCompare(b));
@@ -2364,6 +2466,13 @@ import {
               </div>
               ${c.issueCategory ? `<div class="quick-pick-row" aria-label="Quick pick subcategory">
                 ${issueSubs.slice(0, 10).map(entry => `<button type="button" class="btn xs ${c.issueSubcategory===entry.subcategory_name?'pri':''}" data-issue-subcategory-pick="${esc(entry.subcategory_name)}">${esc(entry.subcategory_name)}</button>`).join('')}
+              </div>` : ''}
+              ${noteSuggestions.length ? `<div class="edge-box" style="margin-top:10px">
+                <b>${ic('zap', 'sm')} ${isAdminView() ? 'Suggested from your note (keyword match — tap to apply)' : 'Suggested from your note — tap to use'}</b>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px">
+                  ${noteSuggestions.map(sgn => `<button type="button" class="btn xs soft" data-suggest-pair="${esc(sgn.entry.category_name)}|||${esc(sgn.entry.subcategory_name)}" title="${esc(sgn.entry.when_to_select || 'Tap to apply')}">${esc(sgn.entry.category_name)} › ${esc(sgn.entry.subcategory_name)}</button>`).join('')}
+                </div>
+                <div class="muted" style="font-size:11px;margin-top:5px">Based only on words in your note and the loaded category list. Nothing is applied until you tap.</div>
               </div>` : ''}
               ${ISSUE_TAXONOMY_CATALOG.filter(entry => entry.lifecycle_status === 'active').length === 0 ? `<div class="edge-box" role="status" style="margin-top:10px">
                 <b>${ISSUE_TAXONOMY_LOAD_ERROR ? 'Issue categories could not be loaded.' : 'No active issue categories were returned.'}</b>
@@ -2737,6 +2846,22 @@ import {
       if (entry.priority && !STATE.call.prioEdited) STATE.call.prio = entry.priority;
       STATE.call.reasonId = '';
       saveCallDraftToStorage();
+      renderCallDesk();
+    }));
+    document.querySelectorAll('[data-suggest-pair]').forEach(button => button.addEventListener('click', () => {
+      const pair = String(button.dataset.suggestPair || '').split('|||');
+      const entry = ISSUE_TAXONOMY_CATALOG.find(row => row.category_name === pair[0] && row.subcategory_name === pair[1] && row.lifecycle_status === 'active');
+      if (!entry) return;
+      STATE.call.issueCategory = entry.category_name;
+      STATE.call.issueSubcategory = entry.subcategory_name;
+      STATE.call.trackerPushEnabled = true;
+      STATE.call.callType = entry.call_type || STATE.call.callType;
+      STATE.call.inboundCcPriorityScale = entry.priority_scale_inbound_cc || '';
+      STATE.call.inboundCcPriorityCategory = entry.priority_category_inbound_cc || '';
+      if (entry.priority && !STATE.call.prioEdited) STATE.call.prio = entry.priority;
+      STATE.call.reasonId = '';
+      saveCallDraftToStorage();
+      showToast(`Applied suggestion: ${entry.category_name} › ${entry.subcategory_name}`);
       renderCallDesk();
     }));
     document.querySelectorAll('[data-calltype]').forEach(b => b.addEventListener('click', () => {
@@ -3153,6 +3278,7 @@ import {
      SHARED VIEW: FOLLOW-UP & ISSUE BOARD (WITH PARCEL REFRESH + HARD GATE)
      ======================================================================== */
   function renderFollowUpBoard() {
+    STATE.exportSelTickets = (STATE.exportSelTickets || []).filter(id => ISSUES.some(t => t.id === id));
     const cbs = pendingCallbacks();
     const f = STATE.boardFilter;
     const q = f.q.trim().toLowerCase();
@@ -3177,6 +3303,7 @@ import {
         </div>
         <div style="display:flex;gap:8px;align-items:center">
           ${canExport ? `<button class="btn sm" id="exportIssuesBtn">${ic('download', 'sm')} ${isAdminView() ? 'Export Team CSV (BOM)' : 'Export CSV'}</button>` : ''}
+          ${canExport ? `<button type="button" class="btn sm" id="exportSelectedIssuesBtn" ${STATE.exportSelTickets.length ? '' : 'disabled'}>Export selected (<span id="exportSelTicketCount">${STATE.exportSelTickets.length}</span>)</button>` : ''}
           ${canActAsAgent(STATE.role) ? `<button class="btn pri" id="goDeskBtn">${ic('phone', 'sm')} Log Call</button>` : ''}
         </div>
       </div>
@@ -3240,6 +3367,7 @@ import {
             const sl = slaStatus(t), si = stepIndex(t), tp = trackerPillFor(t);
             return `
               <button class="irow ${t.id === STATE.selectedIssueId ? 'sel' : ''} ${t.reopened ? 'reopened-row' : ''}" data-issue="${t.id}" style="--pc:var(--p-${t.prio.toLowerCase()})">
+                <span class="export-check" title="Select for export"><input type="checkbox" data-export-ticket="${esc(t.id)}" ${STATE.exportSelTickets.includes(t.id) ? 'checked' : ''} style="width:auto;min-height:0" aria-label="Select ticket for export"></span>
                 <span class="pbar"></span>
                 <div class="mid">
                   <div class="irow-l1">
@@ -3274,14 +3402,18 @@ import {
 
     const gd = document.getElementById('goDeskBtn');
     if (gd) gd.addEventListener('click', () => { STATE.tab = 'desk'; render(); });
+    const issueExportRow = t => [t.id, t.globalId || '', isAdminView() ? t.track : displayOwner(t.owner), displayOwner(t.owner), t.callerName, t.phone, isAdminView() ? `${t.reasonCode} ${t.reasonName}` : plainText(t.reasonName), displayPriority(t.prio), t.status, fmtStamp(t.createdAt)];
+    const issueExportHeaders = ['Ticket ID', 'Global ID', isAdminView() ? 'Track' : 'Queue', 'Owner', 'Merchant/Caller', 'Phone', 'Reason', 'Priority', 'Status', 'Created'];
     const expIss = document.getElementById('exportIssuesBtn');
     if (expIss) expIss.addEventListener('click', () => {
-      exportCSVWithBOM(
-        'carrybee_inboundiq_issues.csv',
-        ['Ticket ID', 'Global ID', isAdminView() ? 'Track' : 'Queue', 'Owner', 'Merchant/Caller', 'Phone', 'Reason', 'Priority', 'Status', 'Created'],
-        list.map(t => [t.id, t.globalId || '', isAdminView() ? t.track : displayOwner(t.owner), displayOwner(t.owner), t.callerName, t.phone, isAdminView() ? `${t.reasonCode} ${t.reasonName}` : plainText(t.reasonName), displayPriority(t.prio), t.status, fmtStamp(t.createdAt)]),
-        'Team Issues Export'
-      );
+      exportCSVWithBOM('carrybee_inboundiq_issues.csv', issueExportHeaders, list.map(issueExportRow), 'Team Issues Export');
+    });
+    const expSelIss = document.getElementById('exportSelectedIssuesBtn');
+    if (expSelIss) expSelIss.addEventListener('click', () => {
+      const sel = ISSUES.filter(t => STATE.exportSelTickets.includes(t.id));
+      if (!sel.length) { showToast('Select at least one ticket with its checkbox, then export.'); return; }
+      exportCSVWithBOM('carrybee_inboundiq_issues_selected.csv', issueExportHeaders, sel.map(issueExportRow), 'Selected Issues Export');
+      showToast(`Exported ${sel.length} selected ticket(s).`);
     });
     document.querySelectorAll('[data-cb-dial]').forEach(b => b.addEventListener('click', () => startOutgoingCallback(b.dataset.cbDial)));
     document.querySelectorAll('[data-cb-release]').forEach(b => b.addEventListener('click', async () => {
@@ -3337,6 +3469,19 @@ import {
     });
     document.querySelectorAll('[data-chip]').forEach(b => b.addEventListener('click', () => { STATE.boardFilter.chip = b.dataset.chip; renderFollowUpBoard(); }));
     document.querySelectorAll('[data-issue]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.issue; renderFollowUpBoard(); }));
+    document.querySelectorAll('[data-export-ticket]').forEach(chk => {
+      chk.addEventListener('click', e => e.stopPropagation());
+      chk.addEventListener('change', () => {
+        const id = chk.dataset.exportTicket;
+        const i = STATE.exportSelTickets.indexOf(id);
+        if (chk.checked && i < 0) STATE.exportSelTickets.push(id);
+        if (!chk.checked && i >= 0) STATE.exportSelTickets.splice(i, 1);
+        const cnt = document.getElementById('exportSelTicketCount');
+        if (cnt) cnt.textContent = String(STATE.exportSelTickets.length);
+        const btn = document.getElementById('exportSelectedIssuesBtn');
+        if (btn) btn.disabled = STATE.exportSelTickets.length === 0;
+      });
+    });
     if (sel) bindDetailEvents(sel);
   }
 
@@ -3421,6 +3566,20 @@ import {
               <span class="pill mute">Attempts: ${t.feedbackAttempts || 0}/3</span>
             </div>
             <div style="font-size:12px;color:var(--ink-2);margin:4px 0 8px">${esc(t.resolutionSummary || 'Owner resolved issue.')}</div>
+            ${(() => { const script = feedbackScriptFor(t); return `
+              <details style="margin:8px 0">
+                <summary style="cursor:pointer;font-weight:650;font-size:12.5px">${ic('phone', 'sm')} Feedback call helper — suggested opening &amp; checklist</summary>
+                <div style="margin-top:8px;font-size:12.5px;color:var(--ink-2)">
+                  <div style="padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--surface)">${esc(script)} ${copyBtn(script, 'Feedback call script')}</div>
+                  <ul style="margin:8px 0 4px;padding-left:18px">
+                    <li>Confirm you are speaking to <b>${esc(t.callerName)}</b> (${esc(t.phone)}) ${copyBtn(t.phone, 'Caller phone')}</li>
+                    <li>Read the resolution above, then ask if it has been fully resolved.</li>
+                    <li>Attempt ${Math.min(3, (t.feedbackAttempts || 0) + 1)} of 3 — if not reachable, tap Not Reachable and the next try is set automatically.</li>
+                    <li>Tap <b>Solved</b> only when the caller confirms; <b>Not Solved</b> reopens it for the team.</li>
+                  </ul>
+                  <button type="button" class="btn xs soft" data-copy="${esc(t.resolutionSummary || '')}" data-copy-label="Resolution summary"${t.resolutionSummary ? '' : ' disabled'}>Copy resolution summary</button>
+                </div>
+              </details>`; })()}
             <div style="display:flex;gap:7px;flex-wrap:wrap">
               <button class="btn sm good" id="confirmSolvedBtn">${ic('check', 'sm')} Solved</button>
               <button class="btn sm bad-btn" id="reopenIssueBtn">${ic('repeat', 'sm')} ${isAdminView() ? 'Not Solved (E-16)' : 'Not Solved'}</button>
@@ -3690,6 +3849,7 @@ import {
      SHARED VIEW: CALL LOGS (TICKETED + LOG-ONLY NON-TICKETED)
      ======================================================================== */
   function renderCallLogs() {
+    STATE.exportSelLogs = (STATE.exportSelLogs || []).filter(id => CALL_LOGS.some(l => l.id === id));
     const notTickN = CALL_LOGS.filter(l => !l.ticketId).length;
     const tickN = CALL_LOGS.filter(l => !!l.ticketId).length;
     const cbN = CALL_LOGS.filter(l => l.outcome === 'callback' || l.callbackAt).length;
@@ -3714,6 +3874,7 @@ import {
         </div>
         <div style="display:flex;gap:8px;align-items:center">
           ${canExport ? `<button class="btn sm" id="exportLogsBtn">${ic('download', 'sm')} ${isAdminView() ? 'Export Call Logs (UTF-8 BOM)' : 'Export CSV'}</button>` : ''}
+          ${canExport ? `<button type="button" class="btn sm" id="exportSelectedLogsBtn" ${STATE.exportSelLogs.length ? '' : 'disabled'}>Export selected (<span id="exportSelLogCount">${STATE.exportSelLogs.length}</span>)</button>` : ''}
           ${canActAsAgent(STATE.role) ? `<button class="btn pri" id="newCallFromLog">${ic('phone', 'sm')} Log Call</button>` : ''}
         </div>
       </div>
@@ -3730,12 +3891,13 @@ import {
       <section class="panel">
         <div class="tbl-wrap">
           <table class="clean">
-            <thead><tr><th>Log ID &amp; Time</th><th>Direction &amp; Outcome</th><th>Caller / Merchant</th><th>Reason / Notes</th><th>Ticket</th><th>Agent</th><th class="r">Action</th></tr></thead>
+            <thead><tr><th style="width:34px">Export</th><th>Log ID &amp; Time</th><th>Direction &amp; Outcome</th><th>Caller / Merchant</th><th>Reason / Notes</th><th>Ticket</th><th>Agent</th><th class="r">Action</th></tr></thead>
             <tbody>
               ${rows.map(l => {
                 const om = outcomeMeta(l.outcome);
                 return `
                   <tr>
+                    <td style="width:34px"><input type="checkbox" data-export-log="${esc(l.id)}" ${STATE.exportSelLogs.includes(l.id) ? 'checked' : ''} style="width:auto;min-height:0" aria-label="Select call log for export"></td>
                     <td><b class="mono">${esc(l.id)}</b><div class="muted" style="font-size:11.5px">${fmtStamp(l.startedAt)} · ${mmss(l.durationSec)}</div></td>
                     <td><span class="pill ${l.direction === 'Outgoing' ? 'purple' : 'mute'}">${l.direction === 'Outgoing' ? ic('phone-out', 'sm') + ' Outgoing' : ic('phone-in', 'sm') + ' Incoming'}</span><div style="margin-top:4px"><span class="pill ${om.pill}">${esc(om.label)}</span></div></td>
                     <td><b>${esc(l.callerName)}</b><div class="mono muted" style="font-size:11.5px">${esc(l.phone)}</div><span class="muted" style="font-size:11px">${esc(l.callerType)} · ${esc(l.sentiment)}</span></td>
@@ -3754,14 +3916,31 @@ import {
 
     const nc = document.getElementById('newCallFromLog');
     if (nc) nc.addEventListener('click', () => { STATE.tab = 'desk'; render(); });
+    const logExportRow = l => [l.id, fmtStamp(l.startedAt), mmss(l.durationSec), l.direction, outcomeMeta(l.outcome).label, l.callerName, l.phone, l.callerType, isAdminView() ? l.reasonName : plainText(l.reasonName), l.ticketId || (isAdminView() ? 'LOG-ONLY' : 'No ticket'), l.sentiment, l.agent, isAdminView() ? l.note : plainText(l.note)];
+    const logExportHeaders = ['Log ID', 'Started At', 'Duration', 'Direction', 'Outcome', 'Caller', 'Phone', 'Caller Type', 'Reason', 'Ticket ID', 'Sentiment', 'Agent', 'Note'];
     const expLogs = document.getElementById('exportLogsBtn');
     if (expLogs) expLogs.addEventListener('click', () => {
-      exportCSVWithBOM(
-        'carrybee_inboundiq_call_logs.csv',
-        ['Log ID', 'Started At', 'Duration', 'Direction', 'Outcome', 'Caller', 'Phone', 'Caller Type', 'Reason', 'Ticket ID', 'Sentiment', 'Agent', 'Note'],
-        rows.map(l => [l.id, fmtStamp(l.startedAt), mmss(l.durationSec), l.direction, outcomeMeta(l.outcome).label, l.callerName, l.phone, l.callerType, isAdminView() ? l.reasonName : plainText(l.reasonName), l.ticketId || (isAdminView() ? 'LOG-ONLY' : 'No ticket'), l.sentiment, l.agent, isAdminView() ? l.note : plainText(l.note)]),
-        'Call Interaction Ledger'
-      );
+      exportCSVWithBOM('carrybee_inboundiq_call_logs.csv', logExportHeaders, rows.map(logExportRow), 'Call Interaction Ledger');
+    });
+    const expSelLogs = document.getElementById('exportSelectedLogsBtn');
+    if (expSelLogs) expSelLogs.addEventListener('click', () => {
+      const sel = CALL_LOGS.filter(l => STATE.exportSelLogs.includes(l.id));
+      if (!sel.length) { showToast('Select at least one call log with its checkbox, then export.'); return; }
+      exportCSVWithBOM('carrybee_inboundiq_call_logs_selected.csv', logExportHeaders, sel.map(logExportRow), 'Selected Call Logs Export');
+      showToast(`Exported ${sel.length} selected call log(s).`);
+    });
+    document.querySelectorAll('[data-export-log]').forEach(chk => {
+      chk.addEventListener('click', e => e.stopPropagation());
+      chk.addEventListener('change', () => {
+        const id = chk.dataset.exportLog;
+        const i = STATE.exportSelLogs.indexOf(id);
+        if (chk.checked && i < 0) STATE.exportSelLogs.push(id);
+        if (!chk.checked && i >= 0) STATE.exportSelLogs.splice(i, 1);
+        const cnt = document.getElementById('exportSelLogCount');
+        if (cnt) cnt.textContent = String(STATE.exportSelLogs.length);
+        const btn = document.getElementById('exportSelectedLogsBtn');
+        if (btn) btn.disabled = STATE.exportSelLogs.length === 0;
+      });
     });
     document.querySelectorAll('[data-lf]').forEach(b => b.addEventListener('click', () => { STATE.logFilter = b.dataset.lf; renderCallLogs(); }));
     document.querySelectorAll('[data-cb-dial]').forEach(b => b.addEventListener('click', () => startOutgoingCallback(b.dataset.cbDial)));
@@ -4160,6 +4339,7 @@ import {
     const confirmCount = ISSUES.filter(t => t.awaitingConfirm || t.status === 'Resolved').length;
     const reopenCount = ISSUES.filter(t => t.reopened).length;
     const qa = computeQAHealth();
+    const bi = computeRealBI();
 
     // Negativity attribution by owner team from Top 10 Calling Reasons
     const negByOwner = {};
@@ -4213,6 +4393,49 @@ import {
           </div>
         </div>
       </div>
+
+      <section class="panel panel-pad" style="margin-bottom:14px">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+          <b>${ic('chart', 'sm')} ${isAdminView() ? 'Real Numbers — Loaded Records' : 'Live numbers from loaded records'}</b>
+          <span class="muted" style="font-size:11.5px">${isAdminView() ? `Computed in this browser from the latest ${ISSUES.length} tickets and ${CALL_LOGS.length} call logs currently loaded (200-record windows plus live updates).` : `Counts from the records loaded on this device (${ISSUES.length} tickets · ${CALL_LOGS.length} calls).`}</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+          <span class="pill acc">Tickets loaded: ${bi.totalTickets}</span>
+          <span class="pill acc">Open: ${bi.openTickets}</span>
+          <span class="pill mute">Closed: ${bi.closedTickets}</span>
+          <span class="pill warn">Feedback calls waiting: ${bi.awaitingConfirm}</span>
+          <span class="pill ${bi.reopened ? 'bad' : 'mute'}">Reopened: ${bi.reopened}</span>
+          <span class="pill ${bi.overdue ? 'bad' : 'mute'}">Overdue now: ${bi.overdue}</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+          <span class="pill acc">Calls loaded: ${bi.totalCalls}</span>
+          <span class="pill acc">Connected: ${bi.connectedCalls} (${bi.connRate}%)</span>
+          <span class="pill mute">With a ticket: ${bi.ticketedCalls}</span>
+          <span class="pill mute">Without a ticket: ${bi.logOnlyCalls}</span>
+          <span class="pill warn">Callbacks waiting: ${bi.pendingCallbacks}</span>
+        </div>
+        <div class="cols2" style="gap:16px">
+          <div>
+            <div class="eyebrow" style="margin-bottom:6px">${isAdminView() ? 'Open Tickets by Owner Queue (loaded)' : 'Open tickets by team'}</div>
+            ${bi.teamList.length ? bi.teamList.slice(0, 6).map(([own, cnt]) => `
+              <div class="hbar-row" style="grid-template-columns:150px minmax(0,1fr) 44px">
+                <span>${esc(displayOwner(own))}</span>
+                <div class="hbar-track"><i style="width:${bi.teamList[0][1] ? (cnt / bi.teamList[0][1] * 100).toFixed(1) : 0}%;background:var(--accent)"></i></div>
+                <b class="num" style="text-align:right">${cnt}</b>
+              </div>`).join('') : '<p class="muted" style="font-size:12px">No open tickets in the loaded records.</p>'}
+          </div>
+          <div>
+            <div class="eyebrow" style="margin-bottom:6px">${isAdminView() ? 'Loaded Tickets by Priority' : 'Tickets by priority'}</div>
+            ${['P1', 'P2', 'P3', 'P4'].map(p => `
+              <div class="hbar-row" style="grid-template-columns:150px minmax(0,1fr) 44px">
+                <span>${esc(displayPriority(p))}</span>
+                <div class="hbar-track"><i style="width:${bi.totalTickets ? (bi.byPrio[p] / bi.totalTickets * 100).toFixed(1) : 0}%;background:var(--${p === 'P1' ? 'bad' : p === 'P2' ? 'warn' : 'ink-3'})"></i></div>
+                <b class="num" style="text-align:right">${bi.byPrio[p]}</b>
+              </div>`).join('')}
+            <div class="muted" style="font-size:11.5px;margin-top:6px">${isAdminView() ? 'Priority counts use priority_scale on loaded crm_tickets rows.' : 'Based on the tickets loaded on this device.'}</div>
+          </div>
+        </div>
+      </section>
 
       ${renderCtrlLegend()}
 
@@ -4921,6 +5144,15 @@ import {
 
         <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
           <div class="eyebrow" style="margin-bottom:6px">Registered Businesses NOT in KAM Master → Auto-Fallback to "Complaint Management"</div>
+          <div style="margin-bottom:12px">
+            <div class="muted" style="font-size:12px;margin-bottom:6px">Populate this list from your business-master file: paste rows below (one per line: <b>Business Name | Phone | Trips</b> — tab, pipe or comma separated) or choose a .csv/.txt file, then import. Numbers already in the KAM Master are skipped; numbers already in this fallback list are skipped.</div>
+            <textarea id="fbImportText" rows="4" placeholder="Dhaka Glow Traders | 01799887766 | 120" style="width:100%"></textarea>
+            <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center">
+              <input type="file" id="fbImportFile" accept=".csv,.txt,text/csv,text/plain">
+              <button type="button" class="btn sm pri" id="fbImportBtn">Import businesses to fallback list</button>
+              <span class="muted" id="fbImportResult" style="font-size:12px"></span>
+            </div>
+          </div>
           <div class="tbl-wrap">
             <table class="clean">
               <thead><tr><th>Business ID</th><th>Business Name</th><th>Registered Phone</th><th>Auto-Assigned KAM</th><th class="r">Completed Trips (E-04)</th></tr></thead>
@@ -4941,6 +5173,46 @@ import {
       </section>
     `;
 
+    const fbImportBtn = document.getElementById('fbImportBtn');
+    if (fbImportBtn) fbImportBtn.addEventListener('click', async () => {
+      const resultEl = document.getElementById('fbImportResult');
+      const fileEl = document.getElementById('fbImportFile');
+      let text = document.getElementById('fbImportText') ? document.getElementById('fbImportText').value : '';
+      try {
+        if (fileEl && fileEl.files && fileEl.files[0]) text = await fileEl.files[0].text();
+      } catch (e) { if (resultEl) resultEl.textContent = 'Could not read the selected file.'; return; }
+      const normPhone = p => String(p || '').replace(/\D/g, '').replace(/^8801/, '01');
+      const parsed = parseFallbackImport(text);
+      const kamPhones = new Set(KAM_DIRECTORY.map(m => normPhone(m.phone)));
+      const fbPhones = new Set(BUSINESS_FALLBACK.map(m => normPhone(m.phone)));
+      const seen = new Set(); const fresh = [];
+      let skippedKam = 0, skippedExisting = 0, skippedDup = 0;
+      for (const row of parsed.rows) {
+        if (kamPhones.has(row.phone)) { skippedKam++; continue; }
+        if (fbPhones.has(row.phone)) { skippedExisting++; continue; }
+        if (seen.has(row.phone)) { skippedDup++; continue; }
+        seen.add(row.phone); fresh.push(row);
+      }
+      if (!fresh.length) {
+        const msg = `Nothing new to import. Skipped: ${skippedKam} in KAM Master, ${skippedExisting} already in fallback, ${skippedDup} duplicate lines, ${parsed.invalid} invalid lines.`;
+        if (resultEl) resultEl.textContent = msg;
+        showToast('No new businesses to import — see the note next to the import button.');
+        return;
+      }
+      fbImportBtn.disabled = true; fbImportBtn.textContent = 'Importing…';
+      try {
+        let maxId = 0;
+        [...KAM_DIRECTORY, ...BUSINESS_FALLBACK].forEach(m => { const match = String(m.bizId || '').match(/(\d+)$/); const n = match ? parseInt(match[1], 10) : 0; if (!Number.isNaN(n) && n > maxId) maxId = n; });
+        const newRows = fresh.map(r => ({ bizId: 'CB-M-' + (++maxId), bizName: r.bizName, phone: r.phone, completedTrips: r.completedTrips }));
+        await persistBusinessFallbackBulk(newRows);
+        BUSINESS_FALLBACK.push(...newRows.map(r => ({ ...r, area: 'Dhaka', health: 'Onboarding', sentiment: 'Neutral', complaints30d: 0 })));
+        showToast(`Imported ${newRows.length} business(es) to the fallback list. Skipped ${skippedKam} KAM, ${skippedExisting} existing, ${skippedDup} duplicates, ${parsed.invalid} invalid.`);
+        renderAdminKAM();
+      } catch (e) {
+        fbImportBtn.disabled = false; fbImportBtn.textContent = 'Import businesses to fallback list';
+        if (resultEl) resultEl.textContent = `Import failed: ${e instanceof Error ? e.message : 'database error'}`;
+      }
+    });
     const normPh = p => String(p || '').replace(/\D/g, '').replace(/^8801/, '01');
     const dupWarnEl = document.getElementById('newBizDupWarn');
     const bizPhoneEl = document.getElementById('newBizPhone');

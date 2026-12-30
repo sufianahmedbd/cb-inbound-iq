@@ -895,6 +895,19 @@ export async function persistKamMerchant(m: {
   assertSaved('Save merchant directory entry', error);
 }
 
+export async function persistBusinessFallbackBulk(rows: { bizId: string; bizName: string; phone: string; completedTrips: number }[]) {
+  for (let i = 0; i < rows.length; i += 200) {
+    const chunk = rows.slice(i, i + 200).map(r => ({
+      business_id: r.bizId,
+      business_name: r.bizName,
+      reg_number_norm: r.phone.replace(/\D/g, '').replace(/^8801/, '01'),
+      completed_trips: r.completedTrips,
+    }));
+    const { error } = await supabase.from('merchant_business_fallback').insert(chunk);
+    assertSaved('Import fallback businesses', error);
+  }
+}
+
 export async function persistOverflowSimulation(ovf: {
   id: string;
   globalId: string;
