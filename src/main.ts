@@ -1685,8 +1685,12 @@ import {
   /* ========================================================================
      AGENT VIEW 1: MANUAL IP PHONE CALL DESK (COMBO OF v1 + v2 + v3)
      ======================================================================== */
+  function normPhoneDigits(raw) {
+    return String(raw || '').replace(/\D/g, '').replace(/^8801/, '01');
+  }
+
   function lookupPhone(rawPhone) {
-    const digits = rawPhone.replace(/\D/g, '');
+    const digits = normPhoneDigits(rawPhone);
     const c = STATE.call;
     c.phone = rawPhone;
     c.merchant = null;
@@ -1694,8 +1698,8 @@ import {
     c.knownPerson = null;
     if (digits.length >= 10) {
       startCallTimer();
-      const kamMatch = KAM_DIRECTORY.find(x => x.phone.replace(/\D/g, '') === digits);
-      const fbMatch = BUSINESS_FALLBACK.find(x => x.phone.replace(/\D/g, '') === digits);
+      const kamMatch = KAM_DIRECTORY.find(x => normPhoneDigits(x.phone) === digits);
+      const fbMatch = BUSINESS_FALLBACK.find(x => normPhoneDigits(x.phone) === digits);
       const p = KNOWN_PEOPLE[digits];
       if (kamMatch) {
         c.merchant = kamMatch;
@@ -1979,7 +1983,7 @@ import {
         priority_scale: catalogEntry.priority || '',
         consignment_id: allCons || null,
         merchant_name: merchName || null,
-        merchant_phone: c.phone.trim() || null,
+        merchant_phone: normPhoneDigits(c.phone) || null,
         kam_name: kamName,
         concern_hub: hub,
         zone: zone,
@@ -2167,14 +2171,14 @@ import {
     const selStart = preserveFocus && document.activeElement && typeof document.activeElement.selectionStart === 'number' ? document.activeElement.selectionStart : null;
 
     const c = STATE.call;
-    const digits = c.phone.replace(/\D/g, '');
-    const callerTickets = digits.length >= 10 ? ISSUES.filter(t => t.phone.replace(/\D/g, '') === digits) : [];
-    const callerCalls = digits.length >= 10 ? CALL_LOGS.filter(l => l.phone.replace(/\D/g, '') === digits) : [];
+    const digits = normPhoneDigits(c.phone);
+    const callerTickets = digits.length >= 10 ? ISSUES.filter(t => normPhoneDigits(t.phone) === digits) : [];
+    const callerCalls = digits.length >= 10 ? CALL_LOGS.filter(l => normPhoneDigits(l.phone) === digits) : [];
     const allCnNow = [c.consignment, ...(c.extraConsignments || [])].filter(Boolean).map(x => String(x).trim().toUpperCase());
     const dupCnTickets = allCnNow.length ? ISSUES.filter(t => [t.consignment, ...(t.extraConsignments || [])].filter(Boolean).some(x => allCnNow.includes(String(x).trim().toUpperCase()))) : [];
     const mq = (c.merchantSearch || '').trim().toLowerCase();
-    const mqDigits = mq.replace(/\D/g, '');
-    const merchantMatches = mq.length >= 2 ? [...KAM_DIRECTORY, ...BUSINESS_FALLBACK].filter(m => String(m.bizName || '').toLowerCase().includes(mq) || (mqDigits.length >= 3 && String(m.phone || '').replace(/\D/g, '').includes(mqDigits))).slice(0, 6) : [];
+    const mqDigits = normPhoneDigits(mq);
+    const merchantMatches = mq.length >= 2 ? [...KAM_DIRECTORY, ...BUSINESS_FALLBACK].filter(m => String(m.bizName || '').toLowerCase().includes(mq) || (mqDigits.length >= 3 && normPhoneDigits(m.phone).includes(mqDigits))).slice(0, 6) : [];
     const callerHistory = [...callerTickets.map(t => ({ kind: 'ticket', at: new Date(t.createdAt), t })), ...callerCalls.map(l => ({ kind: 'call', at: new Date(l.startedAt), l }))].sort((a, b) => b.at - a.at).slice(0, 8);
     const todayStats = myTodayStats();
     const noteSuggestions = suggestCategories(c.note, c.issueCategory, c.issueSubcategory);
@@ -3088,8 +3092,9 @@ import {
     const c = STATE.call;
     const now = nowDyn();
     if (c.phone.replace(/\D/g, '').length < 10) { showToast('Enter a valid phone number first.'); return; }
+    const savedPhone = normPhoneDigits(c.phone);
 
-    const callerName = c.merchant ? c.merchant.bizName : (c.knownPerson ? c.knownPerson.name : `Caller (${c.phone})`);
+    const callerName = c.merchant ? c.merchant.bizName : (c.knownPerson ? c.knownPerson.name : `Caller (${savedPhone})`);
     const logId = `CL-${crypto.randomUUID()}`;
     const callbackToComplete = c.linkedCallbackId && (c.outcome === 'connected' || c.outcome === 'outgoing')
       ? CALL_LOGS.find(x => x.id === c.linkedCallbackId) || null
@@ -3101,7 +3106,7 @@ import {
       const noteText = c.note.trim() || `${label} logged via manual IP phone desk.`;
       CALL_LOGS.unshift({
         id: logId, direction: c.direction, outcome: c.outcome, startedAt: c.startedAt || now, durationSec: c.secs,
-        agent: CURRENT_AGENT, callerType: c.callerType || 'Existing Merchant', callerName, phone: c.phone.trim(),
+        agent: CURRENT_AGENT, callerType: c.callerType || 'Existing Merchant', callerName, phone: savedPhone,
         callType: c.callType === 'None' ? 'None' : 'Inquiry', routingOutcome: 'LOG_ONLY_OUTCOME',
         reasonName: label, theme: '', overrideUsed: false, ticketId: null, sentiment: c.sentiment,
         callbackAt: cbAt, callbackStatus: cbAt ? 'Pending' : null, note: noteText
@@ -3162,7 +3167,7 @@ import {
       const issueObj = {
         id: createdIssueId, globalId, track: rt.track, owner: ownerKey, routeClass: catalogEntry?.route_class || null,
         callerType: c.callerType + (c.unverifiedType ? ' (Unverified E-02)' : ''),
-        callerName, phone: c.phone.trim(), kam: c.merchant ? c.merchant.kamName : 'Complaint Management',
+        callerName, phone: savedPhone, kam: c.merchant ? c.merchant.kamName : 'Complaint Management',
         reasonCode: r?.code || 'CATALOG', reasonName: catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : (r?.name || 'Unclassified'),
         issueCategory: c.issueCategory || '', issueSubcategory: c.issueSubcategory || '',
         trackerPriority: catalogEntry?.priority || '',
@@ -3206,7 +3211,7 @@ import {
 
     CALL_LOGS.unshift({
       id: logId, direction: c.direction, outcome: c.outcome, startedAt: c.startedAt || now, durationSec: c.secs,
-      agent: CURRENT_AGENT, callerType: c.callerType, callerName, phone: c.phone.trim(),
+      agent: CURRENT_AGENT, callerType: c.callerType, callerName, phone: savedPhone,
       callType: c.callType, routingOutcome: rt.destinationClass === 'internal' ? 'INBOUND_INTERNAL' : rt.track === 'A' ? 'GLOBAL_API' : rt.track === 'B' ? 'STAKEHOLDER_SHEET' : rt.track === 'DUAL' ? 'DUAL_PUSH' : 'FCR_NO_TICKET',
       reasonName: catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : `${r.code} · ${r.name}`, theme: '', overrideUsed: c.overrideEnabled,
       ticketId: createdIssueId, sentiment: c.sentiment,
@@ -3287,7 +3292,8 @@ import {
       if (f.chip === 'chase' && !needsFollowUp(t)) return false;
       if (f.chip === 'confirm' && !(t.awaitingConfirm || t.status === 'Resolved')) return false;
       if (f.chip === 'reopen' && !t.reopened) return false;
-      if (q && ![t.id, t.globalId, t.callerName, t.phone, t.consignment, t.owner, t.reasonName, t.summary].join(' ').toLowerCase().includes(q)) return false;
+      if (q && normPhoneDigits(q).length >= 10 && normPhoneDigits(t.phone).includes(normPhoneDigits(q))) { /* phone match with 8801 normalized to 01 */ }
+      else if (q && ![t.id, t.globalId, t.callerName, t.phone, t.consignment, t.owner, t.reasonName, t.summary].join(' ').toLowerCase().includes(q)) return false;
       return true;
     }).sort((a, b) => (a.status === 'Closed' ? 1 : 0) - (b.status === 'Closed' ? 1 : 0) || (needsFollowUp(a) ? 0 : 1) - (needsFollowUp(b) ? 0 : 1));
 

@@ -593,8 +593,10 @@ export async function fetchIncrementalBundle(changes: LiveChange[]): Promise<{ b
 export async function searchTicketsOnServer(term: string): Promise<any[]> {
   const t = String(term || '').trim();
   if (t.length < 3) return [];
-  const safe = t.replace(/[%_,()*]/g, ' ').trim();
+  let safe = t.replace(/[%_,()*]/g, ' ').trim();
   if (!safe) return [];
+  const termDigits = safe.replace(/\D/g, '');
+  if (/^8801\d{9}$/.test(termDigits)) safe = '01' + termDigits.slice(4);
   const pattern = `"%${safe}%"`;
   const orFilter = ['ticket_id', 'global_issue_id', 'caller_phone_norm', 'consignment_id', 'caller_name']
     .map(c => `${c}.ilike.${pattern}`).join(',');
