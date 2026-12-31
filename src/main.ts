@@ -744,6 +744,102 @@ import {
     return out;
   }
 
+  const PHRASE_BANK = [
+    { group: 'Greeting', phrases: [
+      'Assalamu alaikum, this is CarryBee Inbound Team calling from the contact center.',
+      'Thank you for calling CarryBee. How may I assist you today?',
+    ] },
+    { group: 'Checking / Hold', phrases: [
+      'Please hold for a moment while I check the latest update for you.',
+      'Let me verify the current status and come back to you shortly.',
+    ] },
+    { group: 'Apology / Delay', phrases: [
+      'I sincerely apologize for the delay and the inconvenience caused.',
+      'I understand your frustration \u2014 I am prioritizing this with the hub team now.',
+    ] },
+    { group: 'Feedback confirmation', phrases: [
+      'Your issue is marked as resolved in our system. May I confirm everything is okay now?',
+      'If the problem still persists, please let us know here and we will reopen it immediately.',
+    ] },
+    { group: 'Closing', phrases: [
+      'Thank you for contacting CarryBee. We will update you as soon as there is news.',
+      'Is there anything else I can help you with today?',
+    ] },
+  ];
+
+  const WA_TEMPLATES = [
+    { id: 'noanswer', label: 'No-answer follow-up', make: (v) => `Hello ${v.name ? v.name + ', ' : ''}this is CarryBee Inbound Team. We tried calling you${v.ticket ? ` about your issue ${v.ticket}` : ''} but could not reach you. Please confirm a convenient time to talk \u2014 or simply reply to this message. Thank you.` },
+    { id: 'feedback', label: 'Feedback confirmation', make: (v) => `Hello ${v.name ? v.name + ', ' : ''}your ${v.ticket ? `issue ${v.ticket} is` : 'issue is'} now showing as resolved in our system. Could you please confirm everything is okay? If not, reply here and we will reopen it right away. \u2014 CarryBee` },
+    { id: 'delivery', label: 'Delivery update', make: (v) => `Hello ${v.name ? v.name + ', ' : ''}update on your consignment ${v.cn || '(your parcel)'}: ${v.status || 'is in transit'}. If you need any help, just reply to this message. \u2014 CarryBee Inbound Team` },
+  ];
+
+  function waPhoneDigits(phone) {
+    const d = normPhoneDigits(phone);
+    if (d.startsWith('880')) return d;
+    if (d.startsWith('0')) return '880' + d.slice(1);
+    return d;
+  }
+
+  function openPhraseBank(targetId) {
+    const root = document.getElementById('modalRoot'); if (!root) return;
+    root.innerHTML = `
+      <div class="modal-backdrop" id="phraseBackdrop">
+        <div class="modal-box" style="width:min(620px,100%)" role="dialog" aria-label="Phrase bank">
+          <div class="modal-head"><b style="font-size:14px">Phrase bank</b><span class="muted" style="font-size:11px">Tap a phrase to add it to the note</span></div>
+          <div class="modal-body" style="padding:12px">
+            ${PHRASE_BANK.map((g, gi) => `<div style="margin-bottom:12px"><div class="eyebrow" style="margin-bottom:6px">${esc(g.group)}</div>${g.phrases.map((ph, pi) => `<button type="button" class="btn sm" data-phrase="${gi}:${pi}" style="display:block;width:100%;text-align:left;margin-bottom:6px;white-space:normal;height:auto">${esc(ph)}</button>`).join('')}</div>`).join('')}
+            <div style="text-align:right"><button type="button" class="btn sm" id="phraseCloseBtn">Close</button></div>
+          </div>
+        </div>
+      </div>`;
+    document.getElementById('phraseBackdrop').addEventListener('mousedown', e => { if (e.target.id === 'phraseBackdrop') root.innerHTML = ''; });
+    document.getElementById('phraseCloseBtn')?.addEventListener('click', () => { root.innerHTML = ''; });
+    root.querySelectorAll('[data-phrase]').forEach(btn => btn.addEventListener('click', () => {
+      const parts = btn.dataset.phrase.split(':').map(Number);
+      const phrase = PHRASE_BANK[parts[0]].phrases[parts[1]];
+      const el = targetId ? document.getElementById(targetId) : null;
+      if (el) {
+        const cur = el.value || '';
+        el.value = cur ? cur.replace(/\s+$/, '') + ' ' + phrase : phrase;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.focus();
+        try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) {}
+        showToast('Phrase added to note.');
+      } else {
+        copyTextToClipboard(phrase, 'Phrase copied.');
+      }
+    }));
+  }
+
+  function openWhatsAppComposer(ctx) {
+    const root = document.getElementById('modalRoot'); if (!root) return;
+    const digits = waPhoneDigits(ctx.phone || '');
+    const valid = digits.length >= 11;
+    const tplById = id => WA_TEMPLATES.find(t => t.id === id) || WA_TEMPLATES[0];
+    root.innerHTML = `
+      <div class="modal-backdrop" id="waBackdrop">
+        <div class="modal-box" style="width:min(560px,100%)" role="dialog" aria-label="WhatsApp message">
+          <div class="modal-head"><b style="font-size:14px">WhatsApp follow-up</b><span class="muted" style="font-size:11px">${esc(ctx.phone || 'No phone on record')}</span></div>
+          <div class="modal-body" style="padding:12px">
+            <select id="waTpl" style="width:100%;margin-bottom:8px">${WA_TEMPLATES.map(t => `<option value="${t.id}"${t.id === ctx.template ? ' selected' : ''}>${esc(t.label)}</option>`).join('')}</select>
+            <textarea id="waText" rows="5" style="width:100%">${esc(tplById(ctx.template).make(ctx))}</textarea>
+            ${valid ? '' : '<div class="muted" style="font-size:12px;margin-top:6px">No valid mobile number on this record \u2014 the text is ready to copy and send manually.</div>'}
+            <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap">
+              <button type="button" class="btn sm" id="waCloseBtn">Close</button>
+              <button type="button" class="btn sm" id="waCopyBtn">Copy text</button>
+              <button type="button" class="btn sm pri" id="waOpenBtn" ${valid ? '' : 'disabled'}>Open WhatsApp</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    const closeWa = () => { root.innerHTML = ''; };
+    document.getElementById('waBackdrop').addEventListener('mousedown', e => { if (e.target.id === 'waBackdrop') closeWa(); });
+    document.getElementById('waCloseBtn')?.addEventListener('click', closeWa);
+    document.getElementById('waTpl')?.addEventListener('change', e => { const ta = document.getElementById('waText'); if (ta) ta.value = tplById(e.target.value).make(ctx); });
+    document.getElementById('waCopyBtn')?.addEventListener('click', () => { const ta = document.getElementById('waText'); copyTextToClipboard(ta ? ta.value : '', 'WhatsApp text copied.'); });
+    document.getElementById('waOpenBtn')?.addEventListener('click', () => { const ta = document.getElementById('waText'); window.open(`https://wa.me/${digits}?text=${encodeURIComponent(ta ? ta.value : '')}`, '_blank', 'noopener'); });
+  }
+
   function feedbackScriptFor(t) {
     const who = t.callerName || 'there';
     const subject = plainText(t.reasonName || 'your issue');
@@ -2359,6 +2455,10 @@ import {
                 <b>${ic('phone-off')} Fast Save — No Answer / Unreachable</b>
                 <p style="margin:4px 0 8px;font-size:12.5px;color:var(--ink-2)">${isAdminView() ? `Logs unanswered attempt with AM/PM timestamp (${fmtTimeAMPM(nowDyn())}) in 1 click.` : `Saved with the call time (${fmtTimeAMPM(nowDyn())}) when you tap Save.`}</p>
                 <input type="text" id="noteInput" value="${esc(c.note)}" placeholder="Optional note (e.g. Switched off / no pickup after 5 rings)">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+                  <button type="button" class="btn sm" id="phraseDeskBtn">${ic('clipboard', 'sm')} Phrase bank</button>
+                  <button type="button" class="btn sm" id="waDeskBtn">${ic('send', 'sm')} WhatsApp follow-up</button>
+                </div>
               </div>
             ` : ''}
           </div>
@@ -2537,6 +2637,10 @@ import {
                 <textarea id="noteInput" style="margin-top:10px" placeholder="What happened, since when, what was agreed... (Min 30 non-digit chars for ticketed pushes)">${esc(c.note)}</textarea>
                 <div class="snip-row">
                   ${['Since when:','Merchant expects:','Promised by:','Hub / rider said:'].map(s => `<button type="button" data-snip="${s}">+ ${s}</button>`).join('')}
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+                  <button type="button" class="btn sm" id="phraseDeskBtn">${ic('clipboard', 'sm')} Phrase bank</button>
+                  <button type="button" class="btn sm" id="waDeskBtn">${ic('send', 'sm')} WhatsApp follow-up</button>
                 </div>
                 <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:12px">
                   <div class="seg-ctl">
@@ -2896,6 +3000,12 @@ import {
     if (noteEl) {
       noteEl.addEventListener('input', e => { STATE.call.note = e.target.value; if (STATE.call.note && !STATE.call.startedAt) startCallTimer(); renderCallDesk(true); });
       noteEl.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); saveCallSubmission(false); } });
+    document.getElementById('waDeskBtn')?.addEventListener('click', () => {
+      const c = STATE.call;
+      const nm = c.merchant ? c.merchant.bizName : (c.knownPerson ? c.knownPerson.name : '');
+      openWhatsAppComposer({ phone: c.phone, name: nm, ticket: '', cn: c.consignment || '', status: c.parcel ? (c.parcel.current_parcel_status || c.parcel.status || '') : '', template: c.consignment ? 'delivery' : 'noanswer' });
+    });
+    document.getElementById('phraseDeskBtn')?.addEventListener('click', () => openPhraseBank('noteInput'));
     }
     document.querySelectorAll('[data-snip]').forEach(b => b.addEventListener('click', () => {
       STATE.call.note = (STATE.call.note ? STATE.call.note + '\n' : '') + b.dataset.snip + ' ';
@@ -3508,7 +3618,7 @@ import {
     return `
       <div class="detail-pad">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-          <span class="mono" style="font-weight:700">${esc(t.id)}</span> ${copyBtn(t.id, 'Ticket ID')} <button type="button" class="btn xs soft" id="printTicketBtn" title="Print a clean ticket summary">Print</button>
+          <span class="mono" style="font-weight:700">${esc(t.id)}</span> ${copyBtn(t.id, 'Ticket ID')} <button type="button" class="btn xs soft" id="printTicketBtn" title="Print a clean ticket summary">Print</button> <button type="button" class="btn xs soft" id="waTicketBtn" title="Compose a WhatsApp follow-up">${ic('send', 'sm')} WhatsApp</button> <button type="button" class="btn xs soft" id="phraseTicketBtn" title="Insert a standard phrase">${ic('clipboard', 'sm')} Phrases</button>
           ${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : `<span class="pill purple">${isAdminView() ? 'Track B Sheet' : esc(displayOwner(t.owner))}</span>`} ${t.globalId ? copyBtn(t.globalId, 'Tracker ID') : ''} ${trackerPillFor(t) ? `<span class="pill ${trackerPillFor(t).cls}">${esc(trackerPillFor(t).label)}</span>` : ''}
           <span class="pill ${sl.pill}">${esc(sl.label)}</span>
           <span class="pill mute">${esc(displayPriority(t.prio))}</span>
@@ -3675,6 +3785,10 @@ import {
   function bindDetailEvents(t) {
     const printBtn = document.getElementById('printTicketBtn');
     if (printBtn) printBtn.addEventListener('click', () => { document.body.classList.add('print-ticket'); window.print(); });
+    const waTBtn = document.getElementById('waTicketBtn');
+    if (waTBtn) waTBtn.addEventListener('click', () => openWhatsAppComposer({ phone: t.phone, name: t.callerName, ticket: t.id, cn: t.consignment || '', status: t.status || '', template: (t.awaitingConfirm || String(t.status || '').startsWith('Resolved')) ? 'feedback' : 'noanswer' }));
+    const phraseTBtn = document.getElementById('phraseTicketBtn');
+    if (phraseTBtn) phraseTBtn.addEventListener('click', () => openPhraseBank('quickNoteInput'));
     const vGlob = document.getElementById('viewSubmittedGlobalBtn');
     if (vGlob) vGlob.addEventListener('click', () => openGlobalPreview('ticket', t));
 
@@ -5426,6 +5540,7 @@ import {
       <div class="dash-grid">
         <section class="dc s7">
           <h2>${ic('alert')} Failed Sync Rows (${failures.length})</h2>
+          <div style="margin:6px 0 2px"><button type="button" class="btn sm pri" id="retryAllBtn" ${failures.length ? '' : 'disabled'}>${ic('refresh', 'sm')} Retry all failed (${failures.length})</button> <span class="muted" id="retryAllMsg" style="font-size:12px"></span></div>
           <div class="subt">Permanent or exhausted retries. Requeue resets the row — the per-minute cron delivers it.</div>
           <div class="tbl-wrap">
             ${failures.length ? `<table class="clean">
@@ -5488,6 +5603,22 @@ import {
           } catch (e) { showToast(`Requeue failed: ${e?.message || e}`); }
           reload();
         });
+      });
+      const retryAllBtn = document.getElementById('retryAllBtn');
+      retryAllBtn?.addEventListener('click', async () => {
+        if (!failures.length) return;
+        retryAllBtn.disabled = true;
+        let okCount = 0;
+        for (let i = 0; i < failures.length; i++) {
+          const msgEl = document.getElementById('retryAllMsg');
+          if (msgEl) msgEl.textContent = `Retrying ${i + 1}/${failures.length}\u2026`;
+          try {
+            const r = await callWorkerApi(`/api/admin/sync-failures/${encodeURIComponent(failures[i].id)}/requeue`, { method: 'POST', body: JSON.stringify({}) });
+            if (r.ok) okCount++;
+          } catch (e) { /* continue with the rest */ }
+        }
+        showToast(`Retry-all complete: ${okCount}/${failures.length} requeued \u2014 the per-minute cron will deliver them.`);
+        reload();
       });
     } catch (e) {
       appEl.innerHTML = `
