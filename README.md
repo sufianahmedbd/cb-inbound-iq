@@ -10,7 +10,7 @@
   - Zero-friction pre-provisioned Auth (`disable_signup = true`, `email_confirm = true`, 8-hour shift JWT).
   - Strict 5-Role PostgreSQL Row-Level Security (`Agent`, `Call PIC`, `Supervisor`, `Management`, `Admin`).
   - Deployed Edge Function `admin-manage-user` for in-CRM team member creation, role updates, email edits, password resets, and instant deactivation.
-  - Seeded Taxonomy v4 (49 reasons), Revamp Issue Category › Subcategory catalog (243 active DB pairs authoritative, synced to all stakeholder spreadsheets), 70 Global Categories, 32 Hubs, 8-Sheet Registry, 5-Col KAM Directory, Churn Weights, Call Logs, and Tickets.
+  - Revamp Issue Category › Subcategory catalog (243 active DB pairs in `issue_taxonomy_catalog`, authoritative and synced to all 8 stakeholder spreadsheets), 70 Global Categories, tracker reference cache (249 hubs / 174 pairs), 8-Sheet Registry, sheet-synced Merchant KAM Master (Admin syncs the `KAM_Merchants` tab of the Merchant KAM Master- Backend workbook into `merchant_kam_directory`, incl. Merchant Status New/Existing), Churn Weights, Call Logs, and Tickets.
 
 ## Local Development
 
@@ -27,6 +27,16 @@ npm run dev
 Admins can set a visible menu allowlist for each CRM profile from **Admin → Taxonomy v4 & Role Access → Team Accounts → Menu Access**. Choices are restricted to that user's role; Admin accounts always retain the access-settings menu. A `NULL` allowlist uses the full role menu. This is navigation visibility only—database/API authorization remains controlled by role permissions and Supabase RLS.
 
 Before deploying this feature, apply `supabase/migrations/0002_user_menu_access.sql` to the Supabase project and ensure the Cloudflare Worker has `CRM_SUPABASE_SERVICE_ROLE_KEY` configured for the admin-only update endpoint.
+
+## Agent Productivity
+
+- **Ctrl+K quick find** — jump to screens, apply saved views, or search tickets (local + server) from anywhere.
+- **Saved board views** — save your Follow-Up Board team/chip/search filters per user and re-apply in one click.
+- **Keyboard navigation** — on the Follow-Up Board, `J`/`K` or arrow keys move between tickets when not typing; `Alt`+`F` focuses board search; `Ctrl`+`Enter` saves a call note.
+- **Phrase bank** — standard openers/apologies/closings inserted into call/ticket notes in one tap.
+- **WhatsApp follow-up composer** — templated no-answer, feedback-confirmation, and delivery-update messages deep-linked to `wa.me` (or copy-ready text).
+
+Run `npm test` for the logic unit tests (phone normalization, KAM sheet sync mapping, fallback importer, category suggester, WhatsApp number conversion). See `docs/runbook.md` for operations.
 
 ## Hive Order Bridge (Chrome Extension)
 
@@ -55,6 +65,7 @@ The extension supports `F`, `E`, or `R` followed by 10 alphanumeric characters (
    ```bash
    npm run deploy
    ```
+   Production deploys normally run via GitHub Actions: **Actions → Deploy frontend and Worker → Run workflow** on the working branch (`.github/workflows/deploy-cloudflare.yml`, manual dispatch). See `docs/runbook.md` for the full operations guide.
 
 ## Push to GitHub (`sufianahmedbd/cb-inbound-iq`)
 

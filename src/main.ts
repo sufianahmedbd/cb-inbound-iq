@@ -1508,6 +1508,10 @@ import {
       if (sEl) { e.preventDefault(); sEl.focus(); sEl.select(); }
       return;
     }
+    if (STATE.tab === 'followups' && !isEditableEl(document.activeElement)) {
+      if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); moveBoardSelection(1); return; }
+      if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); moveBoardSelection(-1); return; }
+    }
     if (STATE.tab !== 'desk') return;
     if (e.altKey && ['1', '2', '3', '4', '5'].includes(e.key)) {
       e.preventDefault();
@@ -1629,6 +1633,19 @@ import {
   }
 
   function toggleCmdk() { if (cmdkOpen) closeCmdk(); else openCmdk(); }
+
+  // Board keyboard navigation (P14): j/k or arrow keys move ticket selection when not typing
+  function moveBoardSelection(dir) {
+    const rowsEls = Array.from(document.querySelectorAll('.issue-list [data-issue]'));
+    if (!rowsEls.length) return;
+    const ids = rowsEls.map(r => r.dataset.issue);
+    let idx = ids.indexOf(STATE.selectedIssueId);
+    idx = idx < 0 ? (dir > 0 ? 0 : ids.length - 1) : Math.min(Math.max(idx + dir, 0), ids.length - 1);
+    STATE.selectedIssueId = ids[idx];
+    renderFollowUpBoard();
+    const el = Array.from(document.querySelectorAll('.issue-list [data-issue]')).find(r => r.dataset.issue === STATE.selectedIssueId);
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  }
 
   document.getElementById('friBtn').addEventListener('click', () => {
     STATE.fridayBuffer = !STATE.fridayBuffer;
@@ -2322,7 +2339,7 @@ import {
       ` : ''}
 
       ${(() => { const q = loadPendingSaves(); return q.length ? `<div class="pending-saves-bar"><span><b>${q.length} call(s) saved on this device only</b> — not yet in the CRM. Reconnect, then retry.</span><button type="button" class="btn sm warn-btn" id="retryPendingBtn">Retry sending</button></div>` : ''; })()}
-      ${STATE.showShortcuts ? `<div class="shortcut-hint"><span><kbd>Alt</kbd>+<kbd>1–5</kbd> call outcome</span><span><kbd>/</kbd> phone number</span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> save</span><span><kbd>Alt</kbd>+<kbd>F</kbd> search in Follow-Ups</span><span><kbd>?</kbd> show/hide this help</span><button type="button" class="btn xs soft" id="hideShortcutsBtn">Hide</button></div>` : ''}
+      ${STATE.showShortcuts ? `<div class="shortcut-hint"><span><kbd>Alt</kbd>+<kbd>1–5</kbd> call outcome</span><span><kbd>/</kbd> phone number</span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> save</span><span><kbd>Alt</kbd>+<kbd>F</kbd> search in Follow-Ups</span><span><kbd>Ctrl</kbd>+<kbd>K</kbd> quick find</span><span><kbd>J</kbd>/<kbd>K</kbd> move in board</span><span><kbd>?</kbd> show/hide this help</span><button type="button" class="btn xs soft" id="hideShortcutsBtn">Hide</button></div>` : ''}
       <div class="panel panel-pad" style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <b style="font-size:12.5px">${ic('check-circle', 'sm')} Today · ${esc(todayStats.myName)}</b>
         <span class="pill acc">My calls today: ${todayStats.callsToday}</span>
