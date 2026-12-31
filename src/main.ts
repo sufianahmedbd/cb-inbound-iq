@@ -876,6 +876,22 @@ import {
   }
 
   function myDefaultsKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${MY_DEFAULTS_KEY}:${id}`; }
+
+  const SAVED_FILTERS_KEY = 'carrybee_inboundiq_saved_filters_v1';
+  function savedFiltersKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${SAVED_FILTERS_KEY}:${id}`; }
+  function loadSavedFilters() { try { const v = JSON.parse(localStorage.getItem(savedFiltersKey()) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+  function persistSavedFilters(list) { try { localStorage.setItem(savedFiltersKey(), JSON.stringify(list.slice(0, 20))); } catch (e) {} }
+  function applySavedFilter(sv) {
+    STATE.boardFilter.team = sv.team || '';
+    STATE.boardFilter.chip = sv.chip || 'all';
+    STATE.boardFilter.q = sv.q || '';
+    STATE.boardFilter.serverTerm = '';
+    STATE.boardFilter.serverFoundCount = 0;
+    STATE.boardFilter.serverSearching = false;
+    STATE.tab = 'followups';
+    render();
+    setTimeout(() => { const el = document.getElementById('boardSearch'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 30);
+  }
   function loadMyDefaults() { try { return JSON.parse(localStorage.getItem(myDefaultsKey()) || 'null'); } catch (e) { return null; } }
   function saveMyDefaults(c) {
     try {
@@ -1389,6 +1405,8 @@ import {
   window.addEventListener('online', () => { if (loadPendingSaves().length) showToast('Back online — tap “Retry sending” on the Call Desk to save waiting call(s).'); });
   document.addEventListener('keydown', e => {
     if (!CURRENT_USER) return;
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); toggleCmdk(); return; }
+    if (cmdkOpen) return;
     if (STATE.tab === 'followups' && e.altKey && (e.key === 'f' || e.key === 'F')) {
       const sEl = document.getElementById('boardSearch');
       if (sEl) { e.preventDefault(); sEl.focus(); sEl.select(); }
@@ -1405,6 +1423,116 @@ import {
     if (e.key === '/') { const ph = document.getElementById('phoneInput'); if (ph) { e.preventDefault(); ph.focus(); ph.select(); } }
     else if (e.key === '?') { STATE.showShortcuts = !STATE.showShortcuts; renderCallDesk(true); }
   });
+
+  // Ctrl+K quick-find palette (P12): screens, saved views, and ticket search (local + server)
+  let cmdkOpen = false;
+  let cmdkActive = 0;
+  let cmdkItems = [];
+  let cmdkSearchTimer = null;
+
+  function cmdkCommands() {
+    const go = (tab) => () => { STATE.tab = tab; render(); };
+    const list = [
+      { icon: 'phone', label: 'Call Desk', sub: 'New call, callback or follow-up', run: go('desk') },
+      { icon: 'flame', label: 'Follow-Up Board', sub: 'Ticket queues', run: go('followups') },
+      { icon: 'clipboard', label: 'Call Logs', sub: 'Interaction ledger', run: go('calllogs') },
+      { icon: 'radio', label: 'Activity Stream', sub: 'Unified chronological feed', run: go('stream') },
+    ];
+    if (isAdminView()) {
+      list.push(
+        { icon: 'users', label: 'Admin \u00b7 Merchant KAM Master', sub: 'KAM directory & sheet sync', run: go('admin_kam') },
+        { icon: 'globe', label: 'Admin \u00b7 Sheets Registry', sub: 'Live sheet sync status', run: go('admin_sheets') },
+        { icon: 'alert', label: 'Admin \u00b7 Sync Failures', sub: 'Outbox retries & tracker reference', run: go('admin_sync') },
+        { icon: 'sliders', label: 'Admin \u00b7 Taxonomy & Role Access', sub: 'Catalog, users & menu access', run: go('admin_taxonomy') },
+      );
+    }
+    loadSavedFilters().forEach(sv => list.push({ icon: 'tag', label: `Saved view: ${sv.name}`, sub: 'Apply board filters', run: () => applySavedFilter(sv) }));
+    return list;
+  }
+
+  function cmdkTicketItem(t, older) {
+    return {
+      icon: 'flag', ticketId: t.id,
+      label: `${t.id} \u00b7 ${t.callerName || '\u2014'}`,
+      sub: `${t.status || ''} \u00b7 ${t.owner || ''}${t.globalId ? ` \u00b7 ${t.globalId}` : ''}${older ? ' \u00b7 Older (server)' : ''}`,
+      run: () => {
+        if (!ISSUES.some(x => x.id === t.id)) ISSUES.unshift(t);
+        STATE.selectedIssueId = t.id; STATE.tab = 'followups'; render();
+      },
+    };
+  }
+
+  function renderCmdkResults(q, serverTickets) {
+    const needle = (q || '').trim().toLowerCase();
+    const cmds = cmdkCommands().filter(c => !needle || `${c.label} ${c.sub}`.toLowerCase().includes(needle));
+    const pool = needle ? ISSUES.filter(t => [t.id, t.globalId, t.callerName, t.phone, t.consignment, t.reasonName].join(' ').toLowerCase().includes(needle)) : ISSUES.slice(0, 8);
+    const local = pool.slice(0, 10).map(t => cmdkTicketItem(t, false));
+    const seen = new Set(local.map(it => it.ticketId));
+    const extra = (serverTickets || []).filter(t => t && t.id && !seen.has(t.id)).slice(0, 6).map(t => cmdkTicketItem(t, true));
+    cmdkItems = [...cmds, ...local, ...extra].slice(0, 14);
+    if (cmdkActive > cmdkItems.length - 1) cmdkActive = Math.max(0, cmdkItems.length - 1);
+    const box = document.getElementById('cmdkResults');
+    if (!box) return;
+    box.innerHTML = cmdkItems.length ? cmdkItems.map((it, i) => `<div data-cmdk="${i}" style="display:flex;gap:9px;align-items:center;padding:8px 10px;border-radius:10px;cursor:pointer;${i === cmdkActive ? 'background:var(--line-soft, var(--line))' : ''}"><span style="display:inline-flex">${ic(it.icon, 'sm')}</span><div style="min-width:0;flex:1"><div style="font-weight:650;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.label)}</div><div class="muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.sub || '')}</div></div></div>`).join('') : '<div class="muted" style="padding:10px;font-size:12px">No matches. Try a ticket ID, caller name, phone, or consignment number.</div>';
+    box.querySelectorAll('[data-cmdk]').forEach(el => el.addEventListener('mousedown', e => { e.preventDefault(); const it = cmdkItems[Number(el.dataset.cmdk)]; if (it) { closeCmdk(); it.run(); } }));
+  }
+
+  function paintCmdkActive() {
+    document.querySelectorAll('[data-cmdk]').forEach(el => {
+      const on = Number(el.dataset.cmdk) === cmdkActive;
+      el.style.background = on ? 'var(--line-soft, var(--line))' : '';
+      if (on) el.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  function scheduleCmdkServerSearch(q) {
+    if (cmdkSearchTimer) clearTimeout(cmdkSearchTimer);
+    const term = (q || '').trim();
+    if (term.length < 3) return;
+    cmdkSearchTimer = setTimeout(async () => {
+      try {
+        const found = await searchTicketsOnServer(term);
+        if (!cmdkOpen) return;
+        const input = document.getElementById('cmdkInput');
+        if (!input || input.value.trim() !== term) return;
+        renderCmdkResults(term, found);
+      } catch (e) { /* local results already shown */ }
+    }, 350);
+  }
+
+  function openCmdk() {
+    cmdkOpen = true; cmdkActive = 0;
+    const root = document.getElementById('modalRoot'); if (!root) return;
+    root.innerHTML = `
+      <div class="modal-backdrop" id="cmdkBackdrop">
+        <div class="modal-box" style="width:min(640px,100%)" role="dialog" aria-label="Quick find">
+          <div class="modal-head"><b style="font-size:14px">Quick find</b><span class="muted" style="font-size:11px">Ctrl+K \u00b7 \u2191\u2193 navigate \u00b7 Enter open \u00b7 Esc close</span></div>
+          <div class="modal-body" style="padding:12px">
+            <input type="search" id="cmdkInput" placeholder="Search tickets (ID, name, phone, CN) or type a screen name\u2026" style="width:100%">
+            <div id="cmdkResults" style="margin-top:10px;max-height:46vh;overflow:auto"></div>
+          </div>
+        </div>
+      </div>`;
+    document.getElementById('cmdkBackdrop').addEventListener('mousedown', e => { if (e.target.id === 'cmdkBackdrop') closeCmdk(); });
+    const input = document.getElementById('cmdkInput');
+    input.addEventListener('input', () => { cmdkActive = 0; renderCmdkResults(input.value); scheduleCmdkServerSearch(input.value); });
+    input.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); cmdkActive = Math.min(cmdkActive + 1, Math.max(0, cmdkItems.length - 1)); paintCmdkActive(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); cmdkActive = Math.max(cmdkActive - 1, 0); paintCmdkActive(); }
+      else if (e.key === 'Enter') { e.preventDefault(); const it = cmdkItems[cmdkActive]; if (it) { closeCmdk(); it.run(); } }
+      else if (e.key === 'Escape') { e.preventDefault(); closeCmdk(); }
+    });
+    renderCmdkResults('');
+    setTimeout(() => input.focus(), 20);
+  }
+
+  function closeCmdk() {
+    cmdkOpen = false;
+    const root = document.getElementById('modalRoot');
+    if (root) root.innerHTML = '';
+  }
+
+  function toggleCmdk() { if (cmdkOpen) closeCmdk(); else openCmdk(); }
 
   document.getElementById('friBtn').addEventListener('click', () => {
     STATE.fridayBuffer = !STATE.fridayBuffer;
@@ -3176,6 +3304,18 @@ import {
         <button class="fchip ${f.chip === 'reopen' ? 'on' : ''}" data-chip="reopen">${ic('repeat', 'sm')} Reopened (${ISSUES.filter(x => x.reopened).length})</button>
       </div>
 
+      <div class="toolbar" style="margin-top:6px;align-items:center">
+        <select id="savedFilterSel" title="Apply a saved board view" style="min-width:170px"></select>
+        <button type="button" class="btn sm" id="saveFilterBtn">${ic('tag', 'sm')} Save current view</button>
+        <button type="button" class="btn sm warn-btn" id="delFilterBtn" style="display:none">Delete view</button>
+        <span class="muted" id="savedFilterMsg" style="font-size:12px"></span>
+      </div>
+      <div id="saveFilterRow" style="display:none;gap:6px;align-items:center;margin:6px 0">
+        <input type="text" id="savedFilterName" placeholder="View name (e.g. My P1 chases)" maxlength="40" style="flex:1">
+        <button type="button" class="btn sm pri" id="confirmSaveFilterBtn">Save view</button>
+        <button type="button" class="btn sm" id="cancelSaveFilterBtn">Cancel</button>
+      </div>
+
       ${f.serverSearching ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Searching all tickets on the server…</div>` : (f.serverTerm && f.serverTerm === f.q.trim()) ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Server search for “${esc(f.serverTerm)}”: ${f.serverFoundCount || 0} found — older ones are marked “Older” in the list.</div>` : ''}
       <div class="board-grid">
         <section class="issue-list">
@@ -3284,6 +3424,53 @@ import {
       refocus();
     });
     document.querySelectorAll('[data-chip]').forEach(b => b.addEventListener('click', () => { STATE.boardFilter.chip = b.dataset.chip; renderFollowUpBoard(); }));
+    const savedSel = document.getElementById('savedFilterSel');
+    const savedMsg = document.getElementById('savedFilterMsg');
+    const refreshSavedSel = () => {
+      if (!savedSel) return;
+      const views = loadSavedFilters();
+      savedSel.innerHTML = views.length ? '<option value="">Saved views\u2026</option>' + views.map((v, i) => `<option value="${i}">${esc(v.name)}</option>`).join('') : '<option value="">No saved views yet</option>';
+      const delBtn = document.getElementById('delFilterBtn');
+      if (delBtn) delBtn.style.display = views.length ? '' : 'none';
+    };
+    refreshSavedSel();
+    savedSel?.addEventListener('change', () => {
+      const sv = loadSavedFilters()[Number(savedSel.value)];
+      if (sv) applySavedFilter(sv);
+    });
+    const saveRow = document.getElementById('saveFilterRow');
+    document.getElementById('saveFilterBtn')?.addEventListener('click', () => {
+      if (!saveRow) return;
+      const opening = saveRow.style.display !== 'flex';
+      saveRow.style.display = opening ? 'flex' : 'none';
+      if (opening) document.getElementById('savedFilterName')?.focus();
+    });
+    document.getElementById('cancelSaveFilterBtn')?.addEventListener('click', () => { if (saveRow) saveRow.style.display = 'none'; });
+    const confirmSaveFilter = () => {
+      const nmEl = document.getElementById('savedFilterName');
+      const name = nmEl ? nmEl.value.trim() : '';
+      if (!name) { if (savedMsg) savedMsg.textContent = 'Give the view a name first.'; nmEl?.focus(); return; }
+      const views = loadSavedFilters().filter(v => String(v.name || '').toLowerCase() !== name.toLowerCase());
+      views.push({ name, team: STATE.boardFilter.team || '', chip: STATE.boardFilter.chip || 'all', q: STATE.boardFilter.q || '' });
+      persistSavedFilters(views);
+      if (saveRow) saveRow.style.display = 'none';
+      if (nmEl) nmEl.value = '';
+      if (savedMsg) savedMsg.textContent = `Saved view \u201c${name}\u201d.`;
+      showToast(`Saved view \u201c${name}\u201d.`);
+      refreshSavedSel();
+    };
+    document.getElementById('confirmSaveFilterBtn')?.addEventListener('click', confirmSaveFilter);
+    document.getElementById('savedFilterName')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); confirmSaveFilter(); } });
+    document.getElementById('delFilterBtn')?.addEventListener('click', () => {
+      const views = loadSavedFilters();
+      const idx = Number(savedSel?.value);
+      if (!views[idx]) return;
+      const removed = views.splice(idx, 1)[0];
+      persistSavedFilters(views);
+      if (savedMsg) savedMsg.textContent = `Deleted view \u201c${removed.name}\u201d.`;
+      showToast(`Deleted saved view \u201c${removed.name}\u201d.`);
+      refreshSavedSel();
+    });
     document.querySelectorAll('[data-issue]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.issue; renderFollowUpBoard(); }));
     document.querySelectorAll('[data-export-ticket]').forEach(chk => {
       chk.addEventListener('click', e => e.stopPropagation());
