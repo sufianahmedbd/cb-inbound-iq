@@ -90,6 +90,257 @@ const SHEET_DISPLAY: Record<string, { name: string; tabs: string }> = {
   },
 };
 
+function mapKamRow(m: any) {
+  return {
+    dbId: m.id,
+    bizId: m.business_id,
+    bizName: m.business_name,
+    phone: m.reg_number_norm || m.reg_number_raw,
+    kamName: m.kam_name,
+    team: m.responsible_team,
+    completedTrips: m.completed_trips ?? 0,
+    merchantStatus: m.merchant_status || '',
+    area: m.area || 'Dhaka',
+    health: m.health_status || 'Healthy',
+    sentiment: m.last_sentiment || 'Neutral',
+    complaints30d: m.complaints_30d ?? 0,
+  };
+}
+
+function mapOverflowRow(o: any, idx: number) {
+  return {
+    id: o.overflow_id || `OVF-0${idx + 1}`,
+    globalId: o.global_issue_id || o.ticket_id,
+    zone: o.zone || 'OSD',
+    sheetRow: 2211 + idx,
+    status: o.recovery_status || 'Bypassed Sheet -> Supabase Verified',
+    at: new Date(o.detected_at || o.created_at || o.cleared_at || Date.now()),
+  };
+}
+
+function mapCallLogRow(l: any) {
+  return {
+    dbId: l.id,
+    id: l.call_ref || l.id,
+    direction: l.call_direction,
+    outcome: l.call_outcome,
+    startedAt: new Date(l.call_started_at),
+    durationSec: l.handle_time_seconds || 0,
+    agent: l.agent_name,
+    callerType: l.user_type,
+    callerName: l.caller_name || `Caller (${l.caller_phone_norm})`,
+    phone: l.caller_phone_norm,
+    reasonName: l.contact_reason || l.call_outcome,
+    theme: l.theme || '',
+    overrideUsed: Boolean(l.routing_overridden),
+    ticketId: l.linked_ticket_id || null,
+    sentiment: l.sentiment || 'Neutral',
+    callbackAt: l.callback_scheduled_at ? new Date(l.callback_scheduled_at) : null,
+    callbackStatus: l.callback_status || null,
+    claimedBy: l.claimed_by_name || null,
+    claimedUntil: l.claimed_until ? new Date(l.claimed_until) : null,
+    note: l.additional_context || '',
+  };
+}
+
+function buildEventsByTicket(evResData: any[]) {
+const eventsByTicket = new Map<string, Array<{ kind: string; by: string; at: Date; text: string }>>();
+for (const ev of evResData || []) {
+  const list = eventsByTicket.get(ev.ticket_id) || [];
+  const kMap: Record<string, string> = {
+    CALL_LOGGED: 'call',
+    GLOBAL_PUSHED: 'push',
+    TICKET_RAISED: 'raise',
+    STAKEHOLDER_SHEET_SYNC: 'sheet',
+    GLOBAL_FINAL_RESPONSE: 'resolved',
+    CALLER_CONFIRMED_CLOSED: 'closed',
+    E16_REOPEN: 'reopen',
+    SUPERVISOR_ESCALATE: 'reopen',
+    VALIDATION_REJECTED: 'chase',
+  };
+  list.push({
+    kind: kMap[ev.event_type] || 'note',
+    by: ev.actor,
+    at: new Date(ev.created_at),
+    text: ev.note,
+  });
+  eventsByTicket.set(ev.ticket_id, list);
+}
+
+  return eventsByTicket;
+}
+function mapTicketRow(t: any, tl: any[] = [], feed?: any[]) {
+  const isAwaiting = t.crm_status === 'Resolved - Awaiting Caller Confirm';
+  const snapshot = t.global_tracker_snapshot || {};
+  const trackerIssueStatus = String(snapshot.issue_status || '').trim().toLowerCase();
+  const trackerOpsIssueStatus = String(snapshot.ops_issue_status || '').trim().toLowerCase();
+  const trackerOpsStatus = String(snapshot.ops_status || '').trim().toLowerCase();
+  const hasLayerResponse = Boolean(t.global_layer1_response || snapshot.layer1_response || snapshot.layer2_response || snapshot.layer3_response || snapshot.final_response);
+  const kamFeedback = String(snapshot.kam_feedback_status || '').trim().toLowerCase();
+  const hasKamFeedback = Boolean(kamFeedback && !['pending', 'waiting', 'not started'].includes(kamFeedback));
+  const kamFeedbackPending = !kamFeedback || ['pending', 'waiting', 'not started'].includes(kamFeedback);
+  // Tracker's documented ops_issue_status values include New, Picked, In Progress, On Hold, Resolved and Unresolved.
+  const pickStatus = String(snapshot.ops_issue_status || '').trim().toLowerCase();
+  const pickAcknowledgedExplicit = pickStatus === 'picked';
+  const trackerKam = String(snapshot.kam_name || '').trim();
+  const assignedKam = String(t.assigned_kam || '').trim();
+  const hasKamOwner = Boolean(trackerKam || assignedKam) && !['cm', 'complaint management', 'none', 'unassigned'].includes((trackerKam || assignedKam).toLowerCase());
+  // These are Tracker-owned fields from the read API, not inferred from age or CRM timers.
+  const pickMissed = snapshot.pick_missed === true;
+  const trackerPickAt = snapshot.issue_pick_time || snapshot.business_pick_time || null;
+  const pickAcknowledged = Boolean(trackerPickAt) || hasKamOwner || pickAcknowledgedExplicit;
+  const trackerResolved = trackerOpsIssueStatus === 'resolved' || trackerOpsStatus === 'completed';
+  const hasTrackerFeedbackPhase = (Boolean(snapshot.final_response) && kamFeedbackPending) || (hasKamFeedback && !trackerResolved);
+  const trackerUiStatus = hasTrackerFeedbackPhase ? 'KAM feedback'
+    : hasLayerResponse || ['in progress', 'picked', 'on hold'].includes(trackerOpsIssueStatus) || ['in progress', 'reopened'].includes(trackerIssueStatus) ? 'In Progress'
+    : pickMissed || pickAcknowledged ? 'Acknowledged'
+    : trackerResolved ? 'Resolved' : null;
+  // CRM closure belongs to InboundIQ; a Tracker issue_status=Closed never closes the CRM ticket.
+  const uiStatus = t.crm_status === 'Resolved - Awaiting Caller Confirm' ? 'Resolved'
+    : t.crm_status === 'Reopened' ? 'In Progress'
+    : t.crm_status === 'Closed' ? 'Closed'
+    : t.global_issue_id && trackerUiStatus ? trackerUiStatus : t.crm_status;
+  const trackerResolutionDueMs = Date.parse(String(snapshot.sla_resolution_due_at || ''));
+  const displayDueAt = t.global_issue_id && Number.isFinite(trackerResolutionDueMs)
+    ? new Date(trackerResolutionDueMs)
+    : t.sla_due_at ? new Date(t.sla_due_at) : null;
+  if (!tl || !tl.length) tl = [
+    {
+      kind: 'raise',
+      by: t.created_by_name || 'System',
+      at: new Date(t.created_at),
+      text: t.issue_details,
+    },
+  ];
+  if (feed) for (const ev of tl) {
+    feed.push({
+      issueId: t.ticket_id,
+      caller: t.caller_name || t.caller_phone_norm,
+      kind: ev.kind,
+      by: ev.by,
+      at: ev.at,
+      text: ev.text,
+    });
+  }
+  const isTrackA = t.track === 'GLOBAL_MX' || t.track === 'DUAL_PUSH';
+  return {
+    id: t.ticket_id,
+    globalId: t.global_issue_id || null,
+    track: t.track === 'GLOBAL_MX' ? 'A' : t.track === 'STAKEHOLDER_SHEET' ? 'B' : 'DUAL',
+    owner: t.owner_queue,
+    callerType: t.user_type,
+    callerName: t.caller_name || `Caller (${t.caller_phone_norm})`,
+    phone: t.caller_phone_norm,
+    kam: t.assigned_kam || 'Complaint Management',
+    reasonCode: `M#${String(t.matrix_id || 1).padStart(2, '0')}`,
+    reasonName: t.contact_reason,
+    callType: t.call_type || '',
+    trackerCallType: t.tracker_call_type || '',
+    theme: t.theme || 'Other',
+    actionTaken: t.action_taken || '',
+    gCat: t.global_category || null,
+    gSub: t.global_sub_category || null,
+    gIssueType: t.global_issue_type || null,
+    trackerPushEnabled: t.tracker_push_enabled !== false,
+    opsMeta: isTrackA
+      ? {
+          validation: t.global_validation || 'Pending',
+          opsCategory: t.global_ops_category || 'Pending Ops Triage',
+          cmAssigned: t.global_cm_assigned || 'Auto-assigning',
+          duplicateOf: t.global_duplicate_of || null,
+          finalResponse: t.global_final_response || '',
+          trackerIssueStatus: t.global_tracker_snapshot?.issue_status || '',
+          trackerOpsIssueStatus: t.global_tracker_snapshot?.ops_issue_status || '',
+          trackerOpsStatus: t.global_tracker_snapshot?.ops_status || '',
+          trackerKamFeedbackStatus: t.global_tracker_snapshot?.kam_feedback_status || '',
+          trackerPriorityScale: snapshot.priority_scale || '',
+          trackerResolutionDueAt: snapshot.sla_resolution_due_at || '',
+          trackerFeedbackDueAt: snapshot.feedback_due_at || '',
+          trackerPickDueAt: snapshot.pick_due_at || '',
+          trackerPickAt: snapshot.issue_pick_time || snapshot.business_pick_time || '',
+          trackerPickMissed: snapshot.pick_missed === true,
+        }
+      : null,
+    prio: t.priority_scale || 'P2',
+    trackerPriority: t.tracker_priority || '',
+    inboundCcPriorityScale: t.inbound_cc_priority_scale || '',
+    inboundCcPriorityCategory: t.inbound_cc_priority_category || '',
+    status: uiStatus,
+    trackerPickMissed: pickMissed,
+    trackerPicked: pickAcknowledged,
+    awaitingConfirm: isAwaiting,
+    reopened: Boolean(t.reopen_count > 0 && t.crm_status !== 'Closed'),
+    reopenCount: t.reopen_count || 0,
+    feedbackAttempts: t.feedback_attempts || 0,
+    threatChurn: Boolean(t.threat_to_churn),
+    overrideReason: t.override_reason || '',
+    consignment: t.consignment_id || '',
+    extraConsignments: t.extra_consignment_ids || [],
+    hub: t.delivery_hub || 'Uttara Hub',
+    zone: t.delivery_zone || 'ISD',
+    summary: t.issue_details,
+    createdAt: new Date(t.created_at),
+    dueAt: displayDueAt,
+    slaHours: displayDueAt ? Math.max(1, Math.round((displayDueAt.getTime() - new Date(t.created_at).getTime()) / 3600000)) : 2,
+    slaLabel: t.sla_label || 'SLA',
+    reminderAt: t.reminder_at ? new Date(t.reminder_at) : null,
+    reminderNote: t.reminder_note || t.progress_note || '',
+    revampPair: t.global_category && t.global_sub_category ? `${t.global_category} › ${t.global_sub_category}` : '',
+    accountability: t.derived_accountability || '',
+    resolutionSummary: t.resolution_summary || t.global_final_response || '',
+    parcelSnapshot: null,
+    opsLayers: isTrackA
+      ? (() => {
+          const layer1 = t.global_layer1_response || snapshot.layer1_response || '';
+          const layer2 = t.global_layer2_response || snapshot.layer2_response || '';
+          const layer3 = t.global_layer3_response || snapshot.layer3_response || '';
+          const finalResponse = t.global_final_response || snapshot.final_response || '';
+          const earlierLayerAnswered = (index: number) => index > 0 && (index === 1 ? Boolean(layer1) : Boolean(layer1 || layer2));
+          return [
+            {
+              layer: 'Layer 1 · Hub response',
+              by: layer1 ? 'Tracker team' : 'Pending',
+              at: snapshot.layer1_response_time ? new Date(snapshot.layer1_response_time) : null,
+              text: layer1 || `Awaiting Tracker response${t.global_issue_id ? ` for ${t.global_issue_id}` : ''}.`,
+            },
+            {
+              layer: 'Layer 2 · Cluster Lead',
+              by: layer2 ? 'Tracker team' : earlierLayerAnswered(1) ? 'Not needed' : 'Pending',
+              at: snapshot.layer2_response_time ? new Date(snapshot.layer2_response_time) : null,
+              text: layer2 || (earlierLayerAnswered(1) ? 'Not reached. An earlier layer answered.' : 'Awaiting cluster lead response.'),
+            },
+            {
+              layer: 'Layer 3 · Regional Lead',
+              by: layer3 ? 'Tracker team' : earlierLayerAnswered(2) ? 'Not needed' : 'Pending',
+              at: snapshot.layer3_response_time ? new Date(snapshot.layer3_response_time) : null,
+              text: layer3 || (earlierLayerAnswered(2) ? 'Not reached. An earlier layer answered.' : 'Awaiting regional lead response.'),
+            },
+            {
+              layer: 'Final response',
+              by: finalResponse ? 'Tracker team' : 'Pending',
+              at: snapshot.final_response_time ? new Date(snapshot.final_response_time) : null,
+              text: finalResponse || 'Awaiting Tracker final response.',
+            },
+          ];
+        })()
+      : null,
+    timeline: tl,
+  };
+}
+
+// B3: narrowed column lists for workspace reads (mapper-used, real schema columns only).
+// crm_tickets + profiles + taxonomy intentionally stay select('*'): their mappers
+// use ~50 fields (incl. the tracker snapshot jsonb) and the row counts are small.
+const KAM_COLS = 'id,business_id,business_name,reg_number_raw,reg_number_norm,kam_name,responsible_team,completed_trips,merchant_status';
+const FALLBACK_COLS = 'business_id,business_name,reg_number_norm,completed_trips';
+const CALL_LOG_COLS = 'id,call_ref,agent_name,user_type,caller_name,caller_phone_norm,contact_reason,theme,routing_overridden,linked_ticket_id,sentiment,callback_scheduled_at,callback_status,claimed_by_name,claimed_until,additional_context,call_direction,call_outcome,call_started_at,handle_time_seconds';
+const EVENT_COLS = 'ticket_id,event_type,actor,note,created_at';
+const AUDIT_COLS = 'actor_name,actor_role,action,scope,created_at';
+const CHURN_COLS = 'signal_code,signal_label,weight_points,description';
+const SHEET_COLS = 'registry_key,sheet_title,owner_queue,spreadsheet_id,tab_name,sync_status';
+const PARCEL_COLS = 'consignment_id,merchant_name,merchant_phone,customer_name,customer_phone,delivery_hub,delivery_zone,last_parcel_status,cod_amount,discrepancy_hint';
+const OVERFLOW_COLS = 'overflow_id,ticket_id,global_issue_id,zone,recovery_status,cleared_at';
+
 export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundle>> {
   const [
     profRes,
@@ -106,18 +357,18 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
     taxonomyRes,
   ] = await Promise.all([
     supabase.from('profiles').select('*').order('created_at', { ascending: true }),
-    supabase.from('merchant_kam_directory').select('*').order('business_id', { ascending: true }),
-    supabase.from('merchant_business_fallback').select('*').order('business_id', { ascending: true }),
-    supabase.from('parcel_lookup_cache').select('*'),
-    supabase.from('sheet_registry').select('*'),
+    supabase.from('merchant_kam_directory').select(KAM_COLS).order('business_id', { ascending: true }),
+    supabase.from('merchant_business_fallback').select(FALLBACK_COLS).order('business_id', { ascending: true }),
+    supabase.from('parcel_lookup_cache').select(PARCEL_COLS),
+    supabase.from('sheet_registry').select(SHEET_COLS),
     // This table has no detected_at column in the deployed schema; avoid a
     // PostgREST 400 and sort the stable overflow identifier instead.
-    supabase.from('global_overflow_watch').select('*').order('overflow_id', { ascending: false }),
-    supabase.from('churn_score_config').select('*'),
-    supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(50),
-    supabase.from('call_logs').select('*').order('call_started_at', { ascending: false }).limit(200),
+    supabase.from('global_overflow_watch').select(OVERFLOW_COLS).order('overflow_id', { ascending: false }),
+    supabase.from('churn_score_config').select(CHURN_COLS),
+    supabase.from('audit_logs').select(AUDIT_COLS).order('created_at', { ascending: false }).limit(50),
+    supabase.from('call_logs').select(CALL_LOG_COLS).order('call_started_at', { ascending: false }).limit(200),
     supabase.from('crm_tickets').select('*').order('created_at', { ascending: false }).limit(200),
-    supabase.from('crm_ticket_events').select('*').order('created_at', { ascending: true }).limit(500),
+    supabase.from('crm_ticket_events').select(EVENT_COLS).order('created_at', { ascending: true }).limit(500),
     supabase.from('issue_taxonomy_catalog').select('*').order('category_name').order('subcategory_name'),
   ]);
 
@@ -173,18 +424,7 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
   }
 
   if (kamRes.data && kamRes.data.length > 0) {
-    out.kamDirectory = kamRes.data.map((m: any) => ({
-      bizId: m.business_id,
-      bizName: m.business_name,
-      phone: m.reg_number_norm || m.reg_number_raw,
-      kamName: m.kam_name,
-      team: m.responsible_team,
-      completedTrips: m.completed_trips ?? 0,
-      area: m.area || 'Dhaka',
-      health: m.health_status || 'Healthy',
-      sentiment: m.last_sentiment || 'Neutral',
-      complaints30d: m.complaints_30d ?? 0,
-    }));
+    out.kamDirectory = kamRes.data.map(mapKamRow);
   }
 
   if (fbRes.data && fbRes.data.length > 0) {
@@ -202,7 +442,7 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
 
   if (parcelRes.data && parcelRes.data.length > 0) {
     const pmap: Record<string, any> = {};
-    for (const p of parcelRes.data) {
+    for (const p of (parcelRes.data as any[])) {
       pmap[p.consignment_id] = {
         id: p.consignment_id,
         bizName: p.business_name,
@@ -232,19 +472,12 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
   }
 
   if (ovfRes.data && ovfRes.data.length > 0) {
-    out.overflowLog = ovfRes.data.map((o: any, idx: number) => ({
-      id: o.overflow_id || `OVF-0${idx + 1}`,
-      globalId: o.global_issue_id || o.ticket_id,
-      zone: o.zone || 'OSD',
-      sheetRow: 2211 + idx,
-      status: o.recovery_status || 'Bypassed Sheet -> Supabase Verified',
-      at: new Date(o.detected_at || o.created_at || o.cleared_at || Date.now()),
-    }));
+    out.overflowLog = ovfRes.data.map(mapOverflowRow);
   }
 
   if (cwRes.data && cwRes.data.length > 0) {
     const cw: Record<string, { label: string; pts: number }> = {};
-    for (const c of cwRes.data) {
+    for (const c of (cwRes.data as any[])) {
       const shortMap: Record<string, string> = {
         THREAT_CHURN: 'T',
         RECURRING_30D: 'R',
@@ -275,219 +508,106 @@ export async function fetchWorkspaceBundle(): Promise<Partial<LiveWorkspaceBundl
   }
 
   if (clRes.data && clRes.data.length > 0) {
-    out.callLogs = clRes.data.map((l: any) => ({
-      id: l.call_ref || l.id,
-      direction: l.call_direction,
-      outcome: l.call_outcome,
-      startedAt: new Date(l.call_started_at),
-      durationSec: l.handle_time_seconds || 0,
-      agent: l.agent_name,
-      callerType: l.user_type,
-      callerName: l.caller_name || `Caller (${l.caller_phone_norm})`,
-      phone: l.caller_phone_norm,
-      reasonName: l.contact_reason || l.call_outcome,
-      theme: l.theme || '',
-      overrideUsed: Boolean(l.routing_overridden),
-      ticketId: l.linked_ticket_id || null,
-      sentiment: l.sentiment || 'Neutral',
-      callbackAt: l.callback_scheduled_at ? new Date(l.callback_scheduled_at) : null,
-      callbackStatus: l.callback_status || null,
-      claimedBy: l.claimed_by_name || null,
-      claimedUntil: l.claimed_until ? new Date(l.claimed_until) : null,
-      note: l.additional_context || '',
-    }));
+    out.callLogs = clRes.data.map(mapCallLogRow);
   }
 
   if (tktRes.data && tktRes.data.length > 0) {
-    const eventsByTicket = new Map<string, Array<{ kind: string; by: string; at: Date; text: string }>>();
-    for (const ev of evRes.data || []) {
-      const list = eventsByTicket.get(ev.ticket_id) || [];
-      const kMap: Record<string, string> = {
-        CALL_LOGGED: 'call',
-        GLOBAL_PUSHED: 'push',
-        TICKET_RAISED: 'raise',
-        STAKEHOLDER_SHEET_SYNC: 'sheet',
-        GLOBAL_FINAL_RESPONSE: 'resolved',
-        CALLER_CONFIRMED_CLOSED: 'closed',
-        E16_REOPEN: 'reopen',
-        SUPERVISOR_ESCALATE: 'reopen',
-        VALIDATION_REJECTED: 'chase',
-      };
-      list.push({
-        kind: kMap[ev.event_type] || 'note',
-        by: ev.actor,
-        at: new Date(ev.created_at),
-        text: ev.note,
-      });
-      eventsByTicket.set(ev.ticket_id, list);
-    }
-
+    const eventsByTicket = buildEventsByTicket(evRes.data || []);
     const feed: Array<{ issueId: string; caller: string; kind: string; by: string; at: Date; text: string }> = [];
 
-    out.issues = tktRes.data.map((t: any) => {
-      const isAwaiting = t.crm_status === 'Resolved - Awaiting Caller Confirm';
-      const snapshot = t.global_tracker_snapshot || {};
-      const trackerIssueStatus = String(snapshot.issue_status || '').trim().toLowerCase();
-      const trackerOpsIssueStatus = String(snapshot.ops_issue_status || '').trim().toLowerCase();
-      const trackerOpsStatus = String(snapshot.ops_status || '').trim().toLowerCase();
-      const hasLayerResponse = Boolean(t.global_layer1_response || snapshot.layer1_response || snapshot.layer2_response || snapshot.layer3_response || snapshot.final_response);
-      const kamFeedback = String(snapshot.kam_feedback_status || '').trim().toLowerCase();
-      const hasKamFeedback = Boolean(kamFeedback && !['pending', 'waiting', 'not started'].includes(kamFeedback));
-      const kamFeedbackPending = !kamFeedback || ['pending', 'waiting', 'not started'].includes(kamFeedback);
-      // Tracker's documented ops_issue_status values include New, Picked, In Progress, On Hold, Resolved and Unresolved.
-      const pickStatus = String(snapshot.ops_issue_status || '').trim().toLowerCase();
-      const pickAcknowledgedExplicit = pickStatus === 'picked';
-      const trackerKam = String(snapshot.kam_name || '').trim();
-      const assignedKam = String(t.assigned_kam || '').trim();
-      const hasKamOwner = Boolean(trackerKam || assignedKam) && !['cm', 'complaint management', 'none', 'unassigned'].includes((trackerKam || assignedKam).toLowerCase());
-      // These are Tracker-owned fields from the read API, not inferred from age or CRM timers.
-      const pickMissed = snapshot.pick_missed === true;
-      const trackerPickAt = snapshot.issue_pick_time || snapshot.business_pick_time || null;
-      const pickAcknowledged = Boolean(trackerPickAt) || hasKamOwner || pickAcknowledgedExplicit;
-      const trackerResolved = trackerOpsIssueStatus === 'resolved' || trackerOpsStatus === 'completed';
-      const hasTrackerFeedbackPhase = (Boolean(snapshot.final_response) && kamFeedbackPending) || (hasKamFeedback && !trackerResolved);
-      const trackerUiStatus = hasTrackerFeedbackPhase ? 'KAM feedback'
-        : hasLayerResponse || ['in progress', 'picked', 'on hold'].includes(trackerOpsIssueStatus) || ['in progress', 'reopened'].includes(trackerIssueStatus) ? 'In Progress'
-        : pickMissed || pickAcknowledged ? 'Acknowledged'
-        : trackerResolved ? 'Resolved' : null;
-      // CRM closure belongs to InboundIQ; a Tracker issue_status=Closed never closes the CRM ticket.
-      const uiStatus = t.crm_status === 'Resolved - Awaiting Caller Confirm' ? 'Resolved'
-        : t.crm_status === 'Reopened' ? 'In Progress'
-        : t.crm_status === 'Closed' ? 'Closed'
-        : t.global_issue_id && trackerUiStatus ? trackerUiStatus : t.crm_status;
-      const trackerResolutionDueMs = Date.parse(String(snapshot.sla_resolution_due_at || ''));
-      const displayDueAt = t.global_issue_id && Number.isFinite(trackerResolutionDueMs)
-        ? new Date(trackerResolutionDueMs)
-        : t.sla_due_at ? new Date(t.sla_due_at) : null;
-      const tl = eventsByTicket.get(t.ticket_id) || [
-        {
-          kind: 'raise',
-          by: t.created_by_name || 'System',
-          at: new Date(t.created_at),
-          text: t.issue_details,
-        },
-      ];
-      for (const ev of tl) {
-        feed.push({
-          issueId: t.ticket_id,
-          caller: t.caller_name || t.caller_phone_norm,
-          kind: ev.kind,
-          by: ev.by,
-          at: ev.at,
-          text: ev.text,
-        });
-      }
-      const isTrackA = t.track === 'GLOBAL_MX' || t.track === 'DUAL_PUSH';
-      return {
-        id: t.ticket_id,
-        globalId: t.global_issue_id || null,
-        track: t.track === 'GLOBAL_MX' ? 'A' : t.track === 'STAKEHOLDER_SHEET' ? 'B' : 'DUAL',
-        owner: t.owner_queue,
-        callerType: t.user_type,
-        callerName: t.caller_name || `Caller (${t.caller_phone_norm})`,
-        phone: t.caller_phone_norm,
-        kam: t.assigned_kam || 'Complaint Management',
-        reasonCode: `M#${String(t.matrix_id || 1).padStart(2, '0')}`,
-        reasonName: t.contact_reason,
-        callType: t.call_type || '',
-        trackerCallType: t.tracker_call_type || '',
-        theme: t.theme || 'Other',
-        actionTaken: t.action_taken || '',
-        gCat: t.global_category || null,
-        gSub: t.global_sub_category || null,
-        gIssueType: t.global_issue_type || null,
-        trackerPushEnabled: t.tracker_push_enabled !== false,
-        opsMeta: isTrackA
-          ? {
-              validation: t.global_validation || 'Pending',
-              opsCategory: t.global_ops_category || 'Pending Ops Triage',
-              cmAssigned: t.global_cm_assigned || 'Auto-assigning',
-              duplicateOf: t.global_duplicate_of || null,
-              finalResponse: t.global_final_response || '',
-              trackerIssueStatus: t.global_tracker_snapshot?.issue_status || '',
-              trackerOpsIssueStatus: t.global_tracker_snapshot?.ops_issue_status || '',
-              trackerOpsStatus: t.global_tracker_snapshot?.ops_status || '',
-              trackerKamFeedbackStatus: t.global_tracker_snapshot?.kam_feedback_status || '',
-              trackerPriorityScale: snapshot.priority_scale || '',
-              trackerResolutionDueAt: snapshot.sla_resolution_due_at || '',
-              trackerFeedbackDueAt: snapshot.feedback_due_at || '',
-              trackerPickDueAt: snapshot.pick_due_at || '',
-              trackerPickAt: snapshot.issue_pick_time || snapshot.business_pick_time || '',
-              trackerPickMissed: snapshot.pick_missed === true,
-            }
-          : null,
-        prio: t.priority_scale || 'P2',
-        trackerPriority: t.tracker_priority || '',
-        inboundCcPriorityScale: t.inbound_cc_priority_scale || '',
-        inboundCcPriorityCategory: t.inbound_cc_priority_category || '',
-        status: uiStatus,
-        trackerPickMissed: pickMissed,
-        trackerPicked: pickAcknowledged,
-        awaitingConfirm: isAwaiting,
-        reopened: Boolean(t.reopen_count > 0 && t.crm_status !== 'Closed'),
-        reopenCount: t.reopen_count || 0,
-        feedbackAttempts: t.feedback_attempts || 0,
-        threatChurn: Boolean(t.threat_to_churn),
-        overrideReason: t.override_reason || '',
-        consignment: t.consignment_id || '',
-        extraConsignments: t.extra_consignment_ids || [],
-        hub: t.delivery_hub || 'Uttara Hub',
-        zone: t.delivery_zone || 'ISD',
-        summary: t.issue_details,
-        createdAt: new Date(t.created_at),
-        dueAt: displayDueAt,
-        slaHours: displayDueAt ? Math.max(1, Math.round((displayDueAt.getTime() - new Date(t.created_at).getTime()) / 3600000)) : 2,
-        slaLabel: t.sla_label || 'SLA',
-        reminderAt: t.reminder_at ? new Date(t.reminder_at) : null,
-        reminderNote: t.reminder_note || t.progress_note || '',
-        revampPair: t.global_category && t.global_sub_category ? `${t.global_category} › ${t.global_sub_category}` : '',
-        accountability: t.derived_accountability || '',
-        resolutionSummary: t.resolution_summary || t.global_final_response || '',
-        parcelSnapshot: null,
-        opsLayers: isTrackA
-          ? (() => {
-              const layer1 = t.global_layer1_response || snapshot.layer1_response || '';
-              const layer2 = t.global_layer2_response || snapshot.layer2_response || '';
-              const layer3 = t.global_layer3_response || snapshot.layer3_response || '';
-              const finalResponse = t.global_final_response || snapshot.final_response || '';
-              const earlierLayerAnswered = (index: number) => index > 0 && (index === 1 ? Boolean(layer1) : Boolean(layer1 || layer2));
-              return [
-                {
-                  layer: 'Layer 1 · Hub response',
-                  by: layer1 ? 'Tracker team' : 'Pending',
-                  at: snapshot.layer1_response_time ? new Date(snapshot.layer1_response_time) : null,
-                  text: layer1 || `Awaiting Tracker response${t.global_issue_id ? ` for ${t.global_issue_id}` : ''}.`,
-                },
-                {
-                  layer: 'Layer 2 · Cluster Lead',
-                  by: layer2 ? 'Tracker team' : earlierLayerAnswered(1) ? 'Not needed' : 'Pending',
-                  at: snapshot.layer2_response_time ? new Date(snapshot.layer2_response_time) : null,
-                  text: layer2 || (earlierLayerAnswered(1) ? 'Not reached. An earlier layer answered.' : 'Awaiting cluster lead response.'),
-                },
-                {
-                  layer: 'Layer 3 · Regional Lead',
-                  by: layer3 ? 'Tracker team' : earlierLayerAnswered(2) ? 'Not needed' : 'Pending',
-                  at: snapshot.layer3_response_time ? new Date(snapshot.layer3_response_time) : null,
-                  text: layer3 || (earlierLayerAnswered(2) ? 'Not reached. An earlier layer answered.' : 'Awaiting regional lead response.'),
-                },
-                {
-                  layer: 'Final response',
-                  by: finalResponse ? 'Tracker team' : 'Pending',
-                  at: snapshot.final_response_time ? new Date(snapshot.final_response_time) : null,
-                  text: finalResponse || 'Awaiting Tracker final response.',
-                },
-              ];
-            })()
-          : null,
-        timeline: tl,
-      };
-    });
+    out.issues = tktRes.data.map((t: any) => mapTicketRow(t, eventsByTicket.get(t.ticket_id) || [], feed));
 
     feed.sort((a, b) => b.at.getTime() - a.at.getTime());
     out.globalFeed = feed;
   }
 
   return out;
+}
+
+export interface LiveChange { table: string; id: string; }
+
+export async function fetchIncrementalBundle(changes: LiveChange[]): Promise<{ bundle: Partial<LiveWorkspaceBundle>; deletions: LiveChange[] }> {
+  const bundle: Partial<LiveWorkspaceBundle> = {};
+  const deletions: LiveChange[] = [];
+  const idsByTable = new Map<string, string[]>();
+  for (const c of changes) {
+    const list = idsByTable.get(c.table) || [];
+    if (!list.includes(c.id)) list.push(c.id);
+    idsByTable.set(c.table, list);
+  }
+  const jobs: Array<Promise<void>> = [];
+
+  const ticketIds = idsByTable.get('crm_tickets');
+  if (ticketIds?.length) {
+    jobs.push((async () => {
+      const [tRes, eRes] = await Promise.all([
+        supabase.from('crm_tickets').select('*').in('ticket_id', ticketIds),
+        supabase.from('crm_ticket_events').select(EVENT_COLS).in('ticket_id', ticketIds).order('created_at', { ascending: true }),
+      ]);
+      if (tRes.error) throw new Error(tRes.error.message);
+      const eventsByTicket = buildEventsByTicket(eRes.data || []);
+      const feed: Array<{ issueId: string; caller: string; kind: string; by: string; at: Date; text: string }> = [];
+      bundle.issues = (tRes.data || []).map((t: any) => mapTicketRow(t, eventsByTicket.get(t.ticket_id) || [], feed));
+      bundle.globalFeed = feed;
+      const found = new Set((tRes.data || []).map((t: any) => String(t.ticket_id)));
+      for (const id of ticketIds) if (!found.has(id)) deletions.push({ table: 'crm_tickets', id });
+    })());
+  }
+
+  const callIds = idsByTable.get('call_logs');
+  if (callIds?.length) {
+    jobs.push((async () => {
+      const { data, error } = await supabase.from('call_logs').select(CALL_LOG_COLS).in('id', callIds).order('call_started_at', { ascending: false });
+      if (error) throw new Error(error.message);
+      bundle.callLogs = (data || []).map(mapCallLogRow);
+      const found = new Set((data || []).map((l: any) => String(l.id)));
+      for (const id of callIds) if (!found.has(id)) deletions.push({ table: 'call_logs', id });
+    })());
+  }
+
+  const kamIds = idsByTable.get('merchant_kam_directory');
+  if (kamIds?.length) {
+    jobs.push((async () => {
+      const { data, error } = await supabase.from('merchant_kam_directory').select(KAM_COLS).in('id', kamIds).order('business_id', { ascending: true });
+      if (error) throw new Error(error.message);
+      bundle.kamDirectory = (data || []).map(mapKamRow);
+      const found = new Set((data || []).map((m: any) => String(m.id)));
+      for (const id of kamIds) if (!found.has(id)) deletions.push({ table: 'merchant_kam_directory', id });
+    })());
+  }
+
+  const ovfIds = idsByTable.get('global_overflow_watch');
+  if (ovfIds?.length) {
+    jobs.push((async () => {
+      const { data, error } = await supabase.from('global_overflow_watch').select(OVERFLOW_COLS).in('overflow_id', ovfIds).order('overflow_id', { ascending: false });
+      if (error) throw new Error(error.message);
+      bundle.overflowLog = (data || []).map(mapOverflowRow);
+      const found = new Set((data || []).map((o: any) => String(o.overflow_id)));
+      for (const id of ovfIds) if (!found.has(id)) deletions.push({ table: 'global_overflow_watch', id });
+    })());
+  }
+
+  await Promise.all(jobs);
+  return { bundle, deletions };
+}
+
+export async function searchTicketsOnServer(term: string): Promise<any[]> {
+  const t = String(term || '').trim();
+  if (t.length < 3) return [];
+  let safe = t.replace(/[%_,()*]/g, ' ').trim();
+  if (!safe) return [];
+  const termDigits = safe.replace(/\D/g, '');
+  if (/^8801\d{9}$/.test(termDigits)) safe = '01' + termDigits.slice(4);
+  const pattern = `"%${safe}%"`;
+  const orFilter = ['ticket_id', 'global_issue_id', 'caller_phone_norm', 'consignment_id', 'caller_name']
+    .map(c => `${c}.ilike.${pattern}`).join(',');
+  const { data, error } = await supabase.from('crm_tickets').select('*').or(orFilter).order('created_at', { ascending: false }).limit(20);
+  if (error) throw new Error(error.message);
+  if (!data?.length) return [];
+  const ids = data.map((r: any) => r.ticket_id);
+  const { data: evData } = await supabase.from('crm_ticket_events').select(EVENT_COLS).in('ticket_id', ids).order('created_at', { ascending: true });
+  const eventsByTicket = buildEventsByTicket(evData || []);
+  return data.map((r: any) => mapTicketRow(r, eventsByTicket.get(r.ticket_id) || [], undefined));
 }
 
 function assertSaved(operation: string, error: { message: string } | null, count?: number | null) {
@@ -579,6 +699,7 @@ export interface CallbackMutationResult {
   claimed_by_name?: string | null;
   claimed_until?: string | null;
   callback_status?: string | null;
+  callback_scheduled_at?: string | null;
 }
 
 export async function persistCallbackClaim(
@@ -603,6 +724,19 @@ export async function persistCallbackClaim(
     assertSaved('Update callback', { message: 'Unexpected response from callback service.' });
   }
   return result;
+}
+
+export async function persistCallbackSnooze(callId: string): Promise<CallbackMutationResult> {
+  const { data, error } = await supabase.rpc('fn_manage_callback', {
+    p_call_ref: callId,
+    p_action: 'snooze',
+    p_claimed_by_name: null,
+  });
+  if (error) {
+    assertSaved('Snooze callback', error);
+    return { ok: false, reason: error.message };
+  }
+  return (data || { ok: false, reason: 'no_response' }) as CallbackMutationResult;
 }
 
 export async function persistNewTicket(issue: Record<string, any>, profileId?: string, teamId = 'Inbound Desk A', callLogId?: string): Promise<void> {
@@ -747,6 +881,7 @@ export async function persistKamMerchant(m: {
   kamName: string;
   team: string;
   completedTrips: number;
+  merchantStatus?: string;
 }) {
   const norm = m.phone.replace(/\D/g, '').replace(/^8801/, '01');
   const { error } = await supabase.from('merchant_kam_directory').upsert(
@@ -758,10 +893,24 @@ export async function persistKamMerchant(m: {
       kam_name: m.kamName,
       responsible_team: m.team,
       completed_trips: m.completedTrips,
+      ...(m.merchantStatus ? { merchant_status: m.merchantStatus } : {}),
     },
     { onConflict: 'reg_number_norm' }
   );
   assertSaved('Save merchant directory entry', error);
+}
+
+export async function persistBusinessFallbackBulk(rows: { bizId: string; bizName: string; phone: string; completedTrips: number }[]) {
+  for (let i = 0; i < rows.length; i += 200) {
+    const chunk = rows.slice(i, i + 200).map(r => ({
+      business_id: r.bizId,
+      business_name: r.bizName,
+      reg_number_norm: r.phone.replace(/\D/g, '').replace(/^8801/, '01'),
+      completed_trips: r.completedTrips,
+    }));
+    const { error } = await supabase.from('merchant_business_fallback').insert(chunk);
+    assertSaved('Import fallback businesses', error);
+  }
 }
 
 export async function persistOverflowSimulation(ovf: {

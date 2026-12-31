@@ -1,16 +1,20 @@
 // @ts-nocheck
 import './styles.css';
-import { supabase } from './supabaseClient';
+import { supabase, callWorkerApi } from './supabaseClient';
 import { getTrackerApprovedPair } from './trackerAllowlist';
 import {
   ROLE_TO_UI,
   UI_TO_DB_ROLE,
   fetchWorkspaceBundle,
+  fetchIncrementalBundle,
+  searchTicketsOnServer,
   persistCallLog,
   persistCallbackClaim,
+  persistCallbackSnooze,
   persistNewTicket,
   persistTicketUpdate,
   persistKamMerchant,
+  persistBusinessFallbackBulk,
   persistOverflowSimulation,
   persistChurnWeights,
   logCsvExportAudit,
@@ -117,19 +121,72 @@ import {
      ======================================================================== */
   const canActAsAgent = r => r === 'agent' || r === 'call_pic' || r === 'supervisor';
   const canActAsSupervisor = r => r === 'supervisor' || r === 'call_pic';
+  const isAdminView = () => STATE.role === 'admin';
+  // Display-only plain-language helpers: Admin keeps exact technical terms; every other role sees business wording only.
+  function plainText(value) {
+    if (isAdminView() || value == null) return value;
+    let t = String(value);
+    t = t
+      .replace(/Global Ops \(Track A\)/g, 'Global Ops')
+      .replace(/Track B Sheet/g, 'Team Sheet')
+      .replace(/Track A & Track B/g, 'Global Tracker & Team Sheets')
+      .replace(/\bTrack [AB]\b/g, '')
+      .replace(/\(poll\)/g, '(via team sheet)')
+      .replace(/Sheet updated -> Col T:\s*/g, 'Status updated to ')
+      .replace(/Updated Col T to\s*/g, 'Status updated to ')
+      .replace(/Col T:\s*/g, 'Status: ')
+      .replace(/Col [TXZY]\b/g, m => ({ 'Col T': 'Status', 'Col X': 'Issue category', 'Col Z': 'Resolution note', 'Col Y': 'Accountable end' }[m] || m))
+      .replace(/\bM#\d+\s*·\s*/g, '')
+      .replace(/\bM#\d+\s+/g, '')
+      .replace(/\s*\(E-\d+\)/g, '')
+      .replace(/\s*[—·-]\s*E-\d+\b/g, '')
+      .replace(/\bE-\d+\b\s*[-·:]?\s*/g, '')
+      .replace(/\s*\(G-\d+\)/g, '')
+      .replace(/\bG-\d+\b\s*[-·:]?\s*/g, '')
+      .replace(/\bW-\d+(?:\/W-\d+)?\b\s*[-·:]?\s*/g, '')
+      .replace(/\s*\(FCR\)/g, '')
+      .replace(/channel="MX"/g, 'the Issue Escalation Tracker')
+      .replace(/channel='MX'/g, '')
+      .replace(/channel=MX/g, '')
+      .replace(/\[Log-Only/g, '[No ticket')
+      .replace(/Log-Only/gi, 'No ticket')
+      .replace(/Log Only/gi, 'No ticket')
+      .replace(/Non-Ticketed/gi, 'without a ticket')
+      .replace(/non-ticketed/gi, 'without a ticket')
+      .replace(/Not Ticketed/gi, 'no ticket')
+      .replace(/IP phone/gi, 'phone')
+      .replace(/5-Col/gi, '')
+      .replace(/5-col/gi, '')
+      .replace(/ARRAYFORMULA/gi, '')
+      .replace(/Hard Closure Gate/gi, 'closure checks')
+      .replace(/Hard Gate/gi, 'closure checks')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/\s+([·,)])/g, '$1')
+      .replace(/\(\s*\)/g, '')
+      .replace(/·\s*·/g, '·')
+      .replace(/^[\s·-]+/, '')
+      .trim();
+    return t;
+  }
+  function displayOwner(owner) { return owner == null ? owner : plainText(owner); }
+  function displayPriority(pr) {
+    if (isAdminView() || !pr) return pr;
+    return { P1: 'Urgent', P2: 'High', P3: 'Medium', P4: 'Low' }[String(pr).toUpperCase()] || plainText(pr);
+  }
+  function prettyField(f) { return String(f || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()); }
   const ROLE_DISPLAY = { agent: 'Agent', call_pic: 'Call PIC', supervisor: 'Supervisor', management: 'Management', admin: 'Admin' };
 
   const ROLES = {
     agent: {
       label: 'Agent Workspace',
       persona: 'Rakib.Chowdhury · Inbound Executive',
-      scope: 'Own Records · Exports Blocked',
+      scope: 'Own Records',
       canExport: false,
       desc: 'Own leads, call logging, follow-ups, claimed callbacks & personal activity history',
       tabs: [
         { id: 'desk', icon: 'phone', label: 'Call Desk' },
         { id: 'followups', icon: 'clipboard', label: 'Follow-Ups & Callbacks', badge: 'follow' },
-        { id: 'calllogs', icon: 'file', label: 'Call Logs (Incl. Log-Only)', badge: 'logs' },
+        { id: 'calllogs', icon: 'file', label: 'Call Logs', badge: 'logs' },
         { id: 'stream', icon: 'clock', label: 'Activity Stream', badge: 'rem' }
       ]
     },
@@ -144,7 +201,7 @@ import {
         { id: 'sup_floor', icon: 'shield', label: 'Floor Command & SLA Watch' },
         { id: 'followups', icon: 'clipboard', label: 'All Team Issues', badge: 'follow' },
         { id: 'calllogs', icon: 'search', label: 'Full Call Log & QA Audit', badge: 'logs' },
-        { id: 'stream', icon: 'clock', label: 'Log-Only Live Desk Activity', badge: 'rem' }
+        { id: 'stream', icon: 'clock', label: 'Live Desk Activity', badge: 'rem' }
       ]
     },
     supervisor: {
@@ -158,7 +215,7 @@ import {
         { id: 'sup_floor', icon: 'shield', label: 'Floor Command & SLA Watch' },
         { id: 'followups', icon: 'clipboard', label: 'All Team Issues', badge: 'open' },
         { id: 'calllogs', icon: 'search', label: 'Full Call Log & QA Audit', badge: 'logs' },
-        { id: 'stream', icon: 'clock', label: 'Log-Only Live Desk Activity', badge: 'rem' }
+        { id: 'stream', icon: 'clock', label: 'Live Desk Activity', badge: 'rem' }
       ]
     },
     management: {
@@ -183,7 +240,8 @@ import {
         { id: 'admin_kam', icon: 'users', label: 'Merchant KAM Master (5-Col)' },
         { id: 'admin_sheets', icon: 'table', label: '8-Sheet Registry & Overflow' },
         { id: 'admin_rules', icon: 'compass', label: 'Taxonomy v4 & Role Access' },
-        { id: 'admin_taxonomy', icon: 'tag', label: 'Issue Category Catalog' }
+        { id: 'admin_taxonomy', icon: 'tag', label: 'Issue Category Catalog' },
+        { id: 'admin_sync', icon: 'alert', label: 'Sync Failures & Tracker Ref' }
       ]
     }
   };
@@ -246,11 +304,11 @@ import {
   const ZONES = ['ISD', 'OSD', 'CTG'];
 
   const OUTCOMES = [
-    { id: 'connected', label: 'Successfully Connected', short: 'Connected', sub: 'Spoke & completed interaction', pill: 'good', fast: false },
-    { id: 'dropped', label: 'Call Dropped After Answer', short: 'Dropped', sub: 'Disconnected — quick save & next', pill: 'live', fast: true },
-    { id: 'callback', label: 'Callback Requested', short: 'Callback Req', sub: 'Preferred AM/PM callback queue', pill: 'warn', fast: true },
-    { id: 'outgoing', label: 'Outgoing Call', short: 'Outgoing', sub: 'Callback / proactive outreach', pill: 'purple', fast: false },
-    { id: 'no_answer', label: 'No Answer / Unreachable', short: 'No Answer', sub: 'Not connected — 1-click log', pill: 'mute', fast: true }
+    { id: 'connected', label: 'Successfully Connected', short: 'Connected', sub: 'Spoke with caller', pill: 'good', fast: false },
+    { id: 'dropped', label: 'Call Dropped After Answer', short: 'Dropped', sub: 'Call dropped', pill: 'live', fast: true },
+    { id: 'callback', label: 'Callback Requested', short: 'Callback Req', sub: 'Caller asked for a callback', pill: 'warn', fast: true },
+    { id: 'outgoing', label: 'Outgoing Call', short: 'Outgoing', sub: 'We called the merchant', pill: 'purple', fast: false },
+    { id: 'no_answer', label: 'No Answer / Unreachable', short: 'No Answer', sub: 'Caller did not answer', pill: 'mute', fast: true }
   ];
 
   const TEAMS = [
@@ -491,7 +549,7 @@ import {
     { name: 'Activation Issues', id: '1ivLXZ9Ph7wiyC-pMiptaX9lqwvbfutOoO0TS0HqQisU', tabs: 'Issues, _Dropdowns, _Instructions', status: 'Synced · 11:26 AM' },
     { name: 'Supply & Safety Issues', id: '1XBHcL8WyBmqoselx3_WU9lmpaVpJCpnHyiJ-sbZOK7Y', tabs: 'Issues, _Dropdowns, _Instructions', status: 'Synced · 11:29 AM' },
     { name: 'Issue Resolution Escalations', id: '12OvnVgG0geVfZtys6RuVxslpxvc8k6VBnIJcf9c7zYI', tabs: 'Issues, _Dropdowns, _Instructions', status: 'Synced · 11:28 AM' },
-    { name: 'Merchant KAM Master (5-Col)', id: '1PEVhZtbunfZB7qAvC6N1NQ5pSMZYQOsDYOjHXgfb2vg', tabs: 'KAM_Merchants, _Instructions', status: 'Live Read · 11:30 AM' }
+    { name: 'Merchant KAM Master- Backend', id: '1tt47C7F_vt6Jsi1UcG4w80OwJ6UIVth9m9gUTkim5bI', tabs: 'KAM_Merchants, _Instructions', status: 'Sheet-Synced · Admin → Sync from sheet now' }
   ];
 
   const OVERFLOW_LOG = [
@@ -673,6 +731,7 @@ import {
   /* ========================================================================
      APP STATE
      ======================================================================== */
+  const MY_DEFAULTS_KEY = 'carrybee_inboundiq_my_defaults_v1';
   const STATE = {
     role: 'agent',
     tab: 'desk',
@@ -681,6 +740,8 @@ import {
     lastSaved: null,
     selectedIssueId: 'INB-901',
     boardFilter: { team: '', q: '', chip: 'all' },
+    exportSelTickets: [],
+    exportSelLogs: [],
     logFilter: 'all',
     streamFilter: 'all',
     dashPeriod: 'wow',
@@ -693,13 +754,14 @@ import {
   };
 
   function newCallDraft() {
+    const md = loadMyDefaults() || {};
     return {
-      direction: 'Incoming',
-      outcome: 'connected',
+      direction: md.direction || 'Incoming',
+      outcome: md.outcome || 'connected',
       phone: '',
       startedAt: null,
       secs: 0,
-      callerType: '',
+      callerType: md.callerType || '',
       unverifiedType: false, // E-02
       callType: '',
       reasonId: '',
@@ -716,23 +778,24 @@ import {
       parcel: null,
       parcelLoading: false,
       note: '',
-      sentiment: 'Neutral',
+      sentiment: md.sentiment || 'Neutral',
       threatChurn: false, // E-12
       daId: '', // E-10 (M#42)
       disputedAmount: '', // E-10 (M#42)
-      prio: 'P2',
+      prio: md.prio || 'P2',
       prioEdited: false,
       robberyDualPush: true, // E-09
       merchant: null,
       merchantInKamMaster: false,
       knownPerson: null,
+      merchantSearch: '',
       cbPreset: '30',
       cbCustomTime: '14:30',
       autoQueueDropCb: true,
       linkedCallbackId: null,
       // Editable Track A Global Tracker Payload (with 1-to-1 / 1-to-many Sub-Category + E-14 Override)
-      trkHub: '',
-      trkZone: '',
+      trkHub: md.trkHub || '',
+      trkZone: md.trkZone || '',
       trkGCat: '',
       trkGSub: '',
       trkEdited: { hub: false, zone: false },
@@ -803,6 +866,135 @@ import {
 
   function stepIndex(t) { return t.reopened ? 2 : Math.max(0, STEPS.indexOf(t.status)); }
 
+  function trackerPillFor(t) {
+    if (!t || !t.globalId) return null;
+    const om = t.opsMeta || {};
+    const admin = isAdminView();
+    const low = v => String(v || '').trim().toLowerCase();
+    const opsIssue = String(om.trackerOpsIssueStatus || '').trim();
+    const opsLow = low(opsIssue), opsStatusLow = low(om.trackerOpsStatus), issueLow = low(om.trackerIssueStatus);
+    const kamFbLow = low(om.trackerKamFeedbackStatus);
+    if (om.validation === 'Invalid') return { label: admin ? 'Tracker: invalid' : 'Needs correction in Tracker', cls: 'bad' };
+    if (t.trackerPickMissed || om.trackerPickMissed) return { label: admin ? 'CM pick missed' : 'Global Ops pickup overdue', cls: 'bad' };
+    if (om.finalResponse && (!kamFbLow || kamFbLow === 'pending' || kamFbLow === 'waiting' || kamFbLow === 'not started')) return { label: 'KAM feedback due', cls: 'warn' };
+    if (opsLow === 'resolved' || opsStatusLow === 'completed') return { label: admin ? 'Tracker: resolved' : 'Resolved in Tracker', cls: 'good' };
+    if (opsLow === 'on hold') return { label: admin ? `Tracker: ${opsIssue}` : 'On hold in Tracker', cls: 'warn' };
+    if (opsLow) return { label: admin ? `Tracker: ${opsIssue}` : (opsLow === 'picked' ? 'Picked up in Tracker' : 'In progress in Tracker'), cls: 'acc' };
+    if (issueLow === 'closed') return { label: admin ? 'Tracker: closed' : 'Closed in Tracker', cls: 'mute' };
+    if (issueLow) return { label: admin ? `Tracker: ${String(om.trackerIssueStatus).trim()}` : 'In progress in Tracker', cls: 'acc' };
+    if (om.finalResponse) return { label: 'Tracker responded', cls: 'good' };
+    return { label: admin ? 'Sent to Tracker' : 'With Global Ops', cls: 'mute' };
+  }
+
+  function myTodayStats() {
+    const myName = (CURRENT_USER && CURRENT_USER.username) || CURRENT_AGENT;
+    const n = nowDyn();
+    const isToday = d => { const x = new Date(d); return x.getFullYear() === n.getFullYear() && x.getMonth() === n.getMonth() && x.getDate() === n.getDate(); };
+    const myCalls = CALL_LOGS.filter(l => l.agent === myName && isToday(l.startedAt));
+    const myTicketsToday = new Set(myCalls.map(l => l.ticketId).filter(Boolean)).size;
+    const myCallbacks = pendingCallbacks().filter(l => l.agent === myName).length;
+    const dueReminders = ISSUES.filter(t => t.status !== 'Closed' && t.reminderAt && new Date(t.reminderAt) <= n).length;
+    return { myName, callsToday: myCalls.length, ticketsToday: myTicketsToday, myCallbacks, dueReminders };
+  }
+
+  function suggestCategories(noteText, curCat, curSub) {
+    const text = String(noteText || '').toLowerCase();
+    if (text.trim().length < 12) return [];
+    const tokens = [...new Set(text.match(/[a-z][a-z0-9]{2,}/g) || [])];
+    if (!tokens.length) return [];
+    const stop = new Set(['the','and','for','with','from','this','that','have','been','call','caller','issue','please','since','when','what','merchant','customer','parcel','delivery','today','now','has','are','was','were','will','your','you','our','get','got']);
+    const scored = [];
+    for (const entry of ISSUE_TAXONOMY_CATALOG) {
+      if (entry.lifecycle_status !== 'active') continue;
+      if (entry.category_name === curCat && entry.subcategory_name === curSub) continue;
+      const subName = String(entry.subcategory_name || '').toLowerCase();
+      const catName = String(entry.category_name || '').toLowerCase();
+      const when = String(entry.when_to_select || '').toLowerCase();
+      const rule = String(entry.resolution_rule || '').toLowerCase();
+      let score = 0;
+      if (subName.length > 3 && text.includes(subName)) score += 6;
+      if (catName.length > 3 && text.includes(catName)) score += 4;
+      for (const tok of tokens) {
+        if (stop.has(tok) || tok.length < 4) continue;
+        if (subName.includes(tok)) score += 3;
+        else if (when.includes(tok)) score += 2;
+        if (catName.includes(tok)) score += 2;
+        if (rule.includes(tok)) score += 1;
+      }
+      if (score >= 3) scored.push({ entry, score });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    const out = []; const seenPairs = new Set();
+    for (const item of scored) {
+      const key = item.entry.category_name + '|' + item.entry.subcategory_name;
+      if (seenPairs.has(key)) continue;
+      seenPairs.add(key); out.push(item);
+      if (out.length >= 3) break;
+    }
+    return out;
+  }
+
+  function feedbackScriptFor(t) {
+    const who = t.callerName || 'there';
+    const subject = plainText(t.reasonName || 'your issue');
+    const cons = [t.consignment, ...(t.extraConsignments || [])].filter(Boolean).join(', ');
+    const consPart = cons ? ` for parcel ${cons}` : '';
+    const updatePart = t.resolutionSummary ? `The update we received was: ${plainText(t.resolutionSummary)} ` : '';
+    return `Hello ${who}, this is ${CURRENT_AGENT} from Carrybee InboundIQ. I am calling to confirm your ticket ${t.id} (${subject})${consPart} is now resolved. ${updatePart}Has this been fully resolved for you?`;
+  }
+
+  function parseFallbackImport(text) {
+    const rows = []; let invalid = 0;
+    let firstContentSeen = false;
+    String(text || '').split(/\r?\n/).forEach(line => {
+      const raw = line.trim();
+      if (!raw) return;
+      const parts = raw.split(/[\t|,;]+/).map(x => x.trim()).filter(x => x !== '');
+      if (!parts.length) { invalid++; return; }
+      const hasPhonePart = parts.some(x => x.replace(/\D/g, '').length >= 10);
+      if (!firstContentSeen) {
+        firstContentSeen = true;
+        if (!hasPhonePart && /business|phone|mobile|name|trips/i.test(raw)) return;
+      }
+      const phonePart = parts.find(x => x.replace(/\D/g, '').length >= 10);
+      if (!phonePart) { invalid++; return; }
+      const phone = phonePart.replace(/\D/g, '').replace(/^8801/, '01');
+      if (phone.length < 10 || phone.length > 15) { invalid++; return; }
+      const nonPhone = parts.filter(x => x !== phonePart);
+      const numeric = nonPhone.filter(x => /^\d{1,7}$/.test(x));
+      const trips = numeric.length ? Number(numeric[numeric.length - 1]) : 0;
+      const nameParts = nonPhone.filter(x => !/^\d{1,7}$/.test(x));
+      rows.push({ bizName: nameParts.join(' ').trim() || `Business (${phone})`, phone, completedTrips: trips || 0 });
+    });
+    return { rows, invalid };
+  }
+
+  function computeRealBI() {
+    const openList = ISSUES.filter(t => t.status !== 'Closed');
+    const byTeam = {};
+    openList.forEach(t => { byTeam[t.owner] = (byTeam[t.owner] || 0) + 1; });
+    const teamList = Object.entries(byTeam).sort((a, b) => b[1] - a[1]);
+    const byPrio = { P1: 0, P2: 0, P3: 0, P4: 0 };
+    ISSUES.forEach(t => { if (byPrio[t.prio] !== undefined) byPrio[t.prio] += 1; });
+    const connectedCalls = CALL_LOGS.filter(l => l.outcome === 'connected' || l.outcome === 'outgoing').length;
+    const logOnlyCalls = CALL_LOGS.filter(l => !l.ticketId).length;
+    return {
+      totalTickets: ISSUES.length,
+      openTickets: openList.length,
+      closedTickets: ISSUES.length - openList.length,
+      awaitingConfirm: ISSUES.filter(t => t.awaitingConfirm || t.status === 'Resolved').length,
+      reopened: ISSUES.filter(t => t.reopened).length,
+      overdue: ISSUES.filter(t => t.status !== 'Closed' && slaStatus(t).key === 'over').length,
+      teamList, byPrio,
+      totalCalls: CALL_LOGS.length,
+      connectedCalls,
+      connRate: CALL_LOGS.length ? ((connectedCalls / CALL_LOGS.length) * 100).toFixed(1) : '0.0',
+      ticketedCalls: CALL_LOGS.length - logOnlyCalls,
+      logOnlyCalls,
+      pendingCallbacks: pendingCallbacks().length
+    };
+  }
+
   function pushEvent(issue, kind, by, text) {
     const at = nowDyn();
     if (issue) issue.timeline.push({ kind, by, at, text });
@@ -815,6 +1007,20 @@ import {
     el.hidden = false;
     clearTimeout(showToast._t);
     showToast._t = setTimeout(() => { el.hidden = true; }, 3600);
+  }
+
+  async function copyTextToClipboard(text, label) {
+    const msg = `${label || 'Text'} copied`;
+    try { await navigator.clipboard.writeText(String(text)); showToast(msg); }
+    catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = String(text); document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); showToast(msg); } catch (_) { showToast(String(text)); }
+      ta.remove();
+    }
+  }
+  function copyBtn(text, label) {
+    return `<button type="button" class="btn xs soft copy-btn" data-copy="${esc(text)}" data-copy-label="${esc(label || 'Text')}" title="Copy ${esc(label || 'text')}">⧉</button>`;
   }
 
   window.addEventListener('inboundiq:persistence-error', event => {
@@ -845,12 +1051,53 @@ import {
         theme: c.theme, actionTaken: c.actionTaken,
         sentiment: c.sentiment, note: c.note, consignment: c.consignment, savedAt: Date.now()
       };
-      if (c.phone || c.note || c.reasonId || c.issueCategory) localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(snap));
+      if (c.phone || c.note || c.reasonId || c.issueCategory) {
+        localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(snap));
+        const dh = document.getElementById('draftSavedHint');
+        if (dh) { dh.hidden = false; dh.textContent = `Draft saved · ${fmtTimeAMPM(new Date())}`; }
+      }
     } catch (e) {}
   }
 
   function clearCallDraftStorage() {
     try { localStorage.removeItem(DRAFT_STORAGE_KEY); } catch (e) {}
+    const dh = document.getElementById('draftSavedHint');
+    if (dh) dh.hidden = true;
+  }
+
+  function myDefaultsKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${MY_DEFAULTS_KEY}:${id}`; }
+  function loadMyDefaults() { try { return JSON.parse(localStorage.getItem(myDefaultsKey()) || 'null'); } catch (e) { return null; } }
+  function saveMyDefaults(c) {
+    try {
+      localStorage.setItem(myDefaultsKey(), JSON.stringify({
+        direction: c.direction, outcome: c.outcome, callerType: c.callerType,
+        sentiment: c.sentiment, prio: c.prio, trkHub: c.trkHub || '', trkZone: c.trkZone || ''
+      }));
+    } catch (e) {}
+  }
+
+  const PENDING_SAVES_KEY = 'carrybee_inboundiq_pending_saves_v1';
+  function loadPendingSaves() { try { const q = JSON.parse(localStorage.getItem(PENDING_SAVES_KEY) || '[]'); return Array.isArray(q) ? q : []; } catch (e) { return []; } }
+  function storePendingSaves(q) { try { if (q.length) localStorage.setItem(PENDING_SAVES_KEY, JSON.stringify(q)); else localStorage.removeItem(PENDING_SAVES_KEY); } catch (e) {} }
+  function queuePendingSave(entry) { const q = loadPendingSaves(); q.push(entry); storePendingSaves(q); }
+  async function retryPendingSaves() {
+    const q = loadPendingSaves();
+    if (!q.length) { showToast('No saved calls waiting to retry.'); return; }
+    const remaining = [];
+    for (const e of q) {
+      try {
+        if (!e.logSaved) { await persistCallLog(e.log, CURRENT_USER?.id, CURRENT_USER?.team); e.logSaved = true; }
+        if (e.issue && !e.ticketSaved) { await persistNewTicket(e.issue, CURRENT_USER?.id, CURRENT_USER?.team, e.log?.id); e.ticketSaved = true; }
+        if (e.callbackId && !e.callbackDone) {
+          const r = await persistCallbackClaim(e.callbackId, null, null, null, 'Completed');
+          if (!r.ok) throw new Error(`Callback completion rejected (${r.reason || 'not owned'}).`);
+          e.callbackDone = true;
+        }
+      } catch (err) { remaining.push(e); }
+    }
+    storePendingSaves(remaining);
+    showToast(remaining.length ? `${remaining.length} call(s) still waiting — check your connection and try Retry again.` : 'All waiting calls saved to CRM ✓');
+    renderCallDesk(true);
   }
 
   function restoreCallDraftFromStorage() {
@@ -983,7 +1230,7 @@ import {
 
   let realtimeChannel = null;
 
-  async function hydrateFromSupabase() {
+  async function hydrateFromSupabase(opts = {}) {
     try {
       const bundle = await fetchWorkspaceBundle();
       // Hydrate the independently loaded taxonomy first so a malformed optional
@@ -1041,23 +1288,142 @@ import {
       }
       const pillTxt = document.getElementById('dbLiveText');
       if (pillTxt) pillTxt.textContent = `Supabase Live · ${ISSUES.length} Tickets`;
-      if (CURRENT_USER) render();
+      if (CURRENT_USER && (opts.forceRender || (!opts.skipRender && !isCallDeskBusy()))) render();
     } catch (err) {
       console.warn('Supabase sync warning:', err);
       // Keep successfully loaded taxonomy visible even if an unrelated optional
       // dataset fails later in the hydration sequence.
-      if (CURRENT_USER && ISSUE_TAXONOMY_CATALOG.length) render();
+      if (CURRENT_USER && ISSUE_TAXONOMY_CATALOG.length && !opts.skipRender && !isCallDeskBusy()) render();
     }
+  }
+
+  let pendingLiveCount = 0;
+  let liveHydrateTimer = null;
+  function isCallDeskBusy() {
+    return STATE.tab === 'desk' && Boolean(STATE.call && (STATE.call.startedAt || STATE.call.phone || (STATE.call.note || '').trim()));
+  }
+  function updateLivePill() {
+    const el = document.getElementById('livePendingPill');
+    if (!el) return;
+    el.hidden = pendingLiveCount === 0;
+    el.textContent = pendingLiveCount > 0 ? `${pendingLiveCount} update${pendingLiveCount === 1 ? '' : 's'} waiting · tap to refresh` : '';
+  }
+  const pendingChanges = new Map();
+  let incrementalFlushes = 0;
+  function queueLiveChange(payload) {
+    const table = (payload && payload.table) || '';
+    if (!table) return;
+    const row = (payload && payload.new) || {};
+    const old = (payload && payload.old) || {};
+    const pkFields = { crm_tickets: ['ticket_id', 'id'], call_logs: ['id', 'call_ref'], merchant_kam_directory: ['id', 'business_id'], global_overflow_watch: ['overflow_id', 'id'] }[table] || ['id'];
+    let id = null;
+    for (const f of pkFields) { id = row[f] || old[f]; if (id) break; }
+    if (!id) pendingChanges.set('__full__', { table: '__full__', id: '__full__' });
+    else pendingChanges.set(`${table}:${id}`, { table, id: String(id) });
+    pendingLiveCount = pendingChanges.size;
+    updateLivePill();
+  }
+  function scheduleLiveHydrate(payload) {
+    queueLiveChange(payload || {});
+    if (document.hidden) { updateLivePill(); return; }
+    if (liveHydrateTimer) clearTimeout(liveHydrateTimer);
+    liveHydrateTimer = setTimeout(() => { liveHydrateTimer = null; flushLiveChanges(false); }, 2000);
+  }
+  function applyIncrementalBundle(bundle, deletions) {
+    const upsert = (arr, items, keyFn) => {
+      for (const it of items || []) {
+        const k = keyFn(it);
+        const i = arr.findIndex(x => keyFn(x) === k);
+        if (i >= 0) arr[i] = it; else arr.push(it);
+      }
+    };
+    if (bundle.callLogs && bundle.callLogs.length) {
+      upsert(CALL_LOGS, bundle.callLogs, x => x.id);
+      CALL_LOGS.sort((a, b) => new Date(b.startedAt) - new Date(a.startedAt));
+    }
+    if (bundle.issues && bundle.issues.length) {
+      const changedIds = new Set(bundle.issues.map(x => x.id));
+      upsert(ISSUES, bundle.issues, x => x.id);
+      ISSUES.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      for (let i = GLOBAL_FEED.length - 1; i >= 0; i--) if (changedIds.has(GLOBAL_FEED[i].issueId)) GLOBAL_FEED.splice(i, 1);
+      if (bundle.globalFeed && bundle.globalFeed.length) {
+        GLOBAL_FEED.push(...bundle.globalFeed);
+        GLOBAL_FEED.sort((a, b) => new Date(b.at) - new Date(a.at));
+      }
+      if (!ISSUES.some(x => x.id === STATE.selectedIssueId) && ISSUES.length) STATE.selectedIssueId = ISSUES[0].id;
+    }
+    if (bundle.kamDirectory && bundle.kamDirectory.length) upsert(KAM_DIRECTORY, bundle.kamDirectory, x => x.bizId);
+    if (bundle.overflowLog && bundle.overflowLog.length) upsert(OVERFLOW_LOG, bundle.overflowLog, x => x.id);
+    for (const d of deletions || []) {
+      if (d.table === 'crm_tickets') {
+        const i = ISSUES.findIndex(x => x.id === d.id);
+        if (i >= 0) ISSUES.splice(i, 1);
+        for (let j = GLOBAL_FEED.length - 1; j >= 0; j--) if (GLOBAL_FEED[j].issueId === d.id) GLOBAL_FEED.splice(j, 1);
+      } else if (d.table === 'call_logs') {
+        const i = CALL_LOGS.findIndex(x => x.id === d.id || x.dbId === d.id);
+        if (i >= 0) CALL_LOGS.splice(i, 1);
+      } else if (d.table === 'merchant_kam_directory') {
+        const i = KAM_DIRECTORY.findIndex(x => x.bizId === d.id || x.dbId === d.id);
+        if (i >= 0) KAM_DIRECTORY.splice(i, 1);
+      } else if (d.table === 'global_overflow_watch') {
+        const i = OVERFLOW_LOG.findIndex(x => x.id === d.id);
+        if (i >= 0) OVERFLOW_LOG.splice(i, 1);
+      }
+    }
+    const pillTxt = document.getElementById('dbLiveText');
+    if (pillTxt) pillTxt.textContent = `Supabase Live · ${ISSUES.length} Tickets`;
+  }
+  async function flushLiveChanges(forceRender) {
+    if (document.hidden && !forceRender) { updateLivePill(); return; }
+    const changes = [...pendingChanges.values()];
+    pendingChanges.clear();
+    if (!changes.length) { if (forceRender) render(); return; }
+    incrementalFlushes += 1;
+    const needsFull = changes.length > 25 || incrementalFlushes > 30 || changes.some(c => c.table === '__full__');
+    let didIncremental = false;
+    try {
+      if (needsFull) {
+        incrementalFlushes = 0;
+        await hydrateFromSupabase({ skipRender: isCallDeskBusy() && !forceRender, forceRender });
+      } else {
+        const { bundle, deletions } = await fetchIncrementalBundle(changes);
+        applyIncrementalBundle(bundle, deletions);
+        didIncremental = true;
+      }
+    } catch (e) {
+      console.warn('Incremental sync failed, falling back to full hydrate:', e);
+      await hydrateFromSupabase({ skipRender: isCallDeskBusy() && !forceRender, forceRender }).catch(() => {});
+    }
+    if (didIncremental && (!isCallDeskBusy() || forceRender)) render();
+    else if (!isCallDeskBusy()) { pendingLiveCount = 0; updateLivePill(); }
+    else updateLivePill();
+  }
+
+  async function scheduleSessionExpiryWarning() {
+    try {
+      const { data } = await supabase.auth.getSession();
+      const exp = data?.session?.expires_at;
+      if (!exp) return;
+      const msUntilWarn = exp * 1000 - Date.now() - 5 * 60 * 1000;
+      if (msUntilWarn < 0) return;
+      setTimeout(async () => {
+        try {
+          const { data: d2 } = await supabase.auth.getSession();
+          const exp2 = d2?.session?.expires_at;
+          if (!exp2 || exp2 - Date.now() / 1000 < 6 * 60) showToast('Session expires soon — save your call now; your draft stays on this device. Sign in again if needed.');
+        } catch (e) {}
+      }, Math.min(msUntilWarn, 2147483647));
+    } catch (e) {}
   }
 
   function startRealtimeSubscriptions() {
     if (realtimeChannel) return;
     realtimeChannel = supabase
       .channel('inboundiq-live-v32')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_tickets' }, () => hydrateFromSupabase())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'call_logs' }, () => hydrateFromSupabase())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'global_overflow_watch' }, () => hydrateFromSupabase())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'merchant_kam_directory' }, () => hydrateFromSupabase())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_tickets' }, scheduleLiveHydrate)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'call_logs' }, scheduleLiveHydrate)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'global_overflow_watch' }, scheduleLiveHydrate)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'merchant_kam_directory' }, scheduleLiveHydrate)
       .subscribe();
   }
 
@@ -1105,6 +1471,7 @@ import {
       };
       await hydrateFromSupabase();
       startRealtimeSubscriptions();
+      scheduleSessionExpiryWarning();
       signInUser(userObj);
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = 'Sign In to Carrybee InboundIQ'; }
@@ -1177,6 +1544,58 @@ import {
     window.scrollTo(0, 0);
   });
 
+  const livePillEl = document.getElementById('livePendingPill');
+  if (livePillEl) livePillEl.addEventListener('click', async () => {
+    if (liveHydrateTimer) { clearTimeout(liveHydrateTimer); liveHydrateTimer = null; }
+    await flushLiveChanges(true);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && pendingChanges.size) {
+      if (liveHydrateTimer) { clearTimeout(liveHydrateTimer); liveHydrateTimer = null; }
+      flushLiveChanges(false);
+    }
+  });
+
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-copy]');
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    copyTextToClipboard(b.dataset.copy || '', b.dataset.copyLabel || 'Text');
+  });
+  const isEditableEl = el => Boolean(el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || '') || el.isContentEditable));
+  document.addEventListener('paste', e => {
+    if (!CURRENT_USER || STATE.tab !== 'desk') return;
+    if (isEditableEl(document.activeElement)) return;
+    const text = (e.clipboardData?.getData('text') || '').trim();
+    if (!text || text.length > 60) return;
+    const clean = text.replace(/[\s-]/g, '');
+    if (!STATE.call.phone && /^\+?\d{10,15}$/.test(clean)) { lookupPhone(text); renderCallDesk(true); showToast('Phone filled from paste'); return; }
+    const cn = text.toUpperCase().replace(/\s+/g, '');
+    if (!STATE.call.consignment && isConsignmentId(cn) && STATE.call.callType !== 'None' && !['dropped', 'callback', 'no_answer'].includes(STATE.call.outcome)) {
+      STATE.call.consignment = cn; renderCallDesk(true); triggerParcelLookup(cn);
+    }
+  });
+  window.addEventListener('afterprint', () => document.body.classList.remove('print-ticket'));
+  window.addEventListener('online', () => { if (loadPendingSaves().length) showToast('Back online — tap “Retry sending” on the Call Desk to save waiting call(s).'); });
+  document.addEventListener('keydown', e => {
+    if (!CURRENT_USER) return;
+    if (STATE.tab === 'followups' && e.altKey && (e.key === 'f' || e.key === 'F')) {
+      const sEl = document.getElementById('boardSearch');
+      if (sEl) { e.preventDefault(); sEl.focus(); sEl.select(); }
+      return;
+    }
+    if (STATE.tab !== 'desk') return;
+    if (e.altKey && ['1', '2', '3', '4', '5'].includes(e.key)) {
+      e.preventDefault();
+      STATE.call.outcome = ['connected', 'dropped', 'callback', 'outgoing', 'no_answer'][Number(e.key) - 1];
+      renderCallDesk(true);
+      return;
+    }
+    if (isEditableEl(document.activeElement)) return;
+    if (e.key === '/') { const ph = document.getElementById('phoneInput'); if (ph) { e.preventDefault(); ph.focus(); ph.select(); } }
+    else if (e.key === '?') { STATE.showShortcuts = !STATE.showShortcuts; renderCallDesk(true); }
+  });
+
   document.getElementById('friBtn').addEventListener('click', () => {
     STATE.fridayBuffer = !STATE.fridayBuffer;
     const b = document.getElementById('friBtn');
@@ -1234,6 +1653,8 @@ import {
   }
 
   function render() {
+    pendingLiveCount = 0;
+    updateLivePill();
     const appEl = document.getElementById('app');
     try {
       document.getElementById('liveClock').textContent = fmtTimeAMPM(nowDyn());
@@ -1252,6 +1673,7 @@ import {
       else if (STATE.tab === 'admin_sheets') renderAdminSheets();
       else if (STATE.tab === 'admin_rules') renderAdminRules();
       else if (STATE.tab === 'admin_taxonomy') renderAdminTaxonomy();
+      else if (STATE.tab === 'admin_sync') renderAdminSync();
     } catch (error) {
       console.error('InboundIQ view render failed', error);
       const message = error instanceof Error ? error.message : String(error);
@@ -1263,8 +1685,12 @@ import {
   /* ========================================================================
      AGENT VIEW 1: MANUAL IP PHONE CALL DESK (COMBO OF v1 + v2 + v3)
      ======================================================================== */
+  function normPhoneDigits(raw) {
+    return String(raw || '').replace(/\D/g, '').replace(/^8801/, '01');
+  }
+
   function lookupPhone(rawPhone) {
-    const digits = rawPhone.replace(/\D/g, '');
+    const digits = normPhoneDigits(rawPhone);
     const c = STATE.call;
     c.phone = rawPhone;
     c.merchant = null;
@@ -1272,14 +1698,14 @@ import {
     c.knownPerson = null;
     if (digits.length >= 10) {
       startCallTimer();
-      const kamMatch = KAM_DIRECTORY.find(x => x.phone.replace(/\D/g, '') === digits);
-      const fbMatch = BUSINESS_FALLBACK.find(x => x.phone.replace(/\D/g, '') === digits);
+      const kamMatch = KAM_DIRECTORY.find(x => normPhoneDigits(x.phone) === digits);
+      const fbMatch = BUSINESS_FALLBACK.find(x => normPhoneDigits(x.phone) === digits);
       const p = KNOWN_PEOPLE[digits];
       if (kamMatch) {
         c.merchant = kamMatch;
         c.merchantInKamMaster = true;
         // Edge Case E-04: completed_trips > 0 => Existing Merchant, 0 => New Merchant
-        c.callerType = kamMatch.completedTrips > 0 ? 'Existing Merchant' : 'New Merchant';
+        c.callerType = kamMatch.merchantStatus || (kamMatch.completedTrips > 0 ? 'Existing Merchant' : 'New Merchant');
       } else if (fbMatch) {
         c.merchant = Object.assign({}, fbMatch, { kamName: 'Complaint Management', team: 'Fallback (Not in KAM Master)' });
         c.merchantInKamMaster = false;
@@ -1557,7 +1983,7 @@ import {
         priority_scale: catalogEntry.priority || '',
         consignment_id: allCons || null,
         merchant_name: merchName || null,
-        merchant_phone: c.phone.trim() || null,
+        merchant_phone: normPhoneDigits(c.phone) || null,
         kam_name: kamName,
         concern_hub: hub,
         zone: zone,
@@ -1676,31 +2102,31 @@ import {
                 <span class="pill acc mono">channel = 'MX'</span>
                 <span class="pill ${r.issue_type === 'Urgent' ? 'bad' : r.issue_type === 'Critical' ? 'warn' : 'mute'}">${esc(r.issue_type)}</span>
               </div>
-              <div class="muted" style="font-size:12px;margin-top:2px">Exact verbatim fields Operations sees in CarryBee Global Issue Tracker (zero schema mismatch).</div>
+              <div class="muted" style="font-size:12px;margin-top:2px">${isAdminView() ? 'Exact verbatim fields Operations sees in CarryBee Global Issue Tracker (zero schema mismatch).' : 'Fields Operations sees in the Issue Escalation Tracker.'}</div>
             </div>
             <button type="button" class="btn sm" id="closeGPrevBtn">${ic('x', 'sm')} Close</button>
           </div>
           <div class="modal-body">
             <div class="g-map-banner">
               <div>
-                <div class="eyebrow" style="color:var(--accent)">Inbound CC → Global Tracker Translation</div>
-                <div style="margin-top:2px"><b>${esc(p.sourceLabel)}</b>  ${ic('arrow', 'sm')}  Global Category: <span class="pill acc">${esc(r.category)}</span> &nbsp;›&nbsp; Global Sub-Category: <span class="pill purple">${esc(r.sub_category)}</span></div>
+                <div class="eyebrow" style="color:var(--accent)">${isAdminView() ? 'Inbound CC → Global Tracker Translation' : 'Your issue → Tracker'}</div>
+                <div style="margin-top:2px"><b>${esc(plainText(p.sourceLabel))}</b>  ${ic('arrow', 'sm')}  Global Category: <span class="pill acc">${esc(r.category)}</span> &nbsp;›&nbsp; Global Sub-Category: <span class="pill purple">${esc(r.sub_category)}</span></div>
               </div>
               <span style="flex:1"></span>
               <div class="seg-ctl" id="gPrevTabCtl">
                 <button type="button" data-gtab="record" class="${m.tab === 'record' ? 'on' : ''}" style="min-height:30px;font-size:12px">${ic('table', 'sm')} What Ops Sees</button>
-                <button type="button" data-gtab="json" class="${m.tab === 'json' ? 'on' : ''}" style="min-height:30px;font-size:12px">{ } API Payload</button>
+                ${isAdminView() ? `<button type="button" data-gtab="json" class="${m.tab === 'json' ? 'on' : ''}" style="min-height:30px;font-size:12px">{ } API Payload</button>` : ''}
               </div>
             </div>
 
-            ${m.tab === 'record' ? `
-              <div class="eyebrow" style="margin-bottom:8px">Requester Columns Written by Inbound CRM (public.escalations)</div>
+            ${m.tab === 'record' || !isAdminView() ? `
+              <div class="eyebrow" style="margin-bottom:8px">${isAdminView() ? 'Requester Columns Written by Inbound CRM (public.escalations)' : 'What we send to the tracker'}</div>
               <div class="g-kv-grid">
                 <div class="g-kv-cell"><span>Global Issue ID</span><b class="mono">${esc(r.issue_id)}</b></div>
-                <div class="g-kv-cell"><span>Channel &amp; Priority</span><b>${esc(r.channel)} · ${esc(r.priority_scale)} (${esc(r.issue_type)})</b></div>
+                <div class="g-kv-cell"><span>${isAdminView() ? 'Channel &amp; Priority' : 'Priority'}</span><b>${isAdminView() ? `${esc(r.channel)} · ` : ''}${esc(r.priority_scale)} (${esc(r.issue_type)})</b></div>
                 <div class="g-kv-cell"><span>Call Type (CRM → Tracker)</span><b>${esc(p.crmCallType || '—')} → ${esc(r.call_type || '—')}</b></div>
-                <div class="g-kv-cell" style="border-color:var(--accent-border);background:var(--accent-soft)"><span>Global Issue Category (Verbatim)</span><b style="color:var(--accent)">${esc(r.category)}</b></div>
-                <div class="g-kv-cell" style="border-color:var(--accent-border);background:var(--accent-soft)"><span>Global Issue Sub-Category (Verbatim)</span><b style="color:var(--purple)">${esc(r.sub_category)}</b></div>
+                <div class="g-kv-cell" style="border-color:var(--accent-border);background:var(--accent-soft)"><span>Global Issue Category${isAdminView() ? ' (Verbatim)' : ''}</span><b style="color:var(--accent)">${esc(r.category)}</b></div>
+                <div class="g-kv-cell" style="border-color:var(--accent-border);background:var(--accent-soft)"><span>Global Issue Sub-Category${isAdminView() ? ' (Verbatim)' : ''}</span><b style="color:var(--purple)">${esc(r.sub_category)}</b></div>
                 <div class="g-kv-cell"><span>Consignment ID(s)</span><b class="mono">${esc(r.consignment_id || '— (Merchant-level issue)')}</b></div>
                 <div class="g-kv-cell"><span>Merchant &amp; Assigned KAM</span><b>${esc(r.merchant_name || '—')} · <span style="color:var(--purple)">${esc(r.kam_name)}</span></b></div>
                 <div class="g-kv-cell"><span>Concern Hub &amp; Zone</span><b>${esc(r.concern_hub)} (${esc(r.zone)})</b></div>
@@ -1710,9 +2136,9 @@ import {
                 <span>Issue Details Sent to Operations</span>
                 <b style="font-weight:500">${esc(r.issue_details)}</b>
               </div>
-              ${r.override_e14 ? `<div class="edge-box" style="margin-bottom:14px"><b>E-14 Override Audit Reason:</b> ${esc(r.override_e14)}</div>` : ''}
+              ${isAdminView() && r.override_e14 ? `<div class="edge-box" style="margin-bottom:14px"><b>E-14 Override Audit Reason:</b> ${esc(r.override_e14)}</div>` : ''}
 
-              <div class="eyebrow" style="margin-bottom:8px">Operations-Owned Columns (Read Back Every 60s via Direct Supabase Read-Through)</div>
+              <div class="eyebrow" style="margin-bottom:8px">${isAdminView() ? 'Operations-Owned Columns (Read Back Every 60s via Direct Supabase Read-Through)' : 'Updates back from Operations'}</div>
               <div class="g-kv-grid">
                 <div class="g-kv-cell"><span>Ops Validation</span><b>${esc(o.validation)}</b></div>
                 <div class="g-kv-cell"><span>Ops Internal Category (11 values)</span><b>${esc(o.ops_category)}</b></div>
@@ -1745,9 +2171,17 @@ import {
     const selStart = preserveFocus && document.activeElement && typeof document.activeElement.selectionStart === 'number' ? document.activeElement.selectionStart : null;
 
     const c = STATE.call;
-    const digits = c.phone.replace(/\D/g, '');
-    const callerTickets = digits.length >= 10 ? ISSUES.filter(t => t.phone.replace(/\D/g, '') === digits) : [];
-    const callerCalls = digits.length >= 10 ? CALL_LOGS.filter(l => l.phone.replace(/\D/g, '') === digits).slice(0, 3) : [];
+    const digits = normPhoneDigits(c.phone);
+    const callerTickets = digits.length >= 10 ? ISSUES.filter(t => normPhoneDigits(t.phone) === digits) : [];
+    const callerCalls = digits.length >= 10 ? CALL_LOGS.filter(l => normPhoneDigits(l.phone) === digits) : [];
+    const allCnNow = [c.consignment, ...(c.extraConsignments || [])].filter(Boolean).map(x => String(x).trim().toUpperCase());
+    const dupCnTickets = allCnNow.length ? ISSUES.filter(t => [t.consignment, ...(t.extraConsignments || [])].filter(Boolean).some(x => allCnNow.includes(String(x).trim().toUpperCase()))) : [];
+    const mq = (c.merchantSearch || '').trim().toLowerCase();
+    const mqDigits = normPhoneDigits(mq);
+    const merchantMatches = mq.length >= 2 ? [...KAM_DIRECTORY, ...BUSINESS_FALLBACK].filter(m => String(m.bizName || '').toLowerCase().includes(mq) || (mqDigits.length >= 3 && normPhoneDigits(m.phone).includes(mqDigits))).slice(0, 6) : [];
+    const callerHistory = [...callerTickets.map(t => ({ kind: 'ticket', at: new Date(t.createdAt), t })), ...callerCalls.map(l => ({ kind: 'call', at: new Date(l.startedAt), l }))].sort((a, b) => b.at - a.at).slice(0, 8);
+    const todayStats = myTodayStats();
+    const noteSuggestions = suggestCategories(c.note, c.issueCategory, c.issueSubcategory);
     const r = selectedReason();
     const activeIssueCatalog = ISSUE_TAXONOMY_CATALOG.filter(entry => entry.lifecycle_status === 'active');
     const issueCategories = [...new Set(activeIssueCatalog.map(entry => entry.category_name).filter(Boolean))].sort((a,b) => a.localeCompare(b));
@@ -1785,13 +2219,13 @@ import {
       if (!r && !selectedCatalogEntry()) needs.push('issue subcategory');
       if (r && r.parcelReq && !c.consignment && !c.overrideEnabled) needs.push('consignment ID');
       if (rt && (rt.track === 'A' || rt.track === 'DUAL') && !c.consignment && !c.merchant && !(c.parcel && c.parcel.merchant)) {
-        needs.push('consignment ID or merchant (chk_consignment_or_merchant)');
+        needs.push(isAdminView() ? 'consignment ID or merchant (chk_consignment_or_merchant)' : 'consignment ID or merchant name');
       }
       if (r && r.edge === 'E-10' && (!c.daId.trim() || !c.disputedAmount.trim())) {
-        needs.push('DA ID & Disputed Amount (E-10)');
+        needs.push(isAdminView() ? 'DA ID & Disputed Amount (E-10)' : 'delivery agent ID & disputed amount');
       }
       if (c.overrideEnabled && (c.overrideReason || '').trim().length < 15) {
-        needs.push('E-14 override reason (15+ chars)');
+        needs.push(isAdminView() ? 'E-14 override reason (15+ chars)' : 'override reason (15+ characters)');
       }
       if (noteClean.length < minNoteLen) needs.push(`context (${minNoteLen}+ chars)`);
       else if (digitsOnlyNote) needs.push('non-digits context');
@@ -1820,6 +2254,7 @@ import {
           <div>
             <div class="timer" id="callTimer">${mmss(c.secs)}</div>
             <small>${c.startedAt ? `Started ${fmtTimeAMPM(c.startedAt)}` : 'Auto-starts on number entry'}</small>
+            <small id="draftSavedHint" class="draft-hint" hidden></small>
           </div>
         </div>
 
@@ -1852,12 +2287,30 @@ import {
         </details>
       ` : ''}
 
+      ${(() => { const q = loadPendingSaves(); return q.length ? `<div class="pending-saves-bar"><span><b>${q.length} call(s) saved on this device only</b> — not yet in the CRM. Reconnect, then retry.</span><button type="button" class="btn sm warn-btn" id="retryPendingBtn">Retry sending</button></div>` : ''; })()}
+      ${STATE.showShortcuts ? `<div class="shortcut-hint"><span><kbd>Alt</kbd>+<kbd>1–5</kbd> call outcome</span><span><kbd>/</kbd> phone number</span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> save</span><span><kbd>Alt</kbd>+<kbd>F</kbd> search in Follow-Ups</span><span><kbd>?</kbd> show/hide this help</span><button type="button" class="btn xs soft" id="hideShortcutsBtn">Hide</button></div>` : ''}
+      <div class="panel panel-pad" style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <b style="font-size:12.5px">${ic('check-circle', 'sm')} Today · ${esc(todayStats.myName)}</b>
+        <span class="pill acc">My calls today: ${todayStats.callsToday}</span>
+        <span class="pill acc">My tickets today: ${todayStats.ticketsToday}</span>
+        <span class="pill ${todayStats.myCallbacks ? 'warn' : 'mute'}">My callbacks waiting: ${todayStats.myCallbacks}</span>
+        <span class="pill ${todayStats.dueReminders ? 'bad' : 'mute'}">Reminders due now: ${todayStats.dueReminders}</span>
+      </div>
       <div class="live-grid">
         <!-- LEFT: Strict 5-Col Merchant KAM Master Lookup + E-04 completed_trips + 7-Day Repeat Guard -->
         <aside class="panel sticky">
           <details class="desk-disclosure">
-            <summary>Caller &amp; 5-Col KAM Master Lookup <span>Open to view caller data and repeat guard</span></summary>
+            <summary>${isAdminView() ? 'Caller &amp; 5-Col KAM Master Lookup <span>Open to view caller data and repeat guard</span>' : 'Caller History <span>View caller’s past calls and merchant info</span>'}</summary>
             <div class="panel-pad">
+            <div class="sub-sec" style="margin-top:0">
+              <div class="eyebrow">${isAdminView() ? 'Merchant Name Search (loaded directory)' : 'Find merchant by business name'}</div>
+              <input type="text" id="merchantNameSearch" value="${esc(c.merchantSearch || '')}" placeholder="Type business name, e.g. Dhaka Glow" autocomplete="off" style="width:100%">
+              ${mq.length >= 2 ? (merchantMatches.length ? merchantMatches.map(m => `
+                <button type="button" class="btn xs" data-merchant-pick="${esc(String(m.phone || ''))}" style="display:block;width:100%;text-align:left;margin-top:6px;height:auto;padding:7px 10px">
+                  <b>${esc(m.bizName || '')}</b> <span class="mono muted">${esc(m.phone || '')}</span><br>
+                  <span class="muted" style="font-size:11px">${esc(m.kamName || 'Complaint Management')} · ${esc(m.merchantStatus || `${m.completedTrips || 0} trips`)}</span>
+                </button>`).join('') : `<p class="muted" style="font-size:12px;margin:6px 0 0">No loaded merchant matches “${esc(mq)}”.</p>`) : `<p class="muted" style="font-size:11.5px;margin:6px 0 0">Type at least 2 letters — searches the merchants already loaded on this device.</p>`}
+            </div>
             ${c.merchant ? `
               <div class="caller-head">
                 <div class="avatar ${c.merchantInKamMaster ? 'kam' : ''}">${esc(c.merchant.bizName[0])}</div>
@@ -1868,10 +2321,10 @@ import {
               </div>
               <dl class="kv-list">
                 <dt>Reg Phone</dt><dd class="mono">${esc(c.merchant.phone)}</dd>
-                <dt>KAM Master</dt><dd><span class="pill ${c.merchantInKamMaster ? 'purple' : 'mute'}">${c.merchantInKamMaster ? 'KAM Tier' : 'Fallback (Not in Sheet)'}</span></dd>
+                <dt>${isAdminView() ? 'KAM Master' : 'Merchant KAM'}</dt><dd><span class="pill ${c.merchantInKamMaster ? 'purple' : 'mute'}">${c.merchantInKamMaster ? 'Assigned KAM' : (isAdminView() ? 'Fallback (Not in Sheet)' : 'Complaint Management')}</span></dd>
                 <dt>Assigned KAM</dt><dd><b>${esc(c.merchant.kamName)}</b></dd>
                 <dt>Resp. Team</dt><dd>${esc(c.merchant.team)}</dd>
-                <dt>Trips (E-04)</dt><dd><b>${c.merchant.completedTrips}</b> → <span class="pill ${c.merchant.completedTrips > 0 ? 'acc' : 'warn'}">${c.merchant.completedTrips > 0 ? 'Existing Merchant' : 'New Merchant'}</span></dd>
+                <dt>${isAdminView() ? 'Trips (E-04)' : 'Completed trips'}</dt><dd><b>${c.merchant.completedTrips}</b> → <span class="pill ${c.merchant.completedTrips > 0 ? 'acc' : 'warn'}">${c.merchant.completedTrips > 0 ? 'Existing Merchant' : 'New Merchant'}</span></dd>
                 <dt>Health</dt><dd><span class="pill ${c.merchant.health === 'Churn Risk' ? 'bad' : c.merchant.health === 'Watch' ? 'warn' : 'good'}">${esc(c.merchant.health)}</span></dd>
               </dl>
             ` : c.knownPerson ? `
@@ -1884,38 +2337,41 @@ import {
                 <div class="avatar warn">?</div>
                 <div><b>Unregistered Number</b><span class="mono">${esc(c.phone)}</span></div>
               </div>
-              <p class="muted" style="font-size:12px;margin:8px 0 0">Not in KAM Master or business_master → fallback <b>Complaint Management</b>. Select caller type to log (never blocks).</p>
+              <p class="muted" style="font-size:12px;margin:8px 0 0">${isAdminView() ? 'Not in KAM Master or business_master → fallback <b>Complaint Management</b>. Select caller type to log (never blocks).' : 'We don’t have this number yet — Complaint Management handles it. Choose the caller type to log the call.'}</p>
             ` : `
-              <p class="muted" style="font-size:13px;margin:0">Enter a phone number from your IP phone to auto-record the start time, check the strict 5-col Merchant KAM Master (vs Complaint Management fallback), and view 7-day open issues.</p>
+              <p class="muted" style="font-size:13px;margin:0">${isAdminView() ? 'Enter a phone number from your IP phone to auto-record the start time, check the strict 5-col Merchant KAM Master (vs Complaint Management fallback), and view 7-day open issues.' : 'Enter a phone number to start the call timer, view the caller’s merchant info and recent tickets.'}</p>
             `}
 
             <div class="sub-sec">
-              <div class="eyebrow">7-Day Repeat Guard (E-11)</div>
+              <div class="eyebrow">${isAdminView() ? '7-Day Repeat Guard (E-11)' : 'Recent tickets from this caller (last 7 days)'}</div>
               ${callerTickets.filter(t => t.status !== 'Closed').length ? callerTickets.filter(t => t.status !== 'Closed').map(t => `
                 <div class="mini-ticket repeat-hit">
                   <div class="mini-ticket-top"><b class="mono">${esc(t.id)}</b><span class="pill ${slaStatus(t).pill}">${esc(t.status)}</span></div>
-                  <div style="font-weight:600">${esc(t.reasonName)}</div>
+                  <div style="font-weight:600">${esc(plainText(t.reasonName))}</div>
                   <div class="muted" style="font-size:11.5px">${esc(t.owner)} · ${fmtStamp(t.createdAt)}</div>
                   <div style="display:flex;gap:6px;margin-top:4px">
-                    <button type="button" class="btn xs warn-btn" data-chase-existing="${t.id}">${ic('zap', 'sm')} Link &amp; Chase (E-11)</button>
+                    <button type="button" class="btn xs warn-btn" data-chase-existing="${t.id}">${ic('zap', 'sm')} Link &amp; Chase${isAdminView() ? ' (E-11)' : ''}</button>
                     <button type="button" class="btn xs" data-view-existing="${t.id}">Timeline</button>
                   </div>
                 </div>
               `).join('') : '<p class="muted" style="font-size:12px;margin:6px 0 0">No active tickets in the last 7 days.</p>'}
             </div>
 
-            ${callerCalls.length ? `
+            ${callerHistory.length ? `
               <div class="sub-sec">
-                <div class="eyebrow">Recent Call History</div>
-                ${callerCalls.map(l => `
+                <div class="eyebrow">${isAdminView() ? 'Unified Caller History (Tickets + Calls)' : 'Caller history — tickets & calls'}</div>
+                ${callerHistory.map(h => h.kind === 'ticket' ? `
                   <div class="mini-ticket">
-                    <div class="mini-ticket-top">
-                      <span class="pill ${outcomeMeta(l.outcome).pill}">${esc(outcomeMeta(l.outcome).short)}</span>
-                      <span class="muted" style="font-size:11px">${fmtStamp(l.startedAt)}</span>
-                    </div>
-                    <div style="font-size:12px;color:var(--ink-2)">${esc(l.note.slice(0, 72))}${l.note.length > 72 ? '…' : ''}</div>
-                  </div>
-                `).join('')}
+                    <div class="mini-ticket-top"><span class="mono"><b>${esc(h.t.id)}</b></span><span class="pill ${slaStatus(h.t).pill}">${esc(h.t.status)}</span><span class="muted" style="font-size:11px">${fmtStamp(h.at)}</span></div>
+                    <div style="font-weight:600">${esc(plainText(h.t.reasonName))}</div>
+                    <div style="font-size:12px;color:var(--ink-2)">${esc(String(h.t.summary || '').slice(0, 90))}${String(h.t.summary || '').length > 90 ? '…' : ''}</div>
+                    <div style="display:flex;gap:6px;margin-top:4px"><button type="button" class="btn xs" data-view-existing="${esc(h.t.id)}">Timeline</button></div>
+                  </div>` : `
+                  <div class="mini-ticket">
+                    <div class="mini-ticket-top"><span class="pill ${outcomeMeta(h.l.outcome).pill}">${esc(outcomeMeta(h.l.outcome).short)}</span><span class="muted" style="font-size:11px">${fmtStamp(h.at)}</span></div>
+                    <div style="font-size:12px;color:var(--ink-2)">${esc(plainText(String(h.l.note || '').slice(0, 90)))}${String(h.l.note || '').length > 90 ? '…' : ''}</div>
+                    ${h.l.ticketId ? `<div class="muted" style="font-size:11.5px;margin-top:3px">Ticket <button type="button" class="btn xs soft mono" data-view-existing="${esc(h.l.ticketId)}">${esc(h.l.ticketId)}</button></div>` : ''}
+                  </div>`).join('')}
               </div>
             ` : ''}
             </div>
@@ -1963,7 +2419,7 @@ import {
             ` : c.outcome === 'no_answer' ? `
               <div class="fast-outcome-box noans">
                 <b>${ic('phone-off')} Fast Save — No Answer / Unreachable</b>
-                <p style="margin:4px 0 8px;font-size:12.5px;color:var(--ink-2)">Logs unanswered attempt with AM/PM timestamp (${fmtTimeAMPM(nowDyn())}) in 1 click.</p>
+                <p style="margin:4px 0 8px;font-size:12.5px;color:var(--ink-2)">${isAdminView() ? `Logs unanswered attempt with AM/PM timestamp (${fmtTimeAMPM(nowDyn())}) in 1 click.` : `Saved with the call time (${fmtTimeAMPM(nowDyn())}) when you tap Save.`}</p>
                 <input type="text" id="noteInput" value="${esc(c.note)}" placeholder="Optional note (e.g. Switched off / no pickup after 5 rings)">
               </div>
             ` : ''}
@@ -1976,7 +2432,7 @@ import {
                 <span class="eyebrow">Caller Type &amp; Sentiment</span>
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;color:var(--ink-2)">
                   <input type="checkbox" id="unverifiedChk" ${c.unverifiedType ? 'checked' : ''} style="width:auto;min-height:0">
-                  User Type — Unverified (E-02)
+                  ${isAdminView() ? 'User Type — Unverified (E-02)' : 'User type not confirmed'}
                 </label>
               </div>
               <div class="seg-ctl" style="margin-bottom:10px">
@@ -1993,14 +2449,14 @@ import {
                 </div>
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:650;cursor:pointer;color:${c.threatChurn ? 'var(--bad)' : 'var(--ink-2)'};margin-left:auto">
                   <input type="checkbox" id="churnToggle" ${c.threatChurn ? 'checked' : ''} style="width:auto;min-height:0">
-                  ${ic('alert', 'sm')} Threat to Churn (E-12)
+                  ${ic('alert', 'sm')} ${isAdminView() ? 'Threat to Churn (E-12)' : 'Threat to churn'}
                 </label>
               </div>
             </div>
 
             <!-- Issue taxonomy and caller guidance from the operational Tracker reference catalog -->
             <div class="fsec">
-              <div class="fsec-head"><span class="eyebrow">Issue classification</span><span class="muted" style="font-size:11.5px">${activeIssueCatalog.length} active subcategories loaded · Select the closest matching issue</span></div>
+              <div class="fsec-head"><span class="eyebrow">Issue classification</span><span class="muted" style="font-size:11.5px">${isAdminView() ? `${activeIssueCatalog.length} active subcategories loaded · Select the closest matching issue` : 'Select the closest matching issue'}</span></div>
               <div class="cols2">
                 <label class="field"><span>Issue Category</span>
                   <select id="issueCategorySelect"><option value="">Choose issue...</option>${issueCategories.map(name => `<option value="${esc(name)}" ${c.issueCategory===name?'selected':''}>${esc(name)}</option>`).join('')}</select>
@@ -2015,6 +2471,13 @@ import {
               ${c.issueCategory ? `<div class="quick-pick-row" aria-label="Quick pick subcategory">
                 ${issueSubs.slice(0, 10).map(entry => `<button type="button" class="btn xs ${c.issueSubcategory===entry.subcategory_name?'pri':''}" data-issue-subcategory-pick="${esc(entry.subcategory_name)}">${esc(entry.subcategory_name)}</button>`).join('')}
               </div>` : ''}
+              ${noteSuggestions.length ? `<div class="edge-box" style="margin-top:10px">
+                <b>${ic('zap', 'sm')} ${isAdminView() ? 'Suggested from your note (keyword match — tap to apply)' : 'Suggested from your note — tap to use'}</b>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px">
+                  ${noteSuggestions.map(sgn => `<button type="button" class="btn xs soft" data-suggest-pair="${esc(sgn.entry.category_name)}|||${esc(sgn.entry.subcategory_name)}" title="${esc(sgn.entry.when_to_select || 'Tap to apply')}">${esc(sgn.entry.category_name)} › ${esc(sgn.entry.subcategory_name)}</button>`).join('')}
+                </div>
+                <div class="muted" style="font-size:11px;margin-top:5px">Based only on words in your note and the loaded category list. Nothing is applied until you tap.</div>
+              </div>` : ''}
               ${ISSUE_TAXONOMY_CATALOG.filter(entry => entry.lifecycle_status === 'active').length === 0 ? `<div class="edge-box" role="status" style="margin-top:10px">
                 <b>${ISSUE_TAXONOMY_LOAD_ERROR ? 'Issue categories could not be loaded.' : 'No active issue categories were returned.'}</b>
                 <p style="margin:4px 0 8px">${ISSUE_TAXONOMY_LOAD_ERROR ? esc(ISSUE_TAXONOMY_LOAD_ERROR) : 'The database read succeeded, but returned no active taxonomy entries.'}</p>
@@ -2024,9 +2487,8 @@ import {
                 ${selectedIssueEntry.when_to_select ? `<div><b>When to Select this Sub Category</b><p style="margin:4px 0 8px">${esc(selectedIssueEntry.when_to_select)}</p></div>` : ''}
                 <div class="cols2" style="font-size:12px">
                   <div><b>Responsible End:</b> ${esc(selectedIssueEntry.responsible_end || '—')}</div><div><b>Accountable End:</b> ${esc(selectedIssueEntry.accountable_end || '—')}</div>
-                  <div><b>Priority:</b> ${esc(selectedIssueEntry.priority || '—')}</div><div><b>SLA (ISD / OSD / CTG):</b> ${esc(selectedIssueEntry.sla_isd || '—')} / ${esc(selectedIssueEntry.sla_osd || '—')} / ${esc(selectedIssueEntry.sla_ctg || '—')}</div>
-                  <div><b>Call Type:</b> ${esc(selectedIssueEntry.call_type || '—')}</div><div><b>Priority Scale (Inbound CC):</b> ${esc(selectedIssueEntry.priority_scale_inbound_cc || '—')}</div>
-                  <div><b>Priority Category (Inbound CC):</b> ${esc(selectedIssueEntry.priority_category_inbound_cc || '—')}</div>
+                  <div><b>Priority:</b> ${esc(displayPriority(selectedIssueEntry.priority || '—'))}</div><div><b>${isAdminView() ? 'SLA (ISD / OSD / CTG)' : 'Resolution time (ISD / OSD / CTG days)'}</b> ${esc(selectedIssueEntry.sla_isd || '—')} / ${esc(selectedIssueEntry.sla_osd || '—')} / ${esc(selectedIssueEntry.sla_ctg || '—')}</div>
+                  <div><b>Call Type:</b> ${esc(selectedIssueEntry.call_type || '—')}</div>${isAdminView() ? `<div><b>Priority Scale (Inbound CC):</b> ${esc(selectedIssueEntry.priority_scale_inbound_cc || '—')}</div><div><b>Priority Category (Inbound CC):</b> ${esc(selectedIssueEntry.priority_category_inbound_cc || '—')}</div>` : ''}
                 </div>
                 <div style="margin-top:8px"><b>Resolution</b><p style="margin:4px 0 0">${esc(selectedIssueEntry.resolution_rule || 'Resolution guidance has not been loaded for this subcategory yet.')}</p></div>
               </div>` : ''}
@@ -2036,7 +2498,7 @@ import {
               <div class="fsec">
                 <div class="fsec-head">
                   <span class="eyebrow">Call Type</span>
-                  <span class="muted" style="font-size:11.5px">Auto-selected from the chosen subcategory</span>
+                  <span class="muted" style="font-size:11.5px">${isAdminView() ? 'Auto-selected from the chosen subcategory' : 'Set from the issue type'}</span>
                 </div>
                 <div style="margin-bottom:10px">
                   <label class="field">
@@ -2051,8 +2513,8 @@ import {
 
               ${c.callType === 'None' ? `
                 <div class="fast-outcome-box noans">
-                  <b>${ic('volume-x')} Call Type = None (Edge Case E-13)</b>
-                  <p style="margin:4px 0 8px;font-size:12.5px;color:var(--ink-2)">Silent call, wrong number, or wrong vertical (Food/Ride). Fast-saves as Non-Ticketed Log Only — zero Global or Sheet push.</p>
+                  <b>${ic('volume-x')} ${isAdminView() ? 'Call Type = None (Edge Case E-13)' : 'Call without a ticket'}</b>
+                  <p style="margin:4px 0 8px;font-size:12.5px;color:var(--ink-2)">${isAdminView() ? 'Silent call, wrong number, or wrong vertical (Food/Ride). Fast-saves as Non-Ticketed Log Only — zero Global or Sheet push.' : 'Silent call, wrong number, or wrong department. Saved as a call record only — no ticket is created.'}</p>
                   <input type="text" id="noteInput" value="${esc(c.note)}" placeholder="Optional 1-line note (e.g. Wrong vertical — transferred to Food)">
                 </div>
               ` : `
@@ -2060,13 +2522,13 @@ import {
                   <div class="edge-box danger">
                     <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:var(--bad)">
                       <input type="checkbox" id="robberyToggle" ${c.robberyDualPush ? 'checked' : ''} style="width:auto;min-height:0">
-                      E-09 Prompt: Is this Robbery / Hijacking? (Checked = Dual Push to BOTH Supply &amp; Safety G-09 + Global Lost › Hijacking/Robbery P1)
+                      ${isAdminView() ? 'E-09 Prompt: Is this Robbery / Hijacking? (Checked = Dual Push to BOTH Supply &amp; Safety G-09 + Global Lost › Hijacking/Robbery P1)' : 'Is this a robbery / hijacking? If yes, alert Supply &amp; Safety and Global Ops right away.'}
                     </label>
                   </div>
                 ` : ''}
                 ${r && r.edge === 'E-10' ? `
                   <div class="edge-box">
-                    <b style="color:var(--warn)">E-10 Mandatory DA Payment Dispute Fields (M#42 · Supply Sheet):</b>
+                    <b style="color:var(--warn)">${isAdminView() ? 'E-10 Mandatory DA Payment Dispute Fields (M#42 · Supply Sheet):' : 'Delivery agent payment dispute — details needed:'}</b>
                     <div class="cols2" style="margin-top:8px">
                       <label class="field"><span>DA ID <span class="req">*</span></span><input type="text" id="daIdInput" value="${esc(c.daId)}" placeholder="e.g. DA-409"></label>
                       <label class="field"><span>Disputed Amount (Tk) <span class="req">*</span></span><input type="number" id="dispAmtInput" value="${esc(c.disputedAmount)}" placeholder="e.g. 1200"></label>
@@ -2074,10 +2536,10 @@ import {
                   </div>
                 ` : ''}
                 ${r && r.edge === 'E-08' ? `
-                  <div class="edge-box"><b>E-08 Policy Guard (G-13 Redirect to Merchant):</b> Wrong or defective product inside a sealed box is a merchant-side issue. Give merchant contact, explain redirect, and save as <b>Log Only — zero Ops push</b>.</div>
+                  <div class="edge-box">${isAdminView() ? '<b>E-08 Policy Guard (G-13 Redirect to Merchant):</b> Wrong or defective product inside a sealed box is a merchant-side issue. Give merchant contact, explain redirect, and save as <b>Log Only — zero Ops push</b>.' : '<b>Merchant-side issue:</b> give the merchant’s contact, explain we cannot change sealed-box contents, and save as <b>a call without a ticket</b>.'}</div>
                 ` : ''}
                 ${r && r.edge === 'E-05' ? `
-                  <div class="edge-box"><b>E-05 Store Approval:</b> Pushes to Global Tracker (<code>Execution Request › Store Approval</code>). If KYC docs are incomplete, also spawns an Activation follow-through note.</div>
+                  <div class="edge-box">${isAdminView() ? '<b>E-05 Store Approval:</b> Pushes to Global Tracker (<code>Execution Request › Store Approval</code>). If KYC docs are incomplete, also spawns an Activation follow-through note.' : '<b>Store approval</b> will be sent to the Issue Escalation Tracker. If documents are incomplete, also add an Activation follow-up.'}</div>
                 ` : ''}
               `}
             </div>
@@ -2097,11 +2559,25 @@ import {
                   <input type="text" id="consInput" value="${esc(c.consignment)}" placeholder="Primary Consignment ID (e.g. CB2611004512)">
                   <button type="button" class="btn soft" id="lookupParcelBtn">${ic('search', 'sm')} Lookup</button>
                   <button type="button" class="btn" id="pullHiveParcelBtn" title="Pull the matching order previously captured from Hive in this browser">Pull from Hive</button>
-                  <button type="button" class="btn" id="addExtraConsBtn" title="Edge Case E-03: Attach additional consignment IDs to this issue">+ Multi-Parcel (E-03)</button>
+                  <button type="button" class="btn" id="addExtraConsBtn" title="Attach additional consignment IDs to this issue">${isAdminView() ? '+ Multi-Parcel (E-03)' : '+ Add parcel'}</button>
                 </div>
+                ${(() => { const rec = [...new Set(ISSUES.flatMap(t => [t.consignment, ...(t.extraConsignments || [])].filter(Boolean)))].filter(x => x !== c.consignment).slice(0, 5); return rec.length ? `<div class="recent-cb-row"><span class="muted" style="font-size:11.5px">Recent:</span>${rec.map(x => `<button type="button" class="btn xs soft mono" data-recent-cb="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''; })()}
+                ${dupCnTickets.length ? `
+                  <div class="edge-box" style="margin-top:8px">
+                    <b style="color:var(--warn)">${ic('alert', 'sm')} This parcel already has a ticket${dupCnTickets.length > 1 ? 's' : ''}:</b>
+                    ${dupCnTickets.map(t => `
+                      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:5px">
+                        <span class="mono"><b>${esc(t.id)}</b></span>
+                        <span class="pill ${slaStatus(t).pill}">${esc(t.status)}</span>
+                        <span>${esc(t.callerName)}</span>
+                        <span class="muted" style="font-size:11.5px">${fmtStamp(t.createdAt)}</span>
+                        <button type="button" class="btn xs soft" data-view-existing="${esc(t.id)}">Open Timeline</button>
+                      </div>`).join('')}
+                    <div class="muted" style="font-size:11.5px;margin-top:5px">If this is the same issue, use “Link &amp; Chase” in Caller History instead of saving a duplicate.</div>
+                  </div>` : ''}
                 ${c.extraConsignments.length ? `
                   <div class="tag-chip-row">
-                    <span class="muted" style="font-size:11.5px;align-self:center">Extra parcels (E-03):</span>
+                    <span class="muted" style="font-size:11.5px;align-self:center">${isAdminView() ? 'Extra parcels (E-03):' : 'Extra parcels:'}</span>
                     ${c.extraConsignments.map((ec, idx) => `<span class="tag-chip">${esc(ec)} <button type="button" data-rm-extra="${idx}">×</button></span>`).join('')}
                   </div>
                 ` : ''}
@@ -2109,7 +2585,7 @@ import {
                 ${c.parcel ? `
                   <div class="parcel-card">
                     <div class="parcel-sections">
-                      <section><h4>1. Consignment Info</h4><div class="parcel-grid"><div><span>Consignment ID</span><b>${esc(c.parcel.id)}</b></div><div><span>Created Ago</span><b>${esc(c.parcel.created_ago || '—')}</b></div><div><span>Created At</span><b>${esc(c.parcel.created_at || '—')}</b></div></div></section>
+                      <section><h4>1. Consignment Info</h4><div class="parcel-grid"><div><span>Consignment ID</span><b>${esc(c.parcel.id)}</b> ${copyBtn(c.parcel.id, 'Consignment ID')}</div><div><span>Created Ago</span><b>${esc(c.parcel.created_ago || '—')}</b></div><div><span>Created At</span><b>${esc(c.parcel.created_at || '—')}</b></div></div></section>
                       <section><h4>2. Business Info</h4><div class="parcel-grid"><div><span>Business Name</span><b>${esc(c.parcel.business_name || '—')}</b></div><div><span>Business ID</span><b>${esc(c.parcel.business_id || '—')}</b></div><div><span>Business Owner Number</span><b>${esc(c.parcel.business_owner_number || '—')}</b></div></div></section>
                       <section><h4>3. Receiver Info</h4><div class="parcel-grid"><div><span>Customer Name</span><b>${esc(c.parcel.customer_name || '—')}</b></div><div><span>Customer Number</span><b>${esc(c.parcel.customer_number || '—')}</b></div><div><span>Customer Address</span><b>${esc(c.parcel.customer_address || '—')}</b></div></div></section>
                       <section><h4>4. Order Status</h4><div class="parcel-grid"><div><span>Delivery Attempt Count</span><b>${esc(c.parcel.delivery_attempt_count || '—')}</b></div><div><span>Current Parcel Status</span><b>${esc(c.parcel.current_parcel_status || '—')}</b></div></div></section>
@@ -2127,11 +2603,11 @@ import {
                 <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:12px">
                   <div class="seg-ctl">
                     ${[['P1','P1 Urgent'],['P2','P2 High'],['P3','P3 Medium'],['P4','P4 Low']].map(([k, lbl]) => `
-                      <button type="button" data-prio="${k}" class="p-${k} ${c.prio === k ? 'on' : ''}">${lbl}</button>
+                      <button type="button" data-prio="${k}" class="p-${k} ${c.prio === k ? 'on' : ''}">${isAdminView() ? lbl : lbl.replace(/^P\d /, '')}</button>
                     `).join('')}
                   </div>
                   <span class="muted" style="font-size:12px;${digitsOnlyNote ? 'color:var(--bad);font-weight:650' : noteClean.length >= minNoteLen ? 'color:var(--good);font-weight:650' : ''}">
-                    ${digitsOnlyNote ? 'Cannot be digits only' : `${noteClean.length} / ${minNoteLen}+ chars ${isTicketed ? '(PRD Context Guard)' : ''}`}
+                    ${digitsOnlyNote ? 'Cannot be digits only' : `${noteClean.length} / ${minNoteLen}+ chars ${isTicketed && isAdminView() ? '(PRD Context Guard)' : ''}`}
                   </span>
                 </div>
               </div>
@@ -2141,7 +2617,7 @@ import {
           <div class="action-bar">
             <div class="need">${needs.length ? `Still needed: <b>${needs.join(', ')}</b>` : `<span style="color:var(--good);font-weight:650">${ic('check', 'sm')} Ready — ${isFast ? 'Fast Save &amp; Next Call' : 'Save &amp; Route'}</span>`}</div>
             <button type="button" class="btn" id="clearCallBtn">Reset</button>
-            ${!isFast && isTicketed ? `<button type="button" class="btn soft" id="saveAndAnotherBtn" ${needs.length ? 'disabled' : ''} title="Edge Case E-01: Save this issue & keep caller active for a 2nd issue on the same call">+ Save &amp; Raise Another (E-01)</button>` : ''}
+            ${!isFast && isTicketed ? `<button type="button" class="btn soft" id="saveAndAnotherBtn" ${needs.length ? 'disabled' : ''} title="${isAdminView() ? 'Edge Case E-01: Save this issue & keep caller active for a 2nd issue on the same call' : 'Save this issue and keep the caller active for a 2nd issue on the same call'}">+ Save &amp; Raise Another${isAdminView() ? ' (E-01)' : ''}</button>` : ''}
             <button type="button" class="btn pri" id="saveCallBtn" ${needs.length ? 'disabled' : ''}>
               ${isFast ? ic('zap', 'sm') + ' Save &amp; Next Call' : 'Save Interaction'} <kbd>Ctrl</kbd>+<kbd>Enter</kbd>
             </button>
@@ -2151,13 +2627,13 @@ import {
         <!-- RIGHT: Live Dual-Track Routing + Exact Global Category/Sub-Category + Preview Modal + E-14 Override -->
         <aside class="panel sticky">
           <details class="desk-disclosure">
-            <summary>Routing Preview <span>Open to inspect destination and payload</span></summary>
+            <summary>Routing Preview <span>${isAdminView() ? 'Open to inspect destination and payload' : 'Open to see where this goes'}</span></summary>
             <div class="panel-pad">
             ${rt ? `
               <div class="route-card" style="--rt:${rt.color}">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
                   <span class="pill ${rt.track === 'A' ? 'acc' : rt.track === 'B' ? 'purple' : rt.track === 'DUAL' ? 'bad' : 'good'}">
-                    ${rt.pushBlocked ? 'Tracker · Push Blocked' : rt.track === 'A' ? 'Issue Escalation Tracker' : rt.track === 'B' ? 'Stakeholder Google Sheet' : rt.track === 'DUAL' ? 'Dual Push (Tracker + Supply Sheet)' : 'Log Only · Not Ticketed'}
+                    ${rt.pushBlocked ? 'Tracker · Push Blocked' : rt.track === 'A' ? 'Issue Escalation Tracker' : rt.track === 'B' ? (isAdminView() ? 'Stakeholder Google Sheet' : 'Team sheet') : rt.track === 'DUAL' ? (isAdminView() ? 'Dual Push (Tracker + Supply Sheet)' : 'Tracker + team sheet') : (isAdminView() ? 'Log Only · Not Ticketed' : 'Call record only')}
                   </span>
                   <span class="pill mute">${esc(rt.slaText)}</span>
                 </div>
@@ -2173,25 +2649,25 @@ import {
               ${(rt.track === 'A' || rt.track === 'DUAL') ? `
                 <label class="edge-box" style="display:flex;align-items:flex-start;gap:9px;margin-top:10px;cursor:pointer">
                   <input type="checkbox" id="trackerPushToggle" ${c.trackerPushEnabled ? 'checked' : ''} ${rt.pushBlocked ? 'disabled' : ''} style="width:auto;min-height:0;margin-top:3px">
-                  <span><b>Push issue to Global Issue Escalation Tracker</b><small style="display:block;color:var(--ink-2);margin-top:3px">${rt.pushBlocked ? (rt.pushBlocked === 'tracker_route_not_hub' ? 'Tracker currently supports HUB only; this route remains in the Inbound team flow.' : 'Tracker mapping is not verified; this case cannot be pushed yet.') : c.trackerPushEnabled ? 'Checked: queue the issue for Tracker submission when you save.' : 'Unchecked: save the case and call log without submitting it to Tracker.'}</small></span>
+                  <span><b>Push issue to Global Issue Escalation Tracker</b><small style="display:block;color:var(--ink-2);margin-top:3px">${rt.pushBlocked ? (rt.pushBlocked === 'tracker_route_not_hub' ? 'Tracker currently supports HUB only; this route remains in the Inbound team flow.' : 'Tracker mapping is not verified; this case cannot be pushed yet.') : c.trackerPushEnabled ? (isAdminView() ? 'Checked: queue the issue for Tracker submission when you save.' : 'Send to the Issue Escalation Tracker when you save.') : (isAdminView() ? 'Unchecked: save the case and call log without submitting it to Tracker.' : 'Save without sending to the tracker.')}</small></span>
                 </label>
               ` : ''}
 
               ${(rt.track === 'A' || rt.track === 'DUAL') && !rt.pushBlocked && gp ? `
                 <div class="payload-box">
                   <div class="payload-head">
-                    <span>Global Tracker Mapping (Verbatim)</span>
-                    <span class="mono">channel='MX'</span>
+                    <span>${isAdminView() ? 'Global Tracker Mapping (Verbatim)' : 'Tracker details'}</span>
+                    ${isAdminView() ? '<span class="mono">channel=\'MX\'</span>' : ''}
                   </div>
                   <div class="payload-body">
                     <label class="field">
-                      <span>Global Category ${c.overrideEnabled ? '<span class="src-tag ed">E-14 override</span>' : '<span class="src-tag">auto-mapped</span>'}</span>
+                      <span>Global Category ${c.overrideEnabled ? `<span class="src-tag ed">${isAdminView() ? 'E-14 override' : 'manual change'}</span>` : `<span class="src-tag">${isAdminView() ? 'auto-mapped' : 'filled automatically'}</span>`}</span>
                       <select id="trkGCatSel" ${c.overrideEnabled ? '' : 'disabled'}>
                         ${trackerCategoryOptions.map(cat => `<option value="${esc(cat)}" ${gp.gCat === cat ? 'selected' : ''}>${esc(cat)}</option>`).join('')}
                       </select>
                     </label>
                     <label class="field">
-                      <span>Global Sub-Category ${(r && r.gSubs && r.gSubs.length > 1) || c.overrideEnabled ? '<span class="src-tag ed">choose exact sub</span>' : '<span class="src-tag">1-to-1 locked</span>'}</span>
+                      <span>Global Sub-Category ${(r && r.gSubs && r.gSubs.length > 1) || c.overrideEnabled ? `<span class="src-tag ed">${isAdminView() ? 'choose exact sub' : 'choose subcategory'}</span>` : (isAdminView() ? '<span class="src-tag">1-to-1 locked</span>' : '<span class="src-tag">filled automatically</span>')}</span>
                       <select id="trkGSubSel" ${selectedEntry && !c.overrideEnabled ? 'disabled' : ''}>
                         ${trackerSubOptions.map(sub => `
                           <option value="${esc(sub)}" ${gp.gSub === sub ? 'selected' : ''}>${esc(sub)}</option>
@@ -2200,34 +2676,34 @@ import {
                     </label>
                     <div class="cols2" style="gap:8px">
                       <label class="field">
-                        <span>Concern Hub <span class="src-tag ${c.trkEdited.hub ? 'ed' : ''}">${c.trkEdited.hub ? 'agent selected' : hiveHubSuggestions.length ? 'LMH default' : 'choose'}</span></span>
+                        <span>Concern Hub <span class="src-tag ${c.trkEdited.hub ? 'ed' : ''}">${c.trkEdited.hub ? 'agent selected' : hiveHubSuggestions.length ? (isAdminView() ? 'LMH default' : 'suggested') : 'choose'}</span></span>
                         <select id="trkHubSel">
                           ${concernHubOptions.map(h => `<option value="${esc(h)}" ${selectedConcernHub === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}
                         </select>
                       </label>
                       <label class="field">
-                        <span>Zone <span class="src-tag ${c.trkEdited.zone ? 'ed' : ''}">${c.trkEdited.zone ? 'agent selected' : 'manual selection'}</span></span>
+                        <span>Zone <span class="src-tag ${c.trkEdited.zone ? 'ed' : ''}">${c.trkEdited.zone ? 'agent selected' : (isAdminView() ? 'manual selection' : 'choose zone')}</span></span>
                         <select id="trkZoneSel">
-                          <option value="" disabled ${!c.trkZone ? 'selected' : ''}>Select zone for Concern Hub</option>
+                          <option value="" disabled ${!c.trkZone ? 'selected' : ''}>${isAdminView() ? 'Select zone for Concern Hub' : 'Select zone'}</option>
                           ${ZONES.map(z => `<option value="${z}" ${c.trkZone === z ? 'selected' : ''}>${z}</option>`).join('')}
                         </select>
-                        ${suggestedConcernZone ? `<small class="muted">Suggested from LMH (${esc(zoneSuggestionHub)}): ${suggestedConcernZone} · select manually</small>` : ''}
+                        ${suggestedConcernZone ? `<small class="muted">${isAdminView() ? `Suggested from LMH (${esc(zoneSuggestionHub)}): ${suggestedConcernZone} · select manually` : `Suggested: ${suggestedConcernZone}`}</small>` : ''}
                       </label>
                     </div>
                     <div class="payload-row"><span>Global Issue Type</span><b>${esc(gp.issueType)} (ISD ${gp.slaByZone.ISD}d / OSD ${gp.slaByZone.OSD}d / CTG ${gp.slaByZone.CTG}d)</b></div>
-                    <div class="payload-row"><span>Overflow Guard</span><b style="color:var(--good)">W-1/W-2 &amp; W-4 Active</b></div>
+                    ${isAdminView() ? '<div class="payload-row"><span>Overflow Guard</span><b style="color:var(--good)">W-1/W-2 &amp; W-4 Active</b></div>' : ''}
                     <button type="button" class="btn pri sm" id="previewGlobalBtn" style="width:100%;justify-content:center;margin-top:8px">
-                      ${ic('eye', 'sm')} View How It's Submitted in Global Tracker
+                      ${ic('eye', 'sm')} ${isAdminView() ? "View How It's Submitted in Global Tracker" : 'Preview tracker record'}
                     </button>
                   </div>
                 </div>
               ` : rt.track === 'B' ? `
                 <div class="payload-box">
-                  <div class="payload-head" style="background:var(--purple-soft);color:var(--purple);border-color:var(--line)"><span>Stakeholder Sheet + Fallback Hub</span><span>Hard Gate ON</span></div>
+                  <div class="payload-head" style="background:var(--purple-soft);color:var(--purple);border-color:var(--line)"><span>${isAdminView() ? 'Stakeholder Sheet + Fallback Hub' : 'Team sheet'}</span><span>${isAdminView() ? 'Hard Gate ON' : 'Closure checks on'}</span></div>
                   <div class="payload-body">
-                    <div class="payload-row"><span>Target Sheet</span><b>${esc(rt.rawOwner || r.owner)} Issues</b></div>
-                    <div class="payload-row"><span>Fallback Mirror</span><b>All_Issues_Fallback</b></div>
-                    <div class="payload-row"><span>Closure Rule</span><b>Col X Revamp pair + 20c</b></div>
+                    <div class="payload-row"><span>${isAdminView() ? 'Target Sheet' : 'Team sheet'}</span><b>${esc(displayOwner(rt.rawOwner || r.owner))}${isAdminView() ? ' Issues' : ''}</b></div>
+                    ${isAdminView() ? '<div class="payload-row"><span>Fallback Mirror</span><b>All_Issues_Fallback</b></div>' : ''}
+                    <div class="payload-row"><span>${isAdminView() ? 'Closure Rule' : 'To close'}</span><b>${isAdminView() ? 'Col X Revamp pair + 20c' : 'Needs issue category + resolution note (20+ characters)'}</b></div>
                   </div>
                 </div>
               ` : `
@@ -2236,7 +2712,7 @@ import {
                   <div class="payload-body">
                     <div class="payload-row"><span>Start Time</span><b>${c.startedAt ? fmtTimeAMPM(c.startedAt) : 'Auto on entry'}</b></div>
                     <div class="payload-row"><span>Outcome</span><b>${esc(outcomeMeta(c.outcome).label)}</b></div>
-                    <div class="payload-row"><span>Ticket Created?</span><b>No (Log Only)</b></div>
+                    <div class="payload-row"><span>Ticket Created?</span><b>${isAdminView() ? 'No (Log Only)' : 'No — call record only'}</b></div>
                   </div>
                 </div>
               `}
@@ -2245,7 +2721,7 @@ import {
                 <div class="override-box">
                   <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-weight:650;color:var(--warn)">
                     <input type="checkbox" id="overrideChk" ${c.overrideEnabled ? 'checked' : ''} style="width:auto;min-height:0">
-                    Override Auto-Routing / Global Category (E-14)
+                    ${isAdminView() ? 'Override Auto-Routing / Global Category (E-14)' : 'Change routing / tracker category manually'}
                   </label>
                   ${c.overrideEnabled ? `
                     <label class="field" style="margin-top:8px">
@@ -2283,6 +2759,16 @@ import {
     }));
 
     document.getElementById('phoneInput').addEventListener('input', e => { lookupPhone(e.target.value); renderCallDesk(true); });
+    const merchantSearchEl = document.getElementById('merchantNameSearch');
+    if (merchantSearchEl) merchantSearchEl.addEventListener('input', e => { STATE.call.merchantSearch = e.target.value; renderCallDesk(true); });
+    document.querySelectorAll('[data-merchant-pick]').forEach(b => b.addEventListener('click', () => {
+      const pickedPhone = b.dataset.merchantPick;
+      const picked = [...KAM_DIRECTORY, ...BUSINESS_FALLBACK].find(x => String(x.phone || '') === pickedPhone);
+      STATE.call.merchantSearch = '';
+      lookupPhone(pickedPhone);
+      renderCallDesk();
+      if (picked) showToast(`Merchant selected: ${picked.bizName} (${pickedPhone})`);
+    }));
     const mStart = document.getElementById('manualStartBtn');
     if (mStart) mStart.addEventListener('click', () => { startCallTimer(); renderCallDesk(); });
 
@@ -2366,6 +2852,22 @@ import {
       saveCallDraftToStorage();
       renderCallDesk();
     }));
+    document.querySelectorAll('[data-suggest-pair]').forEach(button => button.addEventListener('click', () => {
+      const pair = String(button.dataset.suggestPair || '').split('|||');
+      const entry = ISSUE_TAXONOMY_CATALOG.find(row => row.category_name === pair[0] && row.subcategory_name === pair[1] && row.lifecycle_status === 'active');
+      if (!entry) return;
+      STATE.call.issueCategory = entry.category_name;
+      STATE.call.issueSubcategory = entry.subcategory_name;
+      STATE.call.trackerPushEnabled = true;
+      STATE.call.callType = entry.call_type || STATE.call.callType;
+      STATE.call.inboundCcPriorityScale = entry.priority_scale_inbound_cc || '';
+      STATE.call.inboundCcPriorityCategory = entry.priority_category_inbound_cc || '';
+      if (entry.priority && !STATE.call.prioEdited) STATE.call.prio = entry.priority;
+      STATE.call.reasonId = '';
+      saveCallDraftToStorage();
+      showToast(`Applied suggestion: ${entry.category_name} › ${entry.subcategory_name}`);
+      renderCallDesk();
+    }));
     document.querySelectorAll('[data-calltype]').forEach(b => b.addEventListener('click', () => {
       STATE.call.callType = b.dataset.calltype;
       if (b.dataset.calltype === 'None') STATE.call.reasonId = 'M49';
@@ -2391,7 +2893,7 @@ import {
     const amtEl = document.getElementById('dispAmtInput');
     if (amtEl) amtEl.addEventListener('input', e => { STATE.call.disputedAmount = e.target.value; renderCallDesk(true); });
 
-    document.querySelectorAll('[data-sample-cb]').forEach(b => b.addEventListener('click', () => triggerParcelLookup(b.dataset.sampleCb)));
+    document.querySelectorAll('[data-sample-cb], [data-recent-cb]').forEach(b => b.addEventListener('click', () => triggerParcelLookup(b.dataset.sampleCb || b.dataset.recentCb)));
     const lBtn = document.getElementById('lookupParcelBtn');
     if (lBtn) lBtn.addEventListener('click', () => triggerParcelLookup(document.getElementById('consInput').value));
     const hiveBtn = document.getElementById('pullHiveParcelBtn');
@@ -2466,6 +2968,10 @@ import {
     document.querySelectorAll('[data-prio]').forEach(b => b.addEventListener('click', () => { STATE.call.prio = b.dataset.prio; STATE.call.prioEdited = true; renderCallDesk(); }));
 
     document.getElementById('clearCallBtn').addEventListener('click', () => { stopCallTimer(); clearCallDraftStorage(); STATE.call = newCallDraft(); renderCallDesk(); });
+    const hideScBtn = document.getElementById('hideShortcutsBtn');
+    if (hideScBtn) hideScBtn.addEventListener('click', () => { STATE.showShortcuts = false; renderCallDesk(true); });
+    const retryPendBtn = document.getElementById('retryPendingBtn');
+    if (retryPendBtn) retryPendBtn.addEventListener('click', async () => { retryPendBtn.disabled = true; retryPendBtn.textContent = 'Sending…'; await retryPendingSaves(); });
     document.getElementById('saveCallBtn').addEventListener('click', () => saveCallSubmission(false));
     const saveAnBtn = document.getElementById('saveAndAnotherBtn');
     if (saveAnBtn) saveAnBtn.addEventListener('click', () => saveCallSubmission(true));
@@ -2510,6 +3016,44 @@ import {
     }
   }
 
+  async function snoozeCallback(logId) {
+    const cb = CALL_LOGS.find(l => l.id === logId);
+    if (!cb) return;
+    try {
+      const r = await persistCallbackSnooze(cb.id);
+      if (!r.ok) {
+        showToast(r.reason === 'locked' ? `Callback is locked by ${r.claimed_by_name || 'another agent'} — cannot snooze.` : `Snooze failed (${r.reason || 'error'}). Refresh the queue and try again.`);
+        return;
+      }
+      cb.callbackAt = r.callback_scheduled_at ? new Date(r.callback_scheduled_at) : new Date(Math.max(Date.now(), cb.callbackAt ? new Date(cb.callbackAt).getTime() : Date.now()) + 30 * 60000);
+      showToast(`Callback snoozed to ${fmtTimeAMPM(cb.callbackAt)} (${fmtStamp(cb.callbackAt)})`);
+      if (STATE.tab === 'calllogs') renderCallLogs();
+      else if (STATE.tab === 'stream') renderActivityStream();
+      else renderFollowUpBoard();
+    } catch (e) {
+      showToast(`Snooze failed: ${e instanceof Error ? e.message : 'database error'}`);
+    }
+  }
+
+  async function snoozeTicketReminder(ticketId) {
+    const t = ISSUES.find(x => x.id === ticketId);
+    if (!t) return;
+    const now = nowDyn();
+    const base = t.reminderAt && new Date(t.reminderAt) > now ? new Date(t.reminderAt) : now;
+    const target = new Date(base.getTime() + 30 * 60000);
+    t.reminderAt = target;
+    pushEvent(t, 'reminder', CURRENT_AGENT, `Reminder snoozed by 30 minutes to ${fmtStamp(target)}.`);
+    try {
+      await persistTicketUpdate(t.id, { followup_reminder_at: target.toISOString() }, { type: 'REMINDER_SNOOZED', actor: CURRENT_AGENT, note: `Reminder snoozed to ${fmtStamp(target)}` });
+      showToast(`Reminder for ${t.id} snoozed to ${fmtTimeAMPM(target)} (${fmtStamp(target)})`);
+    } catch (e) {
+      showToast(`Reminder snooze saved on this device only — server save failed: ${e instanceof Error ? e.message : 'database error'}`);
+    }
+    if (STATE.tab === 'followups') renderFollowUpBoard();
+    else if (STATE.tab === 'stream') renderActivityStream();
+    else render();
+  }
+
   async function startOutgoingCallback(logId) {
     const cb = CALL_LOGS.find(l => l.id === logId);
     if (!cb) return;
@@ -2548,8 +3092,9 @@ import {
     const c = STATE.call;
     const now = nowDyn();
     if (c.phone.replace(/\D/g, '').length < 10) { showToast('Enter a valid phone number first.'); return; }
+    const savedPhone = normPhoneDigits(c.phone);
 
-    const callerName = c.merchant ? c.merchant.bizName : (c.knownPerson ? c.knownPerson.name : `Caller (${c.phone})`);
+    const callerName = c.merchant ? c.merchant.bizName : (c.knownPerson ? c.knownPerson.name : `Caller (${savedPhone})`);
     const logId = `CL-${crypto.randomUUID()}`;
     const callbackToComplete = c.linkedCallbackId && (c.outcome === 'connected' || c.outcome === 'outgoing')
       ? CALL_LOGS.find(x => x.id === c.linkedCallbackId) || null
@@ -2561,27 +3106,33 @@ import {
       const noteText = c.note.trim() || `${label} logged via manual IP phone desk.`;
       CALL_LOGS.unshift({
         id: logId, direction: c.direction, outcome: c.outcome, startedAt: c.startedAt || now, durationSec: c.secs,
-        agent: CURRENT_AGENT, callerType: c.callerType || 'Existing Merchant', callerName, phone: c.phone.trim(),
+        agent: CURRENT_AGENT, callerType: c.callerType || 'Existing Merchant', callerName, phone: savedPhone,
         callType: c.callType === 'None' ? 'None' : 'Inquiry', routingOutcome: 'LOG_ONLY_OUTCOME',
         reasonName: label, theme: '', overrideUsed: false, ticketId: null, sentiment: c.sentiment,
         callbackAt: cbAt, callbackStatus: cbAt ? 'Pending' : null, note: noteText
       });
       const fastLog = CALL_LOGS[0];
       const fastSaveMessage = `${logId} saved (${label} · Log Only)${cbAt ? ` — Callback queued for ${fmtStamp(cbAt)}` : ''}.`;
+      let fastLogSaved = false;
+      let fastCbDone = !callbackToComplete;
       persistCallLog(fastLog, CURRENT_USER?.id, CURRENT_USER?.team)
         .then(async () => {
+          fastLogSaved = true;
           if (callbackToComplete) {
             const result = await persistCallbackClaim(callbackToComplete.id, null, null, null, 'Completed');
             if (!result.ok) throw new Error(`Callback completion rejected (${result.reason || 'not owned'}).`);
             callbackToComplete.callbackStatus = 'Completed'; callbackToComplete.claimedBy = null; callbackToComplete.claimedUntil = null;
+            fastCbDone = true;
           }
           STATE.lastSaved = { issueId: null, msg: fastSaveMessage };
           showToast(fastSaveMessage);
         })
-        .catch(error => showToast(callbackToComplete
-          ? `Call log saved, but callback completion failed: ${error instanceof Error ? error.message : 'database error'}`
-          : `Call log save failed: ${error instanceof Error ? error.message : 'database error'}`));
+        .catch(error => {
+          queuePendingSave({ log: fastLog, issue: null, logSaved: fastLogSaved, ticketSaved: true, callbackId: callbackToComplete?.id || null, callbackDone: fastCbDone, at: Date.now() });
+          showToast(`Saved on this device — tap Retry sending on the Call Desk when back online. (${error instanceof Error ? error.message : 'database error'})`);
+        });
       GLOBAL_FEED.unshift({ issueId: logId, caller: callerName, kind: c.outcome === 'dropped' ? 'chase' : 'reminder', by: CURRENT_AGENT, at: now, text: `[${c.direction} · ${label} · Log Only] ${noteText}` });
+      saveMyDefaults(c);
       stopCallTimer();
       clearCallDraftStorage();
       STATE.lastSaved = { issueId: null, msg: `Saving ${logId} to CRM…` };
@@ -2616,7 +3167,7 @@ import {
       const issueObj = {
         id: createdIssueId, globalId, track: rt.track, owner: ownerKey, routeClass: catalogEntry?.route_class || null,
         callerType: c.callerType + (c.unverifiedType ? ' (Unverified E-02)' : ''),
-        callerName, phone: c.phone.trim(), kam: c.merchant ? c.merchant.kamName : 'Complaint Management',
+        callerName, phone: savedPhone, kam: c.merchant ? c.merchant.kamName : 'Complaint Management',
         reasonCode: r?.code || 'CATALOG', reasonName: catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : (r?.name || 'Unclassified'),
         issueCategory: c.issueCategory || '', issueSubcategory: c.issueSubcategory || '',
         trackerPriority: catalogEntry?.priority || '',
@@ -2660,7 +3211,7 @@ import {
 
     CALL_LOGS.unshift({
       id: logId, direction: c.direction, outcome: c.outcome, startedAt: c.startedAt || now, durationSec: c.secs,
-      agent: CURRENT_AGENT, callerType: c.callerType, callerName, phone: c.phone.trim(),
+      agent: CURRENT_AGENT, callerType: c.callerType, callerName, phone: savedPhone,
       callType: c.callType, routingOutcome: rt.destinationClass === 'internal' ? 'INBOUND_INTERNAL' : rt.track === 'A' ? 'GLOBAL_API' : rt.track === 'B' ? 'STAKEHOLDER_SHEET' : rt.track === 'DUAL' ? 'DUAL_PUSH' : 'FCR_NO_TICKET',
       reasonName: catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : `${r.code} · ${r.name}`, theme: '', overrideUsed: c.overrideEnabled,
       ticketId: createdIssueId, sentiment: c.sentiment,
@@ -2672,6 +3223,7 @@ import {
       : `${logId} saved as Non-Ticketed Call Log (${catalogEntry ? `${catalogEntry.category_name} › ${catalogEntry.subcategory_name}` : (r?.name || 'Unclassified')}).`;
     let callLogSaved = false;
     let ticketSaved = !issueForPersistence;
+    let callbackCompleted = !callbackToComplete;
     const persistence = persistCallLog(savedCallLog, CURRENT_USER?.id, CURRENT_USER?.team)
       .then(async callLogId => {
         callLogSaved = true;
@@ -2685,6 +3237,7 @@ import {
           const result = await persistCallbackClaim(callbackToComplete.id, null, null, null, 'Completed');
           if (!result.ok) throw new Error(`Callback completion rejected (${result.reason || 'not owned'}).`);
           callbackToComplete.callbackStatus = 'Completed'; callbackToComplete.claimedBy = null; callbackToComplete.claimedUntil = null;
+          callbackCompleted = true;
         }
       });
     persistence.then(() => {
@@ -2697,7 +3250,8 @@ import {
         : !ticketSaved
           ? `Call log saved, but ticket ${createdIssueId} failed: ${detail}`
           : `Call/ticket saved, but callback completion failed: ${detail}`;
-      showToast(message);
+      queuePendingSave({ log: savedCallLog, issue: issueForPersistence, logSaved: callLogSaved, ticketSaved: ticketSaved, callbackId: callbackToComplete?.id || null, callbackDone: callbackCompleted, at: Date.now() });
+      showToast(`${message} Saved on this device — use Retry sending on the Call Desk when back online.`);
     });
 
     if (keepCallForAnother) {
@@ -2717,6 +3271,7 @@ import {
       return;
     }
 
+    saveMyDefaults(c);
     stopCallTimer();
     clearCallDraftStorage();
     STATE.lastSaved = { issueId: createdIssueId, msg: `Saving ${logId}${createdIssueId ? ` and ticket ${createdIssueId}` : ''}…` };
@@ -2728,6 +3283,7 @@ import {
      SHARED VIEW: FOLLOW-UP & ISSUE BOARD (WITH PARCEL REFRESH + HARD GATE)
      ======================================================================== */
   function renderFollowUpBoard() {
+    STATE.exportSelTickets = (STATE.exportSelTickets || []).filter(id => ISSUES.some(t => t.id === id));
     const cbs = pendingCallbacks();
     const f = STATE.boardFilter;
     const q = f.q.trim().toLowerCase();
@@ -2736,7 +3292,8 @@ import {
       if (f.chip === 'chase' && !needsFollowUp(t)) return false;
       if (f.chip === 'confirm' && !(t.awaitingConfirm || t.status === 'Resolved')) return false;
       if (f.chip === 'reopen' && !t.reopened) return false;
-      if (q && ![t.id, t.globalId, t.callerName, t.phone, t.consignment, t.owner, t.reasonName, t.summary].join(' ').toLowerCase().includes(q)) return false;
+      if (q && normPhoneDigits(q).length >= 10 && normPhoneDigits(t.phone).includes(normPhoneDigits(q))) { /* phone match with 8801 normalized to 01 */ }
+      else if (q && ![t.id, t.globalId, t.callerName, t.phone, t.consignment, t.owner, t.reasonName, t.summary].join(' ').toLowerCase().includes(q)) return false;
       return true;
     }).sort((a, b) => (a.status === 'Closed' ? 1 : 0) - (b.status === 'Closed' ? 1 : 0) || (needsFollowUp(a) ? 0 : 1) - (needsFollowUp(b) ? 0 : 1));
 
@@ -2748,17 +3305,18 @@ import {
       <div class="view-head">
         <div>
           <h1>${canActAsSupervisor(STATE.role) ? 'All Team Issues & Callback Queue' : 'Follow-Ups, Callbacks & Issue Timelines'}</h1>
-          <p>Pending callbacks with 10-min anti-double-dial lock + 5-step progress, 3-layer Global Ops &amp; Stakeholder Hard Closure Gate.</p>
+          <p>${isAdminView() ? 'Pending callbacks with 10-min anti-double-dial lock + 5-step progress, 3-layer Global Ops &amp; Stakeholder Hard Closure Gate.' : 'Pending callbacks with a 10-minute call lock, progress steps and closure checks.'}</p>
         </div>
         <div style="display:flex;gap:8px;align-items:center">
-          ${canExport ? `<button class="btn sm" id="exportIssuesBtn">${ic('download', 'sm')} Export Team CSV (BOM)</button>` : `<span class="pill mute" title="PRD §8.5 PII Guardrail">${ic('lock', 'sm')} Export Blocked (Agent)</span>`}
+          ${canExport ? `<button class="btn sm" id="exportIssuesBtn">${ic('download', 'sm')} ${isAdminView() ? 'Export Team CSV (BOM)' : 'Export CSV'}</button>` : ''}
+          ${canExport ? `<button type="button" class="btn sm" id="exportSelectedIssuesBtn" ${STATE.exportSelTickets.length ? '' : 'disabled'}>Export selected (<span id="exportSelTicketCount">${STATE.exportSelTickets.length}</span>)</button>` : ''}
           ${canActAsAgent(STATE.role) ? `<button class="btn pri" id="goDeskBtn">${ic('phone', 'sm')} Log Call</button>` : ''}
         </div>
       </div>
 
       ${cbs.length ? `
         <details class="callback-queue-disclosure" open>
-          <summary>${ic('calendar', 'sm')} Active Callback Follow-Up Queue (${cbs.length}) · 10-Min Agent Claim Lock</summary>
+          <summary>${ic('calendar', 'sm')} ${isAdminView() ? `Active Callback Follow-Up Queue (${cbs.length}) · 10-Min Agent Claim Lock` : `Active callbacks (${cbs.length}) — tap Claim &amp; Call to lock for 10 minutes`}</summary>
           <div class="cb-strip">
           ${cbs.map(cb => {
             const ov = cb.callbackAt <= nowDyn();
@@ -2775,6 +3333,7 @@ import {
                 <div style="display:flex;gap:6px;flex-wrap:wrap">
                   <button class="btn xs pri" data-cb-dial="${cb.id}">${ic('phone-out', 'sm')} ${isClaimed ? 'Resume Call' : 'Claim & Call'}</button>
                   <button class="btn xs" data-cb-done="${cb.id}">${ic('check', 'sm')} Done</button>
+                  <button class="btn xs" data-cb-snooze="${cb.id}" title="Move this callback 30 minutes later">Snooze +30m</button>
                   ${isClaimed && canActAsSupervisor(STATE.role) ? `<button class="btn xs warn" data-cb-release="${cb.id}">${ic('x', 'sm')} Release Lock</button>` : ''}
                 </div>
               </div>
@@ -2800,30 +3359,33 @@ import {
       </details>
 
       <div class="toolbar">
-        <input type="search" id="boardSearch" value="${esc(f.q)}" placeholder="Search ticket ID, merchant, phone, consignment, KAM...">
+        <input type="search" id="boardSearch" value="${esc(f.q)}" placeholder="Search loaded tickets… press Enter to search ALL tickets" title="Typing filters loaded tickets. Press Enter to also search older tickets on the server (one query).">
         <button class="fchip ${f.chip === 'all' ? 'on' : ''}" data-chip="all">All (${ISSUES.length})</button>
         <button class="fchip ${f.chip === 'chase' ? 'live-on' : ''}" data-chip="chase">${ic('flame', 'sm')} Needs Follow-Up (${ISSUES.filter(needsFollowUp).length})</button>
         <button class="fchip ${f.chip === 'confirm' ? 'on' : ''}" data-chip="confirm">${ic('phone', 'sm')} Feedback Call (${ISSUES.filter(x => x.awaitingConfirm || x.status === 'Resolved').length})</button>
         <button class="fchip ${f.chip === 'reopen' ? 'on' : ''}" data-chip="reopen">${ic('repeat', 'sm')} Reopened (${ISSUES.filter(x => x.reopened).length})</button>
       </div>
 
+      ${f.serverSearching ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Searching all tickets on the server…</div>` : (f.serverTerm && f.serverTerm === f.q.trim()) ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Server search for “${esc(f.serverTerm)}”: ${f.serverFoundCount || 0} found — older ones are marked “Older” in the list.</div>` : ''}
       <div class="board-grid">
         <section class="issue-list">
           ${list.map(t => {
-            const sl = slaStatus(t), si = stepIndex(t);
+            const sl = slaStatus(t), si = stepIndex(t), tp = trackerPillFor(t);
             return `
               <button class="irow ${t.id === STATE.selectedIssueId ? 'sel' : ''} ${t.reopened ? 'reopened-row' : ''}" data-issue="${t.id}" style="--pc:var(--p-${t.prio.toLowerCase()})">
                 <span class="pbar"></span>
                 <div class="mid">
                   <div class="irow-l1">
+                    <span class="export-check" title="Select for export" style="display:inline-flex;align-items:center"><input type="checkbox" data-export-ticket="${esc(t.id)}" ${STATE.exportSelTickets.includes(t.id) ? 'checked' : ''} style="width:auto;min-height:0" aria-label="Select ticket for export"></span>
                     <b>${esc(t.callerName)}</b>
                     <span class="mono muted">${esc(t.id)}</span>
                     ${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : ''}
-                    ${t.reopened ? `<span class="pill bad">${ic('repeat', 'sm')} E-16 Reopened</span>` : ''}
+                    ${tp ? `<span class="pill ${tp.cls}">${esc(tp.label)}</span>` : ''}
+                    ${t.reopened ? `<span class="pill bad">${ic('repeat', 'sm')} ${isAdminView() ? 'E-16 Reopened' : 'Reopened'}</span>` : ''}${t._fromServer ? '<span class="pill mute">Older</span>' : ''}
                   </div>
-                  <div class="irow-l2">${esc(t.reasonName)} — ${esc(t.summary)}</div>
+                  <div class="irow-l2">${esc(plainText(t.reasonName))} — ${esc(t.summary)}</div>
                   <div class="irow-l3">
-                    <span class="team-dot" style="--tc:${teamColor(t.owner)}">${esc(t.owner)}</span>
+                    <span class="team-dot" style="--tc:${teamColor(t.owner)}">${esc(displayOwner(t.owner))}</span>
                     <span class="mini-steps">${STEPS.map((_, idx) => `<i class="${idx <= si ? (t.status === 'Closed' ? 'f done' : t.reopened && idx === si ? 'f bad' : 'f') : ''}"></i>`).join('')}</span>
                     ${t.reminderAt && t.status !== 'Closed' ? `<span style="color:var(--live);font-weight:600">${ic('clock', 'sm')} ${fmtStamp(t.reminderAt)}</span>` : ''}
                   </div>
@@ -2846,14 +3408,18 @@ import {
 
     const gd = document.getElementById('goDeskBtn');
     if (gd) gd.addEventListener('click', () => { STATE.tab = 'desk'; render(); });
+    const issueExportRow = t => [t.id, t.globalId || '', isAdminView() ? t.track : displayOwner(t.owner), displayOwner(t.owner), t.callerName, t.phone, isAdminView() ? `${t.reasonCode} ${t.reasonName}` : plainText(t.reasonName), displayPriority(t.prio), t.status, fmtStamp(t.createdAt)];
+    const issueExportHeaders = ['Ticket ID', 'Global ID', isAdminView() ? 'Track' : 'Queue', 'Owner', 'Merchant/Caller', 'Phone', 'Reason', 'Priority', 'Status', 'Created'];
     const expIss = document.getElementById('exportIssuesBtn');
     if (expIss) expIss.addEventListener('click', () => {
-      exportCSVWithBOM(
-        'carrybee_inboundiq_issues.csv',
-        ['Ticket ID', 'Global ID', 'Track', 'Owner', 'Merchant/Caller', 'Phone', 'Reason', 'Priority', 'Status', 'Created'],
-        list.map(t => [t.id, t.globalId || '', t.track, t.owner, t.callerName, t.phone, `${t.reasonCode} ${t.reasonName}`, t.prio, t.status, fmtStamp(t.createdAt)]),
-        'Team Issues Export'
-      );
+      exportCSVWithBOM('carrybee_inboundiq_issues.csv', issueExportHeaders, list.map(issueExportRow), 'Team Issues Export');
+    });
+    const expSelIss = document.getElementById('exportSelectedIssuesBtn');
+    if (expSelIss) expSelIss.addEventListener('click', () => {
+      const sel = ISSUES.filter(t => STATE.exportSelTickets.includes(t.id));
+      if (!sel.length) { showToast('Select at least one ticket with its checkbox, then export.'); return; }
+      exportCSVWithBOM('carrybee_inboundiq_issues_selected.csv', issueExportHeaders, sel.map(issueExportRow), 'Selected Issues Export');
+      showToast(`Exported ${sel.length} selected ticket(s).`);
     });
     document.querySelectorAll('[data-cb-dial]').forEach(b => b.addEventListener('click', () => startOutgoingCallback(b.dataset.cbDial)));
     document.querySelectorAll('[data-cb-release]').forEach(b => b.addEventListener('click', async () => {
@@ -2878,10 +3444,50 @@ import {
         renderFollowUpBoard();
       } catch (error) { showToast(`Could not complete callback: ${error instanceof Error ? error.message : 'database error'}`); }
     }));
+    document.querySelectorAll('[data-cb-snooze]').forEach(b => b.addEventListener('click', () => snoozeCallback(b.dataset.cbSnooze)));
     document.querySelectorAll('#teamStrip button').forEach(b => b.addEventListener('click', () => { STATE.boardFilter.team = b.dataset.team; renderFollowUpBoard(); }));
     document.getElementById('boardSearch').addEventListener('input', e => { STATE.boardFilter.q = e.target.value; renderFollowUpBoard(); const el = document.getElementById('boardSearch'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); });
+    document.getElementById('boardSearch').addEventListener('keydown', async e => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const term = STATE.boardFilter.q.trim();
+      if (term.length < 3) { showToast('Type at least 3 characters, then press Enter to search all tickets.'); return; }
+      STATE.boardFilter.serverSearching = true;
+      renderFollowUpBoard();
+      const refocus = () => { const el = document.getElementById('boardSearch'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } };
+      try {
+        const found = await searchTicketsOnServer(term);
+        let added = 0;
+        for (const item of found) {
+          if (!ISSUES.some(x => x.id === item.id)) { item._fromServer = true; ISSUES.push(item); added++; }
+        }
+        STATE.boardFilter.serverTerm = term;
+        STATE.boardFilter.serverFoundCount = found.length;
+        STATE.boardFilter.serverSearching = false;
+        if (found.length && !ISSUES.some(x => x.id === STATE.selectedIssueId)) STATE.selectedIssueId = found[0].id;
+        showToast(found.length ? `Server search: ${found.length} ticket(s) found${added ? ` (${added} older loaded now)` : ''}.` : 'No older ticket found for that search.');
+      } catch (err) {
+        STATE.boardFilter.serverSearching = false;
+        showToast(`Server search failed: ${err instanceof Error ? err.message : 'database error'}`);
+      }
+      renderFollowUpBoard();
+      refocus();
+    });
     document.querySelectorAll('[data-chip]').forEach(b => b.addEventListener('click', () => { STATE.boardFilter.chip = b.dataset.chip; renderFollowUpBoard(); }));
     document.querySelectorAll('[data-issue]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.issue; renderFollowUpBoard(); }));
+    document.querySelectorAll('[data-export-ticket]').forEach(chk => {
+      chk.addEventListener('click', e => e.stopPropagation());
+      chk.addEventListener('change', () => {
+        const id = chk.dataset.exportTicket;
+        const i = STATE.exportSelTickets.indexOf(id);
+        if (chk.checked && i < 0) STATE.exportSelTickets.push(id);
+        if (!chk.checked && i >= 0) STATE.exportSelTickets.splice(i, 1);
+        const cnt = document.getElementById('exportSelTicketCount');
+        if (cnt) cnt.textContent = String(STATE.exportSelTickets.length);
+        const btn = document.getElementById('exportSelectedIssuesBtn');
+        if (btn) btn.disabled = STATE.exportSelTickets.length === 0;
+      });
+    });
     if (sel) bindDetailEvents(sel);
   }
 
@@ -2905,13 +3511,13 @@ import {
     return `
       <div class="detail-pad">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-          <span class="mono" style="font-weight:700">${esc(t.id)}</span>
-          ${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : '<span class="pill purple">Track B Sheet</span>'}
+          <span class="mono" style="font-weight:700">${esc(t.id)}</span> ${copyBtn(t.id, 'Ticket ID')} <button type="button" class="btn xs soft" id="printTicketBtn" title="Print a clean ticket summary">Print</button>
+          ${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : `<span class="pill purple">${isAdminView() ? 'Track B Sheet' : esc(displayOwner(t.owner))}</span>`} ${t.globalId ? copyBtn(t.globalId, 'Tracker ID') : ''} ${trackerPillFor(t) ? `<span class="pill ${trackerPillFor(t).cls}">${esc(trackerPillFor(t).label)}</span>` : ''}
           <span class="pill ${sl.pill}">${esc(sl.label)}</span>
-          <span class="pill mute">${esc(t.prio)}</span>
-          ${t.threatChurn ? `<span class="pill bad">${ic('alert', 'sm')} Churn Threat (E-12)</span>` : ''}
+          <span class="pill mute">${esc(displayPriority(t.prio))}</span>
+          ${t.threatChurn ? `<span class="pill bad">${ic('alert', 'sm')} ${isAdminView() ? 'Churn Threat (E-12)' : 'Churn risk'}</span>` : ''}
         </div>
-        <div class="detail-title">${esc(t.callerName)} · ${esc(t.reasonName)}</div>
+        <div class="detail-title">${esc(t.callerName)} · ${esc(plainText(t.reasonName))}</div>
         <div class="muted" style="font-size:12px">
           <span class="mono">${esc(t.phone)}</span>
           ${allCons.length ? ` · ${allCons.map(x => `<span class="mono">${esc(x)}</span>`).join(', ')}` : ''}
@@ -2919,13 +3525,13 @@ import {
           ${t.kam ? ` · KAM: <b>${esc(t.kam)}</b>` : ''}
           ${t.theme ? ` · Theme: <b>${esc(t.theme)}</b>` : ''}
           ${t.callType ? ` · Call Type: <b>${esc(t.callType)}</b>` : ''}
-          ${t.trackerCallType ? ` · Tracker Call Type: <b>${esc(t.trackerCallType)}</b>` : ''}
+          ${isAdminView() && t.trackerCallType ? ` · Tracker Call Type: <b>${esc(t.trackerCallType)}</b>` : ''}
         </div>
 
         ${t.globalId ? `
           <div style="margin-top:9px;display:flex;align-items:center;gap:7px;flex-wrap:wrap">
             <span class="pill acc">${esc(t.gCat || 'Delivery Delay')} › ${esc(t.gSub || 'Processing Delay')}</span>
-            <button type="button" class="btn xs pri" id="viewSubmittedGlobalBtn">${ic('eye', 'sm')} View Submitted Global Record</button>
+            <button type="button" class="btn xs pri" id="viewSubmittedGlobalBtn">${ic('eye', 'sm')} ${isAdminView() ? 'View Submitted Global Record' : 'View tracker record'}</button>
           </div>
         ` : ''}
 
@@ -2954,7 +3560,7 @@ import {
 
         ${finalRespText ? `
           <div class="final-script-box">
-            <div class="fs-head"><span>${ic('check-circle', 'sm')} Green Callback Script — Global Ops final_response</span><span>Ready for Merchant Call</span></div>
+            <div class="fs-head"><span>${ic('check-circle', 'sm')} ${isAdminView() ? 'Green Callback Script — Global Ops final_response' : 'Resolution from Global Ops'}</span><span>Ready for Merchant Call</span></div>
             <div class="fs-body">"${esc(finalRespText)}"</div>
           </div>
         ` : ''}
@@ -2966,9 +3572,23 @@ import {
               <span class="pill mute">Attempts: ${t.feedbackAttempts || 0}/3</span>
             </div>
             <div style="font-size:12px;color:var(--ink-2);margin:4px 0 8px">${esc(t.resolutionSummary || 'Owner resolved issue.')}</div>
+            ${(() => { const script = feedbackScriptFor(t); return `
+              <details style="margin:8px 0">
+                <summary style="cursor:pointer;font-weight:650;font-size:12.5px">${ic('phone', 'sm')} Feedback call helper — suggested opening &amp; checklist</summary>
+                <div style="margin-top:8px;font-size:12.5px;color:var(--ink-2)">
+                  <div style="padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--surface)">${esc(script)} ${copyBtn(script, 'Feedback call script')}</div>
+                  <ul style="margin:8px 0 4px;padding-left:18px">
+                    <li>Confirm you are speaking to <b>${esc(t.callerName)}</b> (${esc(t.phone)}) ${copyBtn(t.phone, 'Caller phone')}</li>
+                    <li>Read the resolution above, then ask if it has been fully resolved.</li>
+                    <li>Attempt ${Math.min(3, (t.feedbackAttempts || 0) + 1)} of 3 — if not reachable, tap Not Reachable and the next try is set automatically.</li>
+                    <li>Tap <b>Solved</b> only when the caller confirms; <b>Not Solved</b> reopens it for the team.</li>
+                  </ul>
+                  <button type="button" class="btn xs soft" data-copy="${esc(t.resolutionSummary || '')}" data-copy-label="Resolution summary"${t.resolutionSummary ? '' : ' disabled'}>Copy resolution summary</button>
+                </div>
+              </details>`; })()}
             <div style="display:flex;gap:7px;flex-wrap:wrap">
               <button class="btn sm good" id="confirmSolvedBtn">${ic('check', 'sm')} Solved</button>
-              <button class="btn sm bad-btn" id="reopenIssueBtn">${ic('repeat', 'sm')} Not Solved (E-16)</button>
+              <button class="btn sm bad-btn" id="reopenIssueBtn">${ic('repeat', 'sm')} ${isAdminView() ? 'Not Solved (E-16)' : 'Not Solved'}</button>
               <button class="btn sm warn-btn" id="notReachableBtn">${ic('phone-off', 'sm')} Not Reachable (${Math.min(3, (t.feedbackAttempts || 0) + 1)}/3)</button>
             </div>
           </div>
@@ -2977,14 +3597,14 @@ import {
         ${t.opsLayers ? `
           <div class="sub-sec">
             <div class="eyebrow" style="display:flex;justify-content:space-between;align-items:center">
-              <span>Global Ops 3-Layer Read-Through &amp; Metadata</span>
-              ${t.status !== 'Closed' ? `<button class="btn xs soft" id="simOpsUpdateBtn">+ Sim Layer 3 final_response</button>` : ''}
+              <span>${isAdminView() ? 'Global Ops 3-Layer Read-Through &amp; Metadata' : 'Global Ops responses'}</span>
+              ${isAdminView() && t.status !== 'Closed' ? `<button class="btn xs soft" id="simOpsUpdateBtn">+ Sim Layer 3 final_response</button>` : ''}
             </div>
             <div class="ops-meta-bar">
               <span>Validation: <b style="color:${om.validation === 'Invalid' ? 'var(--bad)' : 'var(--good)'}">${esc(om.validation || 'Valid')}</b></span> ·
-              <span>Ops Cat: <b>${esc(om.opsCategory || 'Pending Ops Triage')}</b></span> ·
-              <span>CM: <b>${esc(om.cmAssigned || 'Unassigned')}</b></span> ·
-              <span>Dup Of: <b class="mono">${esc(om.duplicateOf || 'None')}</b></span>
+              <span>${isAdminView() ? 'Ops Cat' : 'Ops category'}: <b>${esc(om.opsCategory || 'Pending Ops Triage')}</b></span> ·
+              <span>CM: <b>${esc(om.cmAssigned || 'Unassigned')}</b>${om.cmAssigned && om.cmAssigned.includes('@') ? ' ' + copyBtn(om.cmAssigned, 'CM email') : ''}</span> ·
+              ${isAdminView() ? `<span>Dup Of: <b class="mono">${esc(om.duplicateOf || 'None')}</b></span>` : ''}
               ${om.trackerIssueStatus ? `<span>Tracker Issue: <b>${esc(om.trackerIssueStatus)}</b></span>` : ''}
               ${om.trackerOpsIssueStatus ? `<span>Tracker Ops Issue: <b>${esc(om.trackerOpsIssueStatus)}</b></span>` : ''}
               ${om.trackerOpsStatus ? `<span>Tracker Ops: <b>${esc(om.trackerOpsStatus)}</b></span>` : ''}
@@ -3001,7 +3621,15 @@ import {
           </div>
         ` : ''}
 
-        ${t.track === 'B' && t.status !== 'Closed' ? `
+        ${t.globalId ? `
+          <div class="sim-box">
+            <div class="eyebrow" style="margin-bottom:7px;color:var(--accent)">${ic('globe', 'sm')} Tracker Detail · ${esc(t.globalId)} (live from Global Tracker)</div>
+            <div id="trackerDetailBody"><span class="muted" style="font-size:12px">History, follow-ups, layer responses and SLA breached/due status from the Issue Escalation Tracker.</span></div>
+            <button class="btn sm" id="loadTrackerDetailBtn" style="margin-top:8px">${ic('refresh', 'sm')} Load Tracker History</button>
+          </div>
+        ` : ''}
+
+        ${isAdminView() && t.track === 'B' && t.status !== 'Closed' ? `
           <div class="sim-box">
             <div class="eyebrow" style="margin-bottom:7px;color:var(--accent)">${ic('flask', 'sm')} Simulate Stakeholder Sheet Edit (${esc(t.owner)} · Revamp Hard Gate)</div>
             <div class="cols2" style="gap:8px;margin-bottom:8px">
@@ -3027,6 +3655,7 @@ import {
               <button class="btn xs" data-rem="30">${ic('clock', 'sm')} +30m (${fmtTimeAMPM(minsAhead(30))})</button>
               <button class="btn xs" data-rem="60">${ic('clock', 'sm')} +1h (${fmtTimeAMPM(minsAhead(60))})</button>
               <button class="btn xs" data-rem="tomorrow">${ic('clock', 'sm')} Tomorrow 10:00 AM</button>
+              <button type="button" class="btn xs soft" data-ticket-snooze="${esc(t.id)}" title="Push the reminder 30 minutes later">Snooze +30m</button>
             </div>
           ` : ''}
         </div>
@@ -3036,8 +3665,8 @@ import {
           <div class="timeline">
             ${t.timeline.slice().reverse().map(ev => `
               <div class="tl-item k-${ev.kind}"><span class="tl-dot"></span><div>
-                <div class="tl-meta"><b>${esc(ev.by)}</b><span>· ${fmtStamp(ev.at)}</span></div>
-                <div class="tl-text">${esc(ev.text)}</div>
+                <div class="tl-meta"><b>${esc(plainText(ev.by))}</b><span>· ${fmtStamp(ev.at)}</span></div>
+                <div class="tl-text">${esc(plainText(ev.text))}</div>
               </div></div>
             `).join('')}
           </div>
@@ -3047,8 +3676,46 @@ import {
   }
 
   function bindDetailEvents(t) {
+    const printBtn = document.getElementById('printTicketBtn');
+    if (printBtn) printBtn.addEventListener('click', () => { document.body.classList.add('print-ticket'); window.print(); });
     const vGlob = document.getElementById('viewSubmittedGlobalBtn');
     if (vGlob) vGlob.addEventListener('click', () => openGlobalPreview('ticket', t));
+
+    const tdBtn = document.getElementById('loadTrackerDetailBtn');
+    if (tdBtn && t.globalId) tdBtn.addEventListener('click', async () => {
+      const body = document.getElementById('trackerDetailBody');
+      tdBtn.disabled = true;
+      tdBtn.textContent = 'Loading…';
+      try {
+        const resp = await callWorkerApi(`/api/tracker/escalations/${encodeURIComponent(t.globalId)}`);
+        const j = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(j.error || `HTTP ${resp.status}`);
+        const d = j.data || {};
+        const fmtD = (v) => { if (!v) return '—'; const dt = new Date(v); return Number.isNaN(dt.getTime()) ? String(v) : fmtStamp(dt); };
+        const layers = [['Layer 1', d.layer1_response, d.layer1_response_time], ['Layer 2', d.layer2_response, d.layer2_response_time], ['Layer 3', d.layer3_response, d.layer3_response_time], ['Final Response', d.final_response, d.completed_at]].filter(([, txt]) => txt);
+        const history = Array.isArray(j.history) ? j.history : [];
+        const followups = Array.isArray(j.followups) ? j.followups : [];
+        body.innerHTML = `
+          <div class="ops-meta-bar">
+            <span>Issue: <b>${esc(d.issue_status || '—')}</b></span> ·
+            <span>Ops Issue: <b>${esc(d.ops_issue_status || '—')}</b></span> ·
+            <span>Ops: <b>${esc(d.ops_status || '—')}</b></span> ·
+            <span>Validation: <b>${esc(d.validation || '—')}</b></span> ·
+            <span>Ops Category: <b>${esc(d.ops_category || '—')}</b></span> ·
+            <span>CM Owner: <b>${esc(d.cm_owner_email || '—')}</b></span> ·
+            <span>SLA due: <b>${esc(fmtD(d.sla_resolution_due_at))}</b>${d.sla_resolution_breached ? ' · <span class="pill bad">SLA breached</span>' : ''}</span>
+          </div>
+          ${layers.length ? `<div class="ops-layers">${layers.map(([label, txt, at]) => `<div class="ops-layer"><div class="ops-layer-h"><b>${esc(label)}</b><span>${esc(fmtD(at))}</span></div><div>${esc(txt)}</div></div>`).join('')}</div>` : ''}
+          ${followups.length ? `<div class="muted" style="font-size:12px;margin-top:8px">Follow-ups: ${followups.map(f => `${esc(f.kind)} L${esc(f.level)} done ${esc(fmtD(f.done_at))}`).join(' · ')}</div>` : ''}
+          ${history.length ? `<div class="sub-sec" style="margin-top:10px"><div class="eyebrow">Tracker History (${history.length})</div><div class="timeline">${history.slice().reverse().map(h => `<div class="tl-item"><span class="tl-dot"></span><div><div class="tl-meta"><b>${esc(isAdminView() ? (h.field || 'update') : prettyField(h.field || 'update'))}</b><span>· ${esc(fmtD(h.at))} · via ${esc(h.source || '—')}</span></div><div class="tl-text">${esc(plainText(h.old_value ?? '—'))} → ${esc(plainText(h.new_value ?? '—'))}</div></div></div>`).join('')}</div></div>` : ''}`;
+        tdBtn.textContent = 'Reload Tracker History';
+      } catch (e) {
+        if (body) body.innerHTML = `<span style="color:var(--bad);font-size:12px">Could not load tracker detail: ${esc(e?.message || e)}</span>`;
+        tdBtn.textContent = 'Retry Tracker History';
+      } finally {
+        tdBtn.disabled = false;
+      }
+    });
 
     const escIr = document.getElementById('supEscalateIRBtn');
     if (escIr) escIr.addEventListener('click', () => {
@@ -3089,6 +3756,7 @@ import {
     if (chaseBtn) chaseBtn.addEventListener('click', () => {
       pushEvent(t, 'chase', CURRENT_AGENT, (noteInp && noteInp.value.trim()) || `Chased ${t.owner} for immediate update.`);
       t.reminderAt = minsAhead(60);
+      persistTicketUpdate(t.id, { followup_reminder_at: t.reminderAt.toISOString() }, { type: 'REMINDER_SET', actor: CURRENT_AGENT, note: `Reminder set for ${fmtStamp(t.reminderAt)}.` }).catch(() => {});
       showToast(`Chased ${t.owner} · Reminder set for ${fmtTimeAMPM(t.reminderAt)}`);
       renderFollowUpBoard();
     });
@@ -3098,9 +3766,11 @@ import {
       const target = b.dataset.rem === 'tomorrow' ? new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 10, 0, 0) : minsAhead(Number(b.dataset.rem));
       t.reminderAt = target;
       pushEvent(t, 'reminder', CURRENT_AGENT, `Reminder scheduled for ${fmtStamp(target)}.`);
+      persistTicketUpdate(t.id, { followup_reminder_at: target.toISOString() }, { type: 'REMINDER_SET', actor: CURRENT_AGENT, note: `Reminder set for ${fmtStamp(target)}.` }).catch(e => showToast(`Reminder saved on this device only — server save failed: ${e instanceof Error ? e.message : 'database error'}`));
       showToast(`Reminder set for ${fmtStamp(target)}`);
       renderFollowUpBoard();
     }));
+    document.querySelectorAll('[data-ticket-snooze]').forEach(b => b.addEventListener('click', () => snoozeTicketReminder(b.dataset.ticketSnooze)));
 
     const cBtn = document.getElementById('confirmSolvedBtn');
     if (cBtn) cBtn.addEventListener('click', () => {
@@ -3185,6 +3855,7 @@ import {
      SHARED VIEW: CALL LOGS (TICKETED + LOG-ONLY NON-TICKETED)
      ======================================================================== */
   function renderCallLogs() {
+    STATE.exportSelLogs = (STATE.exportSelLogs || []).filter(id => CALL_LOGS.some(l => l.id === id));
     const notTickN = CALL_LOGS.filter(l => !l.ticketId).length;
     const tickN = CALL_LOGS.filter(l => !!l.ticketId).length;
     const cbN = CALL_LOGS.filter(l => l.outcome === 'callback' || l.callbackAt).length;
@@ -3204,18 +3875,19 @@ import {
     document.getElementById('app').innerHTML = `
       <div class="view-head">
         <div>
-          <h1>${canActAsSupervisor(STATE.role) ? 'Full Call Log & QA Audit (Ticketed & Log-Only)' : 'Call Logs (Incl. Log-Only)'}</h1>
-          <p>Every Incoming &amp; Outgoing IP phone call — including <b>Log-Only (Not Ticketed)</b> FCR inquiries, E-08 Redirects to Merchant, dropped calls, and callbacks.</p>
+          <h1>${canActAsSupervisor(STATE.role) ? (isAdminView() ? 'Full Call Log & QA Audit (Ticketed & Log-Only)' : 'Full Call Log & QA Audit') : (isAdminView() ? 'Call Logs (Incl. Log-Only)' : 'Call Logs')}</h1>
+          <p>${isAdminView() ? 'Every Incoming &amp; Outgoing IP phone call — including <b>Log-Only (Not Ticketed)</b> FCR inquiries, E-08 Redirects to Merchant, dropped calls, and callbacks.' : 'All incoming and outgoing calls — including calls without a ticket, redirects to merchant, dropped calls and callbacks.'}</p>
         </div>
         <div style="display:flex;gap:8px;align-items:center">
-          ${canExport ? `<button class="btn sm" id="exportLogsBtn">${ic('download', 'sm')} Export Call Logs (UTF-8 BOM)</button>` : `<span class="pill mute" title="PRD §8.5 PII Guardrail">${ic('lock', 'sm')} Export Blocked (Agent)</span>`}
+          ${canExport ? `<button class="btn sm" id="exportLogsBtn">${ic('download', 'sm')} ${isAdminView() ? 'Export Call Logs (UTF-8 BOM)' : 'Export CSV'}</button>` : ''}
+          ${canExport ? `<button type="button" class="btn sm" id="exportSelectedLogsBtn" ${STATE.exportSelLogs.length ? '' : 'disabled'}>Export selected (<span id="exportSelLogCount">${STATE.exportSelLogs.length}</span>)</button>` : ''}
           ${canActAsAgent(STATE.role) ? `<button class="btn pri" id="newCallFromLog">${ic('phone', 'sm')} Log Call</button>` : ''}
         </div>
       </div>
 
       <div class="toolbar">
         <button class="fchip ${STATE.logFilter === 'all' ? 'on' : ''}" data-lf="all">All Calls (${CALL_LOGS.length})</button>
-        <button class="fchip ${STATE.logFilter === 'not_ticketed' ? 'live-on' : ''}" data-lf="not_ticketed">${ic('file', 'sm')} Log Only — Not Ticketed (${notTickN})</button>
+        <button class="fchip ${STATE.logFilter === 'not_ticketed' ? 'live-on' : ''}" data-lf="not_ticketed">${ic('file', 'sm')} ${isAdminView() ? `Log Only — Not Ticketed (${notTickN})` : `Calls without a ticket (${notTickN})`}</button>
         <button class="fchip ${STATE.logFilter === 'ticketed' ? 'on' : ''}" data-lf="ticketed">${ic('tag', 'sm')} Ticketed (${tickN})</button>
         <button class="fchip ${STATE.logFilter === 'callbacks' ? 'on' : ''}" data-lf="callbacks">${ic('calendar', 'sm')} Callbacks (${cbN})</button>
         <button class="fchip ${STATE.logFilter === 'dropped' ? 'on' : ''}" data-lf="dropped">${ic('phone-off', 'sm')} Dropped / No Answer (${dropN})</button>
@@ -3225,19 +3897,20 @@ import {
       <section class="panel">
         <div class="tbl-wrap">
           <table class="clean">
-            <thead><tr><th>Log ID &amp; Time</th><th>Direction &amp; Outcome</th><th>Caller / Merchant</th><th>Reason / Notes</th><th>Ticket</th><th>Agent</th><th class="r">Action</th></tr></thead>
+            <thead><tr><th style="width:34px">Export</th><th>Log ID &amp; Time</th><th>Direction &amp; Outcome</th><th>Caller / Merchant</th><th>Reason / Notes</th><th>Ticket</th><th>Agent</th><th class="r">Action</th></tr></thead>
             <tbody>
               ${rows.map(l => {
                 const om = outcomeMeta(l.outcome);
                 return `
                   <tr>
+                    <td style="width:34px"><input type="checkbox" data-export-log="${esc(l.id)}" ${STATE.exportSelLogs.includes(l.id) ? 'checked' : ''} style="width:auto;min-height:0" aria-label="Select call log for export"></td>
                     <td><b class="mono">${esc(l.id)}</b><div class="muted" style="font-size:11.5px">${fmtStamp(l.startedAt)} · ${mmss(l.durationSec)}</div></td>
                     <td><span class="pill ${l.direction === 'Outgoing' ? 'purple' : 'mute'}">${l.direction === 'Outgoing' ? ic('phone-out', 'sm') + ' Outgoing' : ic('phone-in', 'sm') + ' Incoming'}</span><div style="margin-top:4px"><span class="pill ${om.pill}">${esc(om.label)}</span></div></td>
                     <td><b>${esc(l.callerName)}</b><div class="mono muted" style="font-size:11.5px">${esc(l.phone)}</div><span class="muted" style="font-size:11px">${esc(l.callerType)} · ${esc(l.sentiment)}</span></td>
-                    <td style="max-width:340px"><div style="font-weight:600;font-size:12.5px">${esc(l.reasonName)}</div><div class="sub" style="font-size:12px">${esc(l.note)}</div>${l.callbackAt ? `<div style="margin-top:4px;font-size:11.5px;color:var(--warn);font-weight:600">${ic('calendar', 'sm')} Callback: ${fmtStamp(l.callbackAt)} (${esc(l.callbackStatus)})</div>` : ''}</td>
-                    <td>${l.ticketId ? `<button class="btn xs soft mono" data-open-tick="${l.ticketId}">${ic('tag', 'sm')} ${esc(l.ticketId)}</button>` : `<span class="pill mute">Log Only · No Ticket</span>`}</td>
+                    <td style="max-width:340px"><div style="font-weight:600;font-size:12.5px">${esc(plainText(l.reasonName))}</div><div class="sub" style="font-size:12px">${esc(plainText(l.note))}</div>${l.callbackAt ? `<div style="margin-top:4px;font-size:11.5px;color:var(--warn);font-weight:600">${ic('calendar', 'sm')} Callback: ${fmtStamp(l.callbackAt)} (${esc(l.callbackStatus)})</div>` : ''}</td>
+                    <td>${l.ticketId ? `<button class="btn xs soft mono" data-open-tick="${l.ticketId}">${ic('tag', 'sm')} ${esc(l.ticketId)}</button> ${copyBtn(l.ticketId, 'Ticket ID')}` : `<span class="pill mute">${isAdminView() ? 'Log Only · No Ticket' : 'No ticket'}</span>`}</td>
                     <td>${esc(l.agent)}</td>
-                    <td class="r">${l.callbackStatus && l.callbackStatus !== 'Completed' ? `<button class="btn xs pri" data-cb-dial="${l.id}">${ic('phone-out', 'sm')} Call Back</button>` : `<span class="muted" style="font-size:11.5px">Recorded</span>`}</td>
+                    <td class="r">${l.callbackStatus && l.callbackStatus !== 'Completed' ? `<button class="btn xs pri" data-cb-dial="${l.id}">${ic('phone-out', 'sm')} Call Back</button> <button class="btn xs" data-cb-snooze="${l.id}" title="Move this callback 30 minutes later">Snooze +30m</button>` : `<span class="muted" style="font-size:11.5px">Recorded</span>`}</td>
                   </tr>
                 `;
               }).join('')}
@@ -3249,17 +3922,35 @@ import {
 
     const nc = document.getElementById('newCallFromLog');
     if (nc) nc.addEventListener('click', () => { STATE.tab = 'desk'; render(); });
+    const logExportRow = l => [l.id, fmtStamp(l.startedAt), mmss(l.durationSec), l.direction, outcomeMeta(l.outcome).label, l.callerName, l.phone, l.callerType, isAdminView() ? l.reasonName : plainText(l.reasonName), l.ticketId || (isAdminView() ? 'LOG-ONLY' : 'No ticket'), l.sentiment, l.agent, isAdminView() ? l.note : plainText(l.note)];
+    const logExportHeaders = ['Log ID', 'Started At', 'Duration', 'Direction', 'Outcome', 'Caller', 'Phone', 'Caller Type', 'Reason', 'Ticket ID', 'Sentiment', 'Agent', 'Note'];
     const expLogs = document.getElementById('exportLogsBtn');
     if (expLogs) expLogs.addEventListener('click', () => {
-      exportCSVWithBOM(
-        'carrybee_inboundiq_call_logs.csv',
-        ['Log ID', 'Started At', 'Duration', 'Direction', 'Outcome', 'Caller', 'Phone', 'Caller Type', 'Reason', 'Ticket ID', 'Sentiment', 'Agent', 'Note'],
-        rows.map(l => [l.id, fmtStamp(l.startedAt), mmss(l.durationSec), l.direction, outcomeMeta(l.outcome).label, l.callerName, l.phone, l.callerType, l.reasonName, l.ticketId || 'LOG-ONLY', l.sentiment, l.agent, l.note]),
-        'Call Interaction Ledger'
-      );
+      exportCSVWithBOM('carrybee_inboundiq_call_logs.csv', logExportHeaders, rows.map(logExportRow), 'Call Interaction Ledger');
+    });
+    const expSelLogs = document.getElementById('exportSelectedLogsBtn');
+    if (expSelLogs) expSelLogs.addEventListener('click', () => {
+      const sel = CALL_LOGS.filter(l => STATE.exportSelLogs.includes(l.id));
+      if (!sel.length) { showToast('Select at least one call log with its checkbox, then export.'); return; }
+      exportCSVWithBOM('carrybee_inboundiq_call_logs_selected.csv', logExportHeaders, sel.map(logExportRow), 'Selected Call Logs Export');
+      showToast(`Exported ${sel.length} selected call log(s).`);
+    });
+    document.querySelectorAll('[data-export-log]').forEach(chk => {
+      chk.addEventListener('click', e => e.stopPropagation());
+      chk.addEventListener('change', () => {
+        const id = chk.dataset.exportLog;
+        const i = STATE.exportSelLogs.indexOf(id);
+        if (chk.checked && i < 0) STATE.exportSelLogs.push(id);
+        if (!chk.checked && i >= 0) STATE.exportSelLogs.splice(i, 1);
+        const cnt = document.getElementById('exportSelLogCount');
+        if (cnt) cnt.textContent = String(STATE.exportSelLogs.length);
+        const btn = document.getElementById('exportSelectedLogsBtn');
+        if (btn) btn.disabled = STATE.exportSelLogs.length === 0;
+      });
     });
     document.querySelectorAll('[data-lf]').forEach(b => b.addEventListener('click', () => { STATE.logFilter = b.dataset.lf; renderCallLogs(); }));
     document.querySelectorAll('[data-cb-dial]').forEach(b => b.addEventListener('click', () => startOutgoingCallback(b.dataset.cbDial)));
+    document.querySelectorAll('[data-cb-snooze]').forEach(b => b.addEventListener('click', () => snoozeCallback(b.dataset.cbSnooze)));
     document.querySelectorAll('[data-open-tick]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.openTick; STATE.tab = 'followups'; render(); }));
   }
 
@@ -3292,14 +3983,14 @@ import {
     document.getElementById('app').innerHTML = `
       <div class="view-head">
         <div>
-          <h1>${isSup ? 'Log-Only Live Desk Activity' : 'Activity Stream & Upcoming Reminders'}</h1>
-          <p>${isSup ? 'Real-time floor monitor of non-ticketed (Log-Only) FCR calls, dropped/no-answer attempts, and live desk interactions.' : 'Chronological pulse of every call, non-ticketed log, escalation, sheet sync, chase, and callback reminder.'}</p>
+          <h1>${isSup ? (isAdminView() ? 'Log-Only Live Desk Activity' : 'Live Desk Activity') : 'Activity Stream & Upcoming Reminders'}</h1>
+          <p>${isSup ? (isAdminView() ? 'Real-time floor monitor of non-ticketed (Log-Only) FCR calls, dropped/no-answer attempts, and live desk interactions.' : 'Live monitor of calls without a ticket, dropped or unanswered calls, and desk activity.') : (isAdminView() ? 'Chronological pulse of every call, non-ticketed log, escalation, sheet sync, chase, and callback reminder.' : 'Recent activity in time order — calls, escalations, team updates, chases and callback reminders.')}</p>
         </div>
         <div class="seg-ctl" id="sfCtl">
-          <button data-sf="log_only" class="${STATE.streamFilter === 'log_only' ? 'on' : ''}">Log-Only (${logOnlyEvents.length})</button>
+          <button data-sf="log_only" class="${STATE.streamFilter === 'log_only' ? 'on' : ''}">${isAdminView() ? `Log-Only (${logOnlyEvents.length})` : `Calls without a ticket (${logOnlyEvents.length})`}</button>
           <button data-sf="all" class="${STATE.streamFilter === 'all' ? 'on' : ''}">All Activity</button>
           <button data-sf="chase" class="${STATE.streamFilter === 'chase' ? 'on' : ''}">Chases &amp; Callbacks</button>
-          <button data-sf="ops" class="${STATE.streamFilter === 'ops' ? 'on' : ''}">Ops &amp; Sheet Syncs</button>
+          <button data-sf="ops" class="${STATE.streamFilter === 'ops' ? 'on' : ''}">${isAdminView() ? 'Ops &amp; Sheet Syncs' : 'Team updates'}</button>
           <button data-sf="done" class="${STATE.streamFilter === 'done' ? 'on' : ''}">Resolutions</button>
         </div>
       </div>
@@ -3316,6 +4007,7 @@ import {
                 <div style="display:flex;justify-content:space-between;gap:6px"><b style="font-size:12.5px">${ic('calendar', 'sm')} ${esc(cb.callerName)}</b><span class="pill warn">${fmtTimeAMPM(cb.callbackAt)}</span></div>
                 <div class="muted" style="font-size:11.5px;margin:2px 0 6px">${esc(cb.note.slice(0, 65))}</div>
                 <button class="btn xs pri" data-cb-dial="${cb.id}">${ic('phone-out', 'sm')} Claim &amp; Call</button>
+                <button class="btn xs" data-cb-snooze="${cb.id}" title="Move this callback 30 minutes later">Snooze +30m</button>
               </div>
             `).join('')}
             ${ticketRems.map(t => `
@@ -3323,6 +4015,7 @@ import {
                 <div style="display:flex;justify-content:space-between;gap:6px"><b style="font-size:12.5px">${ic('clock', 'sm')} ${esc(t.callerName)}</b><span class="pill mute">${t.reminderAt ? fmtTimeAMPM(t.reminderAt) : 'Now'}</span></div>
                 <div class="muted" style="font-size:11.5px;margin:2px 0 6px">${esc(t.id)} · ${esc(t.reminderNote || 'Confirm resolution')}</div>
                 <button class="btn xs soft" data-open-tick="${t.id}">Open Timeline →</button>
+                <button type="button" class="btn xs" data-ticket-snooze="${esc(t.id)}" title="Push this reminder 30 minutes later">Snooze +30m</button>
               </div>
             `).join('')}
           </div>
@@ -3330,7 +4023,7 @@ import {
 
         <section class="panel">
           <div style="padding:13px 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between">
-            <span class="eyebrow">${STATE.streamFilter === 'log_only' ? 'Log-Only Desk Stream' : 'Chronological Feed'} (${baseFeed.length} events)</span>
+            <span class="eyebrow">${STATE.streamFilter === 'log_only' ? (isAdminView() ? 'Log-Only Desk Stream' : 'Calls without a ticket') : 'Chronological Feed'} (${baseFeed.length} events)</span>
             <span class="muted" style="font-size:12px">Latest at top · 12-hour AM/PM</span>
           </div>
           ${baseFeed.map(ev => `
@@ -3338,12 +4031,12 @@ import {
               <div class="feed-icon">${iconFor(ev.kind)}</div>
               <div style="flex:1;min-width:0">
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                  <b>${esc(ev.by)}</b><span class="muted" style="font-size:12px">on</span>
+                  <b>${esc(plainText(ev.by))}</b><span class="muted" style="font-size:12px">on</span>
                   <span class="mono" style="font-weight:650;color:var(--accent)">${esc(ev.issueId)}</span>
                   <span class="muted" style="font-size:12px">· ${esc(ev.caller)}</span>
                   <span class="muted" style="margin-left:auto;font-size:11.5px">${fmtStamp(ev.at)}</span>
                 </div>
-                <div style="font-size:13px;color:var(--ink-2);margin-top:3px">${esc(ev.text)}</div>
+                <div style="font-size:13px;color:var(--ink-2);margin-top:3px">${esc(plainText(ev.text))}</div>
               </div>
               ${ISSUES.some(x => x.id === ev.issueId) ? `<button class="btn xs" data-open-tick="${ev.issueId}">Inspect</button>` : ''}
             </div>
@@ -3354,7 +4047,9 @@ import {
 
     document.querySelectorAll('#sfCtl button').forEach(b => b.addEventListener('click', () => { STATE.streamFilter = b.dataset.sf; renderActivityStream(); }));
     document.querySelectorAll('[data-cb-dial]').forEach(b => b.addEventListener('click', () => startOutgoingCallback(b.dataset.cbDial)));
+    document.querySelectorAll('[data-cb-snooze]').forEach(b => b.addEventListener('click', () => snoozeCallback(b.dataset.cbSnooze)));
     document.querySelectorAll('[data-open-tick]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.openTick; STATE.tab = 'followups'; render(); }));
+    document.querySelectorAll('[data-ticket-snooze]').forEach(b => b.addEventListener('click', () => snoozeTicketReminder(b.dataset.ticketSnooze)));
   }
 
   /* ========================================================================
@@ -3385,7 +4080,7 @@ import {
       <div class="view-head">
         <div>
           <h1>Supervisor Floor Command &amp; QA Monitor</h1>
-          <p>Live floor rescue queue, 1-click Escalation to Issue Resolution, overdue callbacks, E-16 auto-reopens, and Taxonomy QA health as of <b>${fmtTimeAMPM(nowDyn())}</b>.</p>
+          <p>${isAdminView() ? `Live floor rescue queue, 1-click Escalation to Issue Resolution, overdue callbacks, E-16 auto-reopens, and Taxonomy QA health as of <b>${fmtTimeAMPM(nowDyn())}</b>.` : `Live rescue queue, one-click escalation to Issue Resolution, overdue callbacks, reopened tickets and call-quality checks as of <b>${fmtTimeAMPM(nowDyn())}</b>.`}</p>
         </div>
       </div>
 
@@ -3393,7 +4088,7 @@ import {
         <div class="pulse-item"><b>${AGENTS.length}</b><span>Agents on shift</span></div>
         <div class="pulse-item"><b style="color:var(--live)">${overdueCbs.length}</b><span>Overdue callbacks now</span></div>
         <div class="pulse-item"><b style="color:var(--warn)">${droppedCalls.length}</b><span>Dropped after answer</span></div>
-        <div class="pulse-item"><b style="color:var(--bad)">${reopened.length}</b><span>Active E-16 reopens</span></div>
+        <div class="pulse-item"><b style="color:var(--bad)">${reopened.length}</b><span>${isAdminView() ? 'Active E-16 reopens' : 'Reopened tickets'}</span></div>
         <div class="pulse-item"><b style="color:var(--accent)">${awaitingFeedback.length}</b><span>Pending feedback calls</span></div>
       </div>
 
@@ -3406,10 +4101,10 @@ import {
               <thead><tr><th>Ref</th><th>Merchant / Caller</th><th>Risk Trigger</th><th>Owner</th><th class="r">Action</th></tr></thead>
               <tbody>
                 ${reopened.map(t => `
-                  <tr><td class="mono"><b>${esc(t.id)}</b></td><td><b>${esc(t.callerName)}</b><div class="muted" style="font-size:11.5px">${esc(t.reasonName)}</div></td><td><span class="pill bad">E-16 Reopen · Churn</span></td><td>${esc(t.owner)}</td><td class="r"><button class="btn xs pri" data-sup-open="${t.id}">Inspect</button></td></tr>
+                  <tr><td class="mono"><b>${esc(t.id)}</b></td><td><b>${esc(t.callerName)}</b><div class="muted" style="font-size:11.5px">${esc(plainText(t.reasonName))}</div></td><td><span class="pill bad">${isAdminView() ? 'E-16 Reopen · Churn' : 'Reopened · Churn risk'}</span></td><td>${esc(t.owner)}</td><td class="r"><button class="btn xs pri" data-sup-open="${t.id}">Inspect</button></td></tr>
                 `).join('')}
                 ${breached.map(t => `
-                  <tr><td class="mono"><b>${esc(t.id)}</b></td><td><b>${esc(t.callerName)}</b><div class="muted" style="font-size:11.5px">${esc(t.reasonName)}</div></td><td><span class="pill bad">${esc(slaStatus(t).label)}</span></td><td>${esc(t.owner)}</td><td class="r"><button class="btn xs bad-btn" data-sup-esc="${t.id}">${ic('shield', 'sm')} Escalate to IR</button> <button class="btn xs" data-sup-open="${t.id}">Inspect</button></td></tr>
+                  <tr><td class="mono"><b>${esc(t.id)}</b></td><td><b>${esc(t.callerName)}</b><div class="muted" style="font-size:11.5px">${esc(plainText(t.reasonName))}</div></td><td><span class="pill bad">${esc(slaStatus(t).label)}</span></td><td>${esc(t.owner)}</td><td class="r"><button class="btn xs bad-btn" data-sup-esc="${t.id}">${ic('shield', 'sm')} Escalate to IR</button> <button class="btn xs" data-sup-open="${t.id}">Inspect</button></td></tr>
                 `).join('')}
                 ${overdueCbs.map(cb => `
                   <tr><td class="mono"><b>${esc(cb.id)}</b></td><td><b>${esc(cb.callerName)}</b><div class="muted" style="font-size:11.5px">${esc(cb.note.slice(0, 50))}…</div></td><td><span class="pill live">Overdue CB (${fmtTimeAMPM(cb.callbackAt)})</span></td><td>${esc(cb.agent)}</td><td class="r"><button class="btn xs warn-btn" data-sup-nudge="${cb.agent}">${ic('zap', 'sm')} Nudge</button></td></tr>
@@ -3458,7 +4153,7 @@ import {
               <small>Guard Active</small>
             </div>
             <div class="qa-box">
-              <small>Override (E-14)</small>
+              <small>${isAdminView() ? 'Override (E-14)' : 'Manual changes'}</small>
               <b>${qa.overridePct}%</b>
               <small>QA Audited</small>
             </div>
@@ -3595,15 +4290,15 @@ import {
     return `
       <div class="kpi-card">
         <div class="k-top">
-          <div class="kl">${esc(k.label)}</div>
+          <div class="kl">${esc(plainText(k.label))}</div>
           <span class="ctrl-tag c${k.ctrl}">${CTRL_LABELS[k.ctrl]}</span>
         </div>
         <div class="kv" ${k.color ? `style="color:${k.color}"` : ''}>${esc(k.val)}</div>
-        <div class="kd"><span class="dl ${dirCls}">${esc(k.delta)}</span>${k.sub ? `<span class="muted">${esc(k.sub)}</span>` : ''}</div>
+        <div class="kd"><span class="dl ${dirCls}">${esc(k.delta)}</span>${k.sub ? `<span class="muted">${esc(plainText(k.sub))}</span>` : ''}</div>
         ${k.spark ? sparkSVG(k.spark, k.sparkColor || 'var(--accent)') : ''}
         <details class="kpi-def" ${STATE.mgmtDefsOpen ? 'open' : ''}>
           <summary>${ic('compass', 'sm')} Definition</summary>
-          <div class="def-body"><b>Formula:</b> ${esc(k.formula)}<br><b>Source:</b> <span class="mono">${esc(k.source)}</span></div>
+          <div class="def-body"><b>Formula:</b> ${esc(plainText(k.formula))}${isAdminView() ? `<br><b>Source:</b> <span class="mono">${esc(k.source)}</span>` : ''}</div>
         </details>
       </div>
     `;
@@ -3650,6 +4345,7 @@ import {
     const confirmCount = ISSUES.filter(t => t.awaitingConfirm || t.status === 'Resolved').length;
     const reopenCount = ISSUES.filter(t => t.reopened).length;
     const qa = computeQAHealth();
+    const bi = computeRealBI();
 
     // Negativity attribution by owner team from Top 10 Calling Reasons
     const negByOwner = {};
@@ -3669,11 +4365,11 @@ import {
       : (isWow ? [498, 540, 582, 574, 590, 546, 384] : [3180, 3390, 3560, 3710, 3840, 3910]);
 
     const gaps = [
-      { code: 'W-1/W-2', sev: 'crit', title: 'OSD Sheet Row 2211 Cap', stat: `${OVERFLOW_LOG.length} bypassed`, note: 'Direct Supabase MX read-through active — zero lost rows.' },
+      { code: 'W-1/W-2', sev: 'crit', title: 'Team Sheet Capacity', stat: `${OVERFLOW_LOG.length} bypassed`, note: 'Backup protection active — no lost updates.' },
       { code: 'G-02', sev: 'high', title: 'Pending Feedback Calls', stat: `${confirmCount} waiting`, note: 'Resolved tickets awaiting caller confirmation (1/3–3/3).' },
       { code: 'E-16', sev: 'crit', title: '7-Day Reopened Tickets', stat: `${reopenCount} active`, note: 'Auto-escalated to Supervisor & Issue Resolution.' },
-      { code: 'G-08', sev: 'high', title: 'KAM Master Coverage', stat: `${KAM_DIRECTORY.length} KAM / ${BUSINESS_FALLBACK.length} Fallback`, note: 'Strict 5-Col KAM Master lookup with Complaint Mgmt fallback.' },
-      { code: 'G-09', sev: 'ok', title: 'Revamp Hard Closure Gate', stat: '100% enforced', note: 'No Track B ticket closes without Revamp Col X pair + 20c summary.' }
+      { code: 'G-08', sev: 'high', title: 'KAM Master Coverage', stat: `${KAM_DIRECTORY.length} KAM / ${BUSINESS_FALLBACK.length} Fallback`, note: 'Merchant KAM lookup with Complaint Management fallback.' },
+      { code: 'G-09', sev: 'ok', title: 'Closure Checks', stat: '100% enforced', note: 'Tickets need a category and a resolution note of 20+ characters to close.' }
     ];
 
     const execKpis = [
@@ -3703,6 +4399,49 @@ import {
           </div>
         </div>
       </div>
+
+      <section class="panel panel-pad" style="margin-bottom:14px">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+          <b>${ic('chart', 'sm')} ${isAdminView() ? 'Real Numbers — Loaded Records' : 'Live numbers from loaded records'}</b>
+          <span class="muted" style="font-size:11.5px">${isAdminView() ? `Computed in this browser from the latest ${ISSUES.length} tickets and ${CALL_LOGS.length} call logs currently loaded (200-record windows plus live updates).` : `Counts from the records loaded on this device (${ISSUES.length} tickets · ${CALL_LOGS.length} calls).`}</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+          <span class="pill acc">Tickets loaded: ${bi.totalTickets}</span>
+          <span class="pill acc">Open: ${bi.openTickets}</span>
+          <span class="pill mute">Closed: ${bi.closedTickets}</span>
+          <span class="pill warn">Feedback calls waiting: ${bi.awaitingConfirm}</span>
+          <span class="pill ${bi.reopened ? 'bad' : 'mute'}">Reopened: ${bi.reopened}</span>
+          <span class="pill ${bi.overdue ? 'bad' : 'mute'}">Overdue now: ${bi.overdue}</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+          <span class="pill acc">Calls loaded: ${bi.totalCalls}</span>
+          <span class="pill acc">Connected: ${bi.connectedCalls} (${bi.connRate}%)</span>
+          <span class="pill mute">With a ticket: ${bi.ticketedCalls}</span>
+          <span class="pill mute">Without a ticket: ${bi.logOnlyCalls}</span>
+          <span class="pill warn">Callbacks waiting: ${bi.pendingCallbacks}</span>
+        </div>
+        <div class="cols2" style="gap:16px">
+          <div>
+            <div class="eyebrow" style="margin-bottom:6px">${isAdminView() ? 'Open Tickets by Owner Queue (loaded)' : 'Open tickets by team'}</div>
+            ${bi.teamList.length ? bi.teamList.slice(0, 6).map(([own, cnt]) => `
+              <div class="hbar-row" style="grid-template-columns:150px minmax(0,1fr) 44px">
+                <span>${esc(displayOwner(own))}</span>
+                <div class="hbar-track"><i style="width:${bi.teamList[0][1] ? (cnt / bi.teamList[0][1] * 100).toFixed(1) : 0}%;background:var(--accent)"></i></div>
+                <b class="num" style="text-align:right">${cnt}</b>
+              </div>`).join('') : '<p class="muted" style="font-size:12px">No open tickets in the loaded records.</p>'}
+          </div>
+          <div>
+            <div class="eyebrow" style="margin-bottom:6px">${isAdminView() ? 'Loaded Tickets by Priority' : 'Tickets by priority'}</div>
+            ${['P1', 'P2', 'P3', 'P4'].map(p => `
+              <div class="hbar-row" style="grid-template-columns:150px minmax(0,1fr) 44px">
+                <span>${esc(displayPriority(p))}</span>
+                <div class="hbar-track"><i style="width:${bi.totalTickets ? (bi.byPrio[p] / bi.totalTickets * 100).toFixed(1) : 0}%;background:var(--${p === 'P1' ? 'bad' : p === 'P2' ? 'warn' : 'ink-3'})"></i></div>
+                <b class="num" style="text-align:right">${bi.byPrio[p]}</b>
+              </div>`).join('')}
+            <div class="muted" style="font-size:11.5px;margin-top:6px">${isAdminView() ? 'Priority counts use priority_scale on loaded crm_tickets rows.' : 'Based on the tickets loaded on this device.'}</div>
+          </div>
+        </div>
+      </section>
 
       ${renderCtrlLegend()}
 
@@ -3792,7 +4531,7 @@ import {
         <!-- Stakeholder Backlog & Resolve Rate (Other Teams' Dependency) -->
         <section class="dc s7">
           <h2>Stakeholder Backlog &amp; Resolve Rate (This Week) <span class="ctrl-tag cS">Stakeholder-dependent</span></h2>
-          <div class="subt">118 open issues across Track A &amp; Track B (31 past SLA · 13 older than 7 days)</div>
+          <div class="subt">${isAdminView() ? '118 open issues across Track A &amp; Track B (31 past SLA · 13 older than 7 days)' : '118 open issues across the tracker and team sheets (31 past SLA · 13 older than 7 days)'}</div>
           <div class="tbl-wrap">
             <table class="clean">
               <thead><tr><th>Owner Team</th><th class="r">Raised</th><th class="r">Resolved</th><th class="r">Resolve %</th><th class="r">Open</th><th class="r">Past SLA</th><th class="r">&gt;7d</th><th class="r">Median</th><th class="r">% Neg Calls</th></tr></thead>
@@ -3856,8 +4595,8 @@ import {
 
         <!-- Revamp Accountable End Pareto (Col Y) + QA Health -->
         <section class="dc s6">
-          <h2>Accountable End Pareto (Col Y · Revamp)</h2>
-          <div class="subt">Auto-derived Accountable Ends from the Revamp tracker + QA Taxonomy Guardrails</div>
+          <h2>${isAdminView() ? 'Accountable End Pareto (Col Y · Revamp)' : 'Accountable Team Chart'}</h2>
+          <div class="subt">${isAdminView() ? 'Auto-derived Accountable Ends from the Revamp tracker + QA Taxonomy Guardrails' : 'Accountable teams from closed tickets, plus call-quality checks'}</div>
           ${[
             ['OPS- LMH / Hubs', 64, 'var(--t-global)'],
             ['Accounts', 14, 'var(--t-kam)'],
@@ -3880,19 +4619,19 @@ import {
             </div>
             <div class="qa-box"><small>Keyword Mismatch</small><b>${qa.mismatchPct}%</b><small>QA Audit</small></div>
             <div class="qa-box"><small>Weak Context &lt;30c</small><b>${qa.weakPct}%</b><small>Enforced</small></div>
-            <div class="qa-box"><small>Override (E-14)</small><b>${qa.overridePct}%</b><small>Logged</small></div>
+            <div class="qa-box"><small>${isAdminView() ? 'Override (E-14)' : 'Manual changes'}</small><b>${qa.overridePct}%</b><small>Logged</small></div>
           </div>
         </section>
 
         <!-- 5 Operational Gap Monitors -->
         <section class="dc s6">
           <h2>Operational Gap &amp; Resilience Safeguards</h2>
-          <div class="subt">Live PRD v3.2 resilience &amp; governance monitors (W-1..W-5)</div>
+          <div class="subt">${isAdminView() ? 'Live PRD v3.2 resilience &amp; governance monitors (W-1..W-5)' : 'Live operations safeguards'}</div>
           <div class="gap-grid">
             ${gaps.map(g => `
               <div class="gap-card ${g.sev}">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px">
-                  <span class="mono" style="font-weight:700">${g.code}</span>
+                  ${isAdminView() ? `<span class="mono" style="font-weight:700">${g.code}</span>` : ''}
                   <span class="pill ${g.sev === 'crit' ? 'bad' : g.sev === 'high' ? 'warn' : 'good'}">${g.stat}</span>
                 </div>
                 <div style="font-weight:650;font-size:12.5px">${g.title}</div>
@@ -4040,7 +4779,7 @@ import {
                 <span class="tl-dot"></span>
                 <div>
                   <div class="tl-meta"><b>${esc(ev[0])}</b></div>
-                  <div class="tl-text">${esc(ev[1])}</div>
+                  <div class="tl-text">${esc(plainText(ev[1]))}</div>
                 </div>
               </div>
             `).join('')}
@@ -4102,7 +4841,7 @@ import {
             </div>
           `).join('')}
           <div class="eyebrow" style="margin-top:12px">Negative Sentiment Share — Last 4 Weeks</div>
-          ${renderVCols([19, 21, 22, 25], ['W-3', 'W-2', 'W-1', 'This Wk'], 'pct')}
+          ${renderVCols([19, 21, 22, 25], isAdminView() ? ['W-3', 'W-2', 'W-1', 'This Wk'] : ['3 wks ago', '2 wks ago', '1 wk ago', 'This wk'], 'pct')}
         </section>
 
         <section class="dc s12">
@@ -4319,7 +5058,7 @@ import {
 
         <!-- Owner Queue Accountability Scorecard (Track A & Track B) -->
         <section class="dc s12">
-          <h2>Owner Queue Accountability Scorecard (Live Track A &amp; Track B)</h2>
+          <h2>${isAdminView() ? 'Owner Queue Accountability Scorecard (Live Track A &amp; Track B)' : 'Team Queue Accountability Scorecard (Live tracker &amp; team sheets)'}</h2>
           <div class="subt">Live open pipeline, action queue, SLA compliance &amp; avg solve time per stakeholder team</div>
           <div class="tbl-wrap">
             <table class="clean">
@@ -4371,44 +5110,68 @@ import {
      ADMIN VIEWS (5-COL KAM MASTER, 8-SHEET REGISTRY, TAXONOMY & REVAMP CATALOG)
      ======================================================================== */
   function renderAdminKAM() {
+    const kamStatusOf = m => m.merchantStatus || (m.completedTrips > 0 ? 'Existing Merchant' : 'New Merchant');
+    const kamStatusCounts = { existing: KAM_DIRECTORY.filter(m => kamStatusOf(m) === 'Existing Merchant').length, newMerchant: KAM_DIRECTORY.filter(m => kamStatusOf(m) === 'New Merchant').length };
+    let lastKamSyncText = '';
+    try { const lastSync = JSON.parse(localStorage.getItem('carrybee_kam_sync_last_v1') || 'null'); if (lastSync && lastSync.at) lastKamSyncText = `Last sync ${fmtStamp(new Date(lastSync.at))}: ${lastSync.count} merchants (${lastSync.inserted} new, ${lastSync.updated} updated, ${lastSync.skippedInvalid} invalid skipped).`; } catch (e) {}
+    let adminKamQuery = '';
     document.getElementById('app').innerHTML = `
       <div class="view-head">
         <div>
-          <h1>Admin · Strict 5-Col Merchant KAM Master</h1>
-          <p>Live-synced with Agent Call Desk. Only merchants listed in this 5-col sheet get a dedicated KAM; all other registered businesses automatically fall back to <b>Complaint Management</b>.</p>
+          <h1>Admin · Merchant KAM Master (Sheet-Synced)</h1>
+          <p>Source of truth: Google Sheet tab <b>KAM_Merchants</b> (“CarryBee Inbound CRM — Merchant KAM Master- Backend”). Edit the sheet (daily regular registrations = <b>New Merchant</b>; monthly funnel update = <b>Existing Merchant</b>), then click <b>Sync from sheet now</b>. Agents pick up changes live. Merchants not in this list fall back to <b>Complaint Management</b>.</p>
         </div>
       </div>
 
       <section class="panel panel-pad">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+          <b style="font-size:13px">${ic('refresh', 'sm')} Sync from Google Sheet (KAM_Merchants)</b>
+          <span class="pill acc">In CRM: ${KAM_DIRECTORY.length}</span>
+          <span class="pill acc">Existing: ${kamStatusCounts.existing}</span>
+          <span class="pill warn">New: ${kamStatusCounts.newMerchant}</span>
+          <span class="muted" style="font-size:12px">Columns: Business ID · Business Name · Reg Number · KAM Name · Responsible Team · Merchant Status</span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
+          <button type="button" class="btn pri" id="syncKamSheetBtn">${ic('refresh', 'sm')} Sync from sheet now</button>
+          <span class="muted" id="kamSyncResult" style="font-size:12px">${esc(lastKamSyncText)}</span>
+        </div>
+        <p class="muted" style="font-size:12px;margin:0 0 12px">Process: (1) update the sheet — new daily registrations get Merchant Status “New Merchant”, monthly funnel rows get “Existing Merchant”; (2) click sync. Sync adds/updates by Reg Number (bottom row wins for duplicates) and never deletes CRM merchants. Trips recorded before are preserved; Merchant Status from the sheet decides New vs Existing.</p>
+        <details style="margin-bottom:14px">
+          <summary style="cursor:pointer;font-weight:650;font-size:12.5px">Add one merchant manually (one-off — normally edit the sheet instead)</summary>
+          <div style="margin-top:10px">
         <div class="cols3" style="gap:8px;margin-bottom:8px">
           <input type="text" id="newBizName" placeholder="Business Name (e.g. Dhaka Glow)">
           <input type="tel" id="newBizPhone" placeholder="Merchant Registered Number (e.g. 01799887766)">
           <input type="text" id="newKamName" placeholder="KAM Name (e.g. Tanvir Ahmed)">
         </div>
-        <div style="display:flex;gap:8px;margin-bottom:16px">
+        <div style="display:flex;gap:8px;margin-bottom:8px">
           <input type="text" id="newKamTeam" placeholder="Responsible Team (e.g. Enterprise KAM)" style="flex:1">
+          <input type="number" id="newBizTrips" min="0" step="1" placeholder="Completed trips (0 = new merchant)" style="width:210px">
           <button class="btn pri" id="addKamBtn">+ Add Merchant to 5-Col KAM Master</button>
         </div>
+        <div id="newBizDupWarn" class="edge-box" style="margin-bottom:12px" hidden></div>
+          </div>
+        </details>
+        <input type="search" id="kamAdminSearch" placeholder="Search this list by business name, phone, KAM, team or status…" style="width:100%;margin-bottom:8px">
+        <div class="muted" id="kamAdminCount" style="font-size:12px;margin-bottom:6px"></div>
         <div class="tbl-wrap">
           <table class="clean">
-            <thead><tr><th>Col A: Business ID</th><th>Col B: Business Name</th><th>Col C: Merchant Registered Number</th><th>Col D: KAM Name</th><th>Col E: Responsible Team</th><th class="r">Completed Trips (E-04)</th></tr></thead>
-            <tbody>
-              ${KAM_DIRECTORY.map(m => `
-                <tr>
-                  <td class="mono">${esc(m.bizId)}</td>
-                  <td><b>${esc(m.bizName)}</b></td>
-                  <td class="mono">${esc(m.phone)}</td>
-                  <td><span class="pill purple">${esc(m.kamName)}</span></td>
-                  <td>${esc(m.team)}</td>
-                  <td class="r"><b>${m.completedTrips}</b> (${m.completedTrips > 0 ? 'Existing' : 'New'})</td>
-                </tr>
-              `).join('')}
-            </tbody>
+            <thead><tr><th>Business ID</th><th>Business Name</th><th>Reg Number</th><th>KAM Name</th><th>Responsible Team</th><th>Merchant Status</th><th class="r">Completed Trips</th></tr></thead>
+            <tbody id="kamAdminTbody"></tbody>
           </table>
         </div>
 
         <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
           <div class="eyebrow" style="margin-bottom:6px">Registered Businesses NOT in KAM Master → Auto-Fallback to "Complaint Management"</div>
+          <div style="margin-bottom:12px">
+            <div class="muted" style="font-size:12px;margin-bottom:6px">Populate this list from your business-master file: paste rows below (one per line: <b>Business Name | Phone | Trips</b> — tab, pipe or comma separated) or choose a .csv/.txt file, then import. Numbers already in the KAM Master are skipped; numbers already in this fallback list are skipped.</div>
+            <textarea id="fbImportText" rows="4" placeholder="Dhaka Glow Traders | 01799887766 | 120" style="width:100%"></textarea>
+            <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center">
+              <input type="file" id="fbImportFile" accept=".csv,.txt,text/csv,text/plain">
+              <button type="button" class="btn sm pri" id="fbImportBtn">Import businesses to fallback list</button>
+              <span class="muted" id="fbImportResult" style="font-size:12px"></span>
+            </div>
+          </div>
           <div class="tbl-wrap">
             <table class="clean">
               <thead><tr><th>Business ID</th><th>Business Name</th><th>Registered Phone</th><th>Auto-Assigned KAM</th><th class="r">Completed Trips (E-04)</th></tr></thead>
@@ -4429,15 +5192,129 @@ import {
       </section>
     `;
 
+    const renderKamRows = () => {
+      const tbody = document.getElementById('kamAdminTbody');
+      const countEl = document.getElementById('kamAdminCount');
+      if (!tbody) return;
+      const q = (adminKamQuery || '').trim().toLowerCase();
+      const filtered = q ? KAM_DIRECTORY.filter(m => [m.bizId, m.bizName, m.phone, m.kamName, m.team, kamStatusOf(m)].join(' ').toLowerCase().includes(q)) : KAM_DIRECTORY;
+      const shown = filtered.slice(0, 200);
+      tbody.innerHTML = shown.map(m => {
+        const st = kamStatusOf(m);
+        return `
+                <tr>
+                  <td class="mono">${esc(m.bizId)}</td>
+                  <td><b>${esc(m.bizName)}</b></td>
+                  <td class="mono">${esc(m.phone)}</td>
+                  <td><span class="pill purple">${esc(m.kamName)}</span></td>
+                  <td>${esc(m.team)}</td>
+                  <td><span class="pill ${st === 'Existing Merchant' ? 'acc' : 'warn'}">${esc(st)}</span></td>
+                  <td class="r"><b>${m.completedTrips}</b></td>
+                </tr>`;
+      }).join('') || '<tr><td colspan="7" class="muted" style="text-align:center">No merchants match.</td></tr>';
+      if (countEl) countEl.textContent = `Showing ${shown.length} of ${filtered.length} merchants${q ? ` matching “${adminKamQuery.trim()}”` : ''} (${KAM_DIRECTORY.length} in CRM) — refine the search to narrow the list.`;
+    };
+    renderKamRows();
+    const kamSearchEl = document.getElementById('kamAdminSearch');
+    if (kamSearchEl) kamSearchEl.addEventListener('input', e => { adminKamQuery = e.target.value; renderKamRows(); });
+    const syncKamBtn = document.getElementById('syncKamSheetBtn');
+    if (syncKamBtn) syncKamBtn.addEventListener('click', async () => {
+      const resultEl = document.getElementById('kamSyncResult');
+      syncKamBtn.disabled = true; syncKamBtn.textContent = 'Syncing from sheet…';
+      try {
+        const resp = await callWorkerApi('/api/sync/kam-master', { method: 'POST' });
+        const j = await resp.json().catch(() => ({}));
+        if (!resp.ok || j.ok === false) throw new Error(j.error || `HTTP ${resp.status}`);
+        const summary = { at: new Date().toISOString(), count: j.count, inserted: j.inserted, updated: j.updated, skippedInvalid: j.skippedInvalid };
+        try { localStorage.setItem('carrybee_kam_sync_last_v1', JSON.stringify(summary)); } catch (e) {}
+        if (resultEl) resultEl.textContent = `Last sync ${fmtStamp(new Date(summary.at))}: ${summary.count} merchants from sheet (${summary.inserted} new, ${summary.updated} updated, ${summary.skippedInvalid} invalid skipped).`;
+        showToast(`KAM sheet sync complete: ${j.count} merchants (${j.inserted} new, ${j.updated} updated).`);
+        await hydrateFromSupabase({ forceRender: true });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'sync failed';
+        if (resultEl) resultEl.textContent = `Sync failed: ${msg}`;
+        showToast(`KAM sheet sync failed: ${msg}`);
+        syncKamBtn.disabled = false; syncKamBtn.innerHTML = `${ic('refresh', 'sm')} Sync from sheet now`;
+      }
+    });
+    const fbImportBtn = document.getElementById('fbImportBtn');
+    if (fbImportBtn) fbImportBtn.addEventListener('click', async () => {
+      const resultEl = document.getElementById('fbImportResult');
+      const fileEl = document.getElementById('fbImportFile');
+      let text = document.getElementById('fbImportText') ? document.getElementById('fbImportText').value : '';
+      try {
+        if (fileEl && fileEl.files && fileEl.files[0]) text = await fileEl.files[0].text();
+      } catch (e) { if (resultEl) resultEl.textContent = 'Could not read the selected file.'; return; }
+      const normPhone = p => String(p || '').replace(/\D/g, '').replace(/^8801/, '01');
+      const parsed = parseFallbackImport(text);
+      const kamPhones = new Set(KAM_DIRECTORY.map(m => normPhone(m.phone)));
+      const fbPhones = new Set(BUSINESS_FALLBACK.map(m => normPhone(m.phone)));
+      const seen = new Set(); const fresh = [];
+      let skippedKam = 0, skippedExisting = 0, skippedDup = 0;
+      for (const row of parsed.rows) {
+        if (kamPhones.has(row.phone)) { skippedKam++; continue; }
+        if (fbPhones.has(row.phone)) { skippedExisting++; continue; }
+        if (seen.has(row.phone)) { skippedDup++; continue; }
+        seen.add(row.phone); fresh.push(row);
+      }
+      if (!fresh.length) {
+        const msg = `Nothing new to import. Skipped: ${skippedKam} in KAM Master, ${skippedExisting} already in fallback, ${skippedDup} duplicate lines, ${parsed.invalid} invalid lines.`;
+        if (resultEl) resultEl.textContent = msg;
+        showToast('No new businesses to import — see the note next to the import button.');
+        return;
+      }
+      fbImportBtn.disabled = true; fbImportBtn.textContent = 'Importing…';
+      try {
+        let maxId = 0;
+        [...KAM_DIRECTORY, ...BUSINESS_FALLBACK].forEach(m => { const match = String(m.bizId || '').match(/(\d+)$/); const n = match ? parseInt(match[1], 10) : 0; if (!Number.isNaN(n) && n > maxId) maxId = n; });
+        const newRows = fresh.map(r => ({ bizId: 'CB-M-' + (++maxId), bizName: r.bizName, phone: r.phone, completedTrips: r.completedTrips }));
+        await persistBusinessFallbackBulk(newRows);
+        BUSINESS_FALLBACK.push(...newRows.map(r => ({ ...r, area: 'Dhaka', health: 'Onboarding', sentiment: 'Neutral', complaints30d: 0 })));
+        showToast(`Imported ${newRows.length} business(es) to the fallback list. Skipped ${skippedKam} KAM, ${skippedExisting} existing, ${skippedDup} duplicates, ${parsed.invalid} invalid.`);
+        renderAdminKAM();
+      } catch (e) {
+        fbImportBtn.disabled = false; fbImportBtn.textContent = 'Import businesses to fallback list';
+        if (resultEl) resultEl.textContent = `Import failed: ${e instanceof Error ? e.message : 'database error'}`;
+      }
+    });
+    const normPh = p => String(p || '').replace(/\D/g, '').replace(/^8801/, '01');
+    const dupWarnEl = document.getElementById('newBizDupWarn');
+    const bizPhoneEl = document.getElementById('newBizPhone');
+    if (bizPhoneEl) bizPhoneEl.addEventListener('input', () => {
+      const norm = normPh(bizPhoneEl.value);
+      if (!dupWarnEl) return;
+      if (norm.length < 10) { dupWarnEl.hidden = true; return; }
+      const dupKam = KAM_DIRECTORY.find(m => normPh(m.phone) === norm);
+      const dupFb = BUSINESS_FALLBACK.find(m => normPh(m.phone) === norm);
+      if (dupKam) { dupWarnEl.hidden = false; dupWarnEl.innerHTML = `This number is already registered to <b>${esc(dupKam.bizName)}</b> (KAM ${esc(dupKam.kamName || '—')}, ${dupKam.completedTrips || 0} trips). Saving will update that merchant instead of creating a duplicate.`; }
+      else if (dupFb) { dupWarnEl.hidden = false; dupWarnEl.innerHTML = `This number is a registered business (<b>${esc(dupFb.bizName)}</b>, ${dupFb.completedTrips || 0} trips) currently on Complaint Management fallback. Saving will promote it to the KAM Master.`; }
+      else dupWarnEl.hidden = true;
+    });
     document.getElementById('addKamBtn').addEventListener('click', () => {
       const bizName = document.getElementById('newBizName').value.trim();
-      const phone = document.getElementById('newBizPhone').value.replace(/\D/g, '');
+      const phone = normPh(document.getElementById('newBizPhone').value);
       const kamName = document.getElementById('newKamName').value.trim() || 'Tanvir Ahmed';
       const team = document.getElementById('newKamTeam').value.trim() || 'Enterprise KAM';
+      const tripsRaw = document.getElementById('newBizTrips') ? document.getElementById('newBizTrips').value.trim() : '';
+      const completedTrips = tripsRaw === '' ? 0 : Number(tripsRaw);
       if (!bizName || phone.length < 10) { showToast('Enter Business Name & valid 11-digit phone.'); return; }
-      KAM_DIRECTORY.unshift({ bizId: 'CB-M-' + (1300 + KAM_DIRECTORY.length), bizName, phone, kamName, team, completedTrips: 42, area: 'Dhaka', health: 'Healthy', sentiment: 'Positive', complaints30d: 0 });
+      if (!Number.isInteger(completedTrips) || completedTrips < 0) { showToast('Completed trips must be 0 or more. Use 0 for a new merchant.'); return; }
+      const dupKamIdx = KAM_DIRECTORY.findIndex(m => normPh(m.phone) === phone);
+      if (dupKamIdx >= 0) {
+        Object.assign(KAM_DIRECTORY[dupKamIdx], { bizName, phone, kamName, team, completedTrips, merchantStatus: completedTrips > 0 ? 'Existing Merchant' : 'New Merchant' });
+        persistKamMerchant(KAM_DIRECTORY[dupKamIdx]).catch(() => {});
+        showToast(`Updated existing merchant ${bizName} (${phone}) — no duplicate created.`);
+        renderAdminKAM();
+        return;
+      }
+      const dupFbIdx = BUSINESS_FALLBACK.findIndex(m => normPh(m.phone) === phone);
+      if (dupFbIdx >= 0) BUSINESS_FALLBACK.splice(dupFbIdx, 1);
+      let bizNum = 1300 + KAM_DIRECTORY.length;
+      let bizId = 'CB-M-' + bizNum;
+      while (KAM_DIRECTORY.some(m => m.bizId === bizId)) { bizNum += 1; bizId = 'CB-M-' + bizNum; }
+      KAM_DIRECTORY.unshift({ bizId, bizName, phone, kamName, team, completedTrips, merchantStatus: completedTrips > 0 ? 'Existing Merchant' : 'New Merchant', area: 'Dhaka', health: 'Healthy', sentiment: 'Positive', complaints30d: 0 });
       persistKamMerchant(KAM_DIRECTORY[0]).catch(() => {});
-      showToast(`Added ${bizName} (${phone}) to 5-Col KAM Master! Switch to Agent View to test lookup.`);
+      showToast(`Added ${bizName} (${phone}) with ${completedTrips} completed trips. Switch to Agent View to test lookup.`);
       renderAdminKAM();
     });
   }
@@ -4489,6 +5366,115 @@ import {
       showToast(`Simulated OSD row ${row} overflow — ${gid} safely persisted in Supabase!`);
       renderAdminSheets();
     });
+  }
+
+  async function renderAdminSync() {
+    if (CURRENT_USER?.role !== 'admin') { showToast('Admin access required.'); STATE.tab = 'desk'; render(); return; }
+    const appEl = document.getElementById('app');
+    const fmtDt = (v) => {
+      if (!v) return '—';
+      const d = new Date(v);
+      return Number.isNaN(d.getTime()) ? esc(v) : `${d.toLocaleDateString('en-GB')} ${fmtTimeAMPM(d)}`;
+    };
+    appEl.innerHTML = `
+      <div class="view-head">
+        <div>
+          <h1>Admin · Sync Failures &amp; Tracker Reference</h1>
+          <p>Failed outbox deliveries (Tracker GLOBAL_API + stakeholder sheets) with one-click requeue, read-poll cursor health, and Hub Master / category-pair cache freshness used for pre-queue validation.</p>
+        </div>
+        <button class="btn" id="syncRefreshBtn">${ic('refresh', 'sm')} Reload</button>
+      </div>
+      <section class="dc s12"><p class="muted">Loading sync health…</p></section>`;
+    const reload = () => renderAdminSync();
+    document.getElementById('syncRefreshBtn')?.addEventListener('click', reload);
+    try {
+      const resp = await callWorkerApi('/api/admin/sync-failures');
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      const failures = Array.isArray(data.failures) ? data.failures : [];
+      const cursor = data.cursor || {};
+      const reference = data.reference || null;
+      appEl.innerHTML = `
+      <div class="view-head">
+        <div>
+          <h1>Admin · Sync Failures &amp; Tracker Reference</h1>
+          <p>Failed outbox deliveries (Tracker GLOBAL_API + stakeholder sheets) with one-click requeue, read-poll cursor health, and Hub Master / category-pair cache freshness used for pre-queue validation.</p>
+        </div>
+        <button class="btn" id="syncRefreshBtn">${ic('refresh', 'sm')} Reload</button>
+      </div>
+      <div class="dash-grid">
+        <section class="dc s7">
+          <h2>${ic('alert')} Failed Sync Rows (${failures.length})</h2>
+          <div class="subt">Permanent or exhausted retries. Requeue resets the row — the per-minute cron delivers it.</div>
+          <div class="tbl-wrap">
+            ${failures.length ? `<table class="clean">
+              <thead><tr><th>Ticket</th><th>Target</th><th>Attempts</th><th>Last Error</th><th>Next Retry</th><th>Action</th></tr></thead>
+              <tbody>
+                ${failures.map(f => `<tr>
+                  <td><b class="mono">${esc(f.ticket_id)}</b>${f.ticket ? `<div class="muted" style="font-size:11.5px">${esc(f.ticket.owner_queue || '')} · CRM: ${esc(f.ticket.crm_status || '—')} · Global: ${esc(f.ticket.global_sync_status || '—')} · Sheet: ${esc(f.ticket.sheet_sync_status || '—')}${f.ticket.global_issue_id ? ` · ${esc(f.ticket.global_issue_id)}` : ''}</div>` : ''}</td>
+                  <td>${esc(f.target)}</td>
+                  <td>${esc(f.attempts)}</td>
+                  <td class="muted" style="max-width:340px;overflow-wrap:anywhere">${esc(f.last_error || '—')}</td>
+                  <td class="muted">${fmtDt(f.next_retry_at)}</td>
+                  <td><button type="button" class="btn xs pri" data-requeue="${esc(f.id)}">Requeue</button></td>
+                </tr>`).join('')}
+              </tbody>
+            </table>` : `<p class="pill good">${ic('check', 'sm')} No failed sync rows — everything is delivering.</p>`}
+          </div>
+        </section>
+        <section class="dc s5">
+          <h2>Tracker Read Poll (GLOBAL_MX_READ)</h2>
+          <div class="subt">Cursor advances only when a run has zero mirror failures.</div>
+          <div class="tbl-wrap">
+            <table class="clean"><tbody>
+              <tr><td><b>Last run status</b></td><td>${esc(cursor.last_run_status || '—')}</td></tr>
+              <tr><td><b>Cursor timestamp</b></td><td class="muted">${fmtDt(cursor.last_cursor_ts)}</td></tr>
+              <tr><td><b>Last run at</b></td><td class="muted">${fmtDt(cursor.updated_at)}</td></tr>
+            </tbody></table>
+          </div>
+          <h2 style="margin-top:18px">Tracker Reference Cache</h2>
+          <div class="subt">Hub Master + active requester pairs, refreshed hourly by the Worker. Used to validate hub/pair before queueing Tracker pushes.</div>
+          <div class="tbl-wrap">
+            <table class="clean"><tbody>
+              <tr><td><b>Fetched at</b></td><td class="muted">${reference ? fmtDt(reference.fetched_at) : 'Not fetched yet'}</td></tr>
+              <tr><td><b>Hubs</b></td><td>${reference ? esc(reference.hubs_count) : '—'}</td></tr>
+              <tr><td><b>Category pairs</b></td><td>${reference ? esc(reference.pairs_count) : '—'}</td></tr>
+              <tr><td><b>Tracker generated at</b></td><td class="muted">${reference ? fmtDt(reference.generated_at) : '—'}</td></tr>
+            </tbody></table>
+          </div>
+          <p style="margin-top:10px"><button type="button" class="btn warn-btn" id="refRefreshBtn">${ic('refresh', 'sm')} Refresh Reference Now</button></p>
+        </section>
+      </div>`;
+      document.getElementById('syncRefreshBtn')?.addEventListener('click', reload);
+      document.getElementById('refRefreshBtn')?.addEventListener('click', async () => {
+        try {
+          const r = await callWorkerApi('/api/admin/tracker-reference/refresh', { method: 'POST', body: JSON.stringify({}) });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+          showToast(`Tracker reference refreshed: ${j.hubs ?? '?'} hubs, ${j.pairs ?? '?'} pairs.`);
+        } catch (e) { showToast(`Reference refresh failed: ${e?.message || e}`); }
+        reload();
+      });
+      appEl.querySelectorAll('[data-requeue]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const id = btn.getAttribute('data-requeue');
+          btn.disabled = true;
+          try {
+            const r = await callWorkerApi(`/api/admin/sync-failures/${encodeURIComponent(id)}/requeue`, { method: 'POST', body: JSON.stringify({}) });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+            showToast(`Requeued ${j.ticket_id || ''} (${j.target || ''}) — cron will deliver within a minute.`);
+          } catch (e) { showToast(`Requeue failed: ${e?.message || e}`); }
+          reload();
+        });
+      });
+    } catch (e) {
+      appEl.innerHTML = `
+      <div class="view-head"><div><h1>Admin · Sync Failures &amp; Tracker Reference</h1></div>
+      <button class="btn" id="syncRefreshBtn">${ic('refresh', 'sm')} Retry</button></div>
+      <section class="dc s12" role="alert"><h2>Could not load sync health</h2><p class="muted">${esc(e?.message || e)}</p></section>`;
+      document.getElementById('syncRefreshBtn')?.addEventListener('click', reload);
+    }
   }
 
   function renderAdminTaxonomy() {
@@ -4993,6 +5979,7 @@ import {
         const uiRole = ROLE_TO_UI[prof.role] || 'agent';
         await hydrateFromSupabase();
         startRealtimeSubscriptions();
+        scheduleSessionExpiryWarning();
         signInUser({
           id: prof.id,
           email: prof.email,

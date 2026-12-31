@@ -1048,3 +1048,22 @@ details.kpi-def .def-body { margin-top: 5px; padding: 7px 9px; border-radius: 7p
   background: #23d18b;
   box-shadow: 0 0 0 3px rgba(35, 209, 139, 0.25);
 }
+
+/* Live-updates waiting pill + draft hint + shortcut hint + print ticket */
+.live-pending-pill { cursor: pointer; background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn-border); font: inherit; }
+.live-pending-pill:hover { filter: brightness(1.05); }
+.draft-hint { display: block; color: var(--good); font-weight: 650; }
+.shortcut-hint { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 8px 12px; margin: 0 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); font-size: 12px; color: var(--ink-2); }
+.shortcut-hint kbd { background: var(--surface); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; font-size: 11px; font-family: inherit; }
+.pending-saves-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 10px 14px; margin-bottom: 12px; border-radius: 10px; border: 1px solid var(--bad-border); background: var(--bad-soft); font-size: 13px; }
+.recent-cb-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.copy-btn { padding: 1px 6px; min-height: 0; line-height: 1.4; }
+@media print {
+  body.print-ticket .topbar, body.print-ticket .subnav, body.print-ticket .view-head,
+  body.print-ticket .toolbar, body.print-ticket .issue-list, body.print-ticket .team-strip-disclosure,
+  body.print-ticket .callback-queue-disclosure, body.print-ticket #toast, body.print-ticket button,
+  body.print-ticket .quick-composer, body.print-ticket .sim-box, body.print-ticket .pending-saves-bar { display: none !important; }
+  body.print-ticket .board-grid { display: block !important; }
+  body.print-ticket .detail-pane { border: none !important; box-shadow: none !important; }
+  body.print-ticket main#app { padding: 0 !important; }
+}
