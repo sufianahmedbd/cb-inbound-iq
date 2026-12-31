@@ -479,60 +479,17 @@ import {
     { id: 'M49', code: 'M#49', name: 'Non-Service / Silent / Wrong Vertical / Abandoned (E-13)', users: ['Existing Merchant','New Merchant','Potential Merchant','Customer','S&C'], callType: 'None', track: 'NONE', owner: 'Log Only — No Ticket (None)', prio: 'P4', slaKind: 'none', parcelReq: false, themes: ['Silent / blank line','Wrong vertical (Food/Ride)','Wrong number / abandoned','Other'], actions: ['Transferred / closed with None (E-13)','Saved as Log-Only — zero ticket created'], edge: 'E-13' }
   ];
 
-  // Live-Editable STRICT 5-Col Merchant KAM Master (Spreadsheet: 1PEVhZtbunfZB7qAvC6N1NQ5pSMZYQOsDYOjHXgfb2vg)
-  // Plus completedTrips (E-04: >0 = Existing Merchant, 0 = New Merchant) & Management Health BI metadata
-  const KAM_DIRECTORY = [
-    { bizId: 'CB-M-1042', bizName: 'Dhaka Fashion House', phone: '01711223344', kamName: 'Tanvir Ahmed', team: 'Enterprise KAM', completedTrips: 420, area: 'Mirpur 10', health: 'Watch', sentiment: 'Concerned', complaints30d: 4 },
-    { bizId: 'CB-M-1088', bizName: 'Aarong Craft Studio', phone: '01812334455', kamName: 'Sadia Afrin', team: 'Enterprise KAM', completedTrips: 310, area: 'Uttara Sec 7', health: 'Healthy', sentiment: 'Positive', complaints30d: 1 },
-    { bizId: 'CB-M-1120', bizName: 'Chattogram Tech Mart', phone: '01614778899', kamName: 'Farhan Kabir', team: 'Regional KAM (CTG)', completedTrips: 265, area: 'Agrabad, CTG', health: 'Churn Risk', sentiment: 'Dissatisfied', complaints30d: 6 },
-    { bizId: 'CB-M-1195', bizName: 'Sylhet Tea & Organics', phone: '01915667788', kamName: 'Nabil Hasan', team: 'Growth KAM', completedTrips: 0, area: 'Zindabazar', health: 'Watch', sentiment: 'Neutral', complaints30d: 2 },
-    { bizId: 'CB-M-1275', bizName: 'Urban Gadgets Dhaka', phone: '01788445566', kamName: 'Tanvir Ahmed', team: 'Enterprise KAM', completedTrips: 240, area: 'Banani', health: 'Churn Risk', sentiment: 'Dissatisfied', complaints30d: 5 }
-  ];
+  // Merchant KAM Master — live from Supabase merchant_kam_directory.
+  // Admin syncs it on demand from the KAM_Merchants sheet tab (Merchant KAM Master- Backend workbook).
+  const KAM_DIRECTORY: any[] = [];
 
   // Global business_master Fallback (Merchants NOT in KAM Master -> Complaint Management fallback, never blocks logging!)
-  const BUSINESS_FALLBACK = [
-    { bizId: 'CB-M-1240', bizName: 'KnitWear Express BD', phone: '01722889900', completedTrips: 92, area: 'Dhanmondi 27', health: 'Healthy', sentiment: 'Positive', complaints30d: 1 },
-    { bizId: 'CB-M-1291', bizName: 'Bongo Fresh Mart', phone: '01755990011', completedTrips: 0, area: 'Mohammadpur', health: 'Healthy', sentiment: 'Neutral', complaints30d: 0 }
-  ];
+  const BUSINESS_FALLBACK: any[] = [];
 
-  const KNOWN_PEOPLE = {
-    '01555112233': { role: 'S&C', name: 'Rakibul Islam (DA-409)', daId: 'DA-409', hub: 'Mirpur-10 Hub', area: 'Dhaka North' },
-    '01311998877': { role: 'Customer', name: 'Mahmuda Akter', hub: 'Uttara Hub', area: 'Uttara Sector 11' }
-  };
+  const KNOWN_PEOPLE: Record<string, any> = {};
 
   // Simulated CarryBee Chrome Extension Parcel Master
-  const PARCEL_MASTER = {
-    'CB2611004512': {
-      id: 'CB2611004512', status: 'On Hold at Hub', hub: 'Uttara Hub', zone: 'ISD',
-      rider: 'Mehedi Hasan', riderPhone: '01755-441122', merchant: 'Dhaka Fashion House',
-      cod: 1850, dest: 'Uttara Sector 11', lastScan: minsAgo(3100),
-      scans: [
-        { at: minsAgo(4200), text: 'Picked up from Dhaka Fashion House' },
-        { at: minsAgo(3600), text: 'Received at Dhaka Central Sorting Hub' },
-        { at: minsAgo(3100), text: 'On hold at Uttara Hub — address verification pending' }
-      ]
-    },
-    'CB2611007890': {
-      id: 'CB2611007890', status: 'Delivered', hub: 'Agrabad Hub', zone: 'CTG',
-      rider: 'Sohel Rana', riderPhone: '01819-772233', merchant: 'Chattogram Tech Mart',
-      cod: 3200, dest: 'GEC Circle, CTG', lastScan: minsAgo(480),
-      scans: [
-        { at: minsAgo(1500), text: 'Received at Agrabad Hub (CTG)' },
-        { at: minsAgo(720), text: 'Out for delivery with Sohel Rana' },
-        { at: minsAgo(480), text: 'Marked Delivered — OTP bypassed by rider' }
-      ]
-    },
-    'CB2611009911': {
-      id: 'CB2611009911', status: 'Delivery Attempted', hub: 'Bogura Sadar Hub', zone: 'OSD',
-      rider: 'Jamal Uddin', riderPhone: '01731-889911', merchant: 'KnitWear Express BD',
-      cod: 950, dest: 'Satmatha, Bogura', lastScan: minsAgo(195),
-      scans: [
-        { at: minsAgo(1200), text: 'In transit to Bogura Sadar Hub (OSD)' },
-        { at: minsAgo(620), text: 'Out for delivery with Jamal Uddin' },
-        { at: minsAgo(195), text: 'Delivery attempted: Customer unreachable' }
-      ]
-    }
-  };
+  const PARCEL_MASTER: Record<string, any> = {};
 
   const NEXT_PARCEL_STEP = {
     'On Hold at Hub': 'Out for Delivery',
@@ -542,169 +499,22 @@ import {
   };
 
   const SHEET_REGISTRY = [
-    { name: 'Master Stakeholder Fallback Hub', id: '1JE5xO8tDoyw9VP8iVQtItqp_NIS5bbNq_2_9jGNXbLQ', tabs: 'All_Issues_Fallback, Team_Summary, Global_Overflow_Watch', status: 'Synced · 11:28 AM' },
-    { name: 'Business Team (KAM) Issues', id: '1f_nY7jq8OVAOnbMTt4fm8jxMshpt7tIkPliNtUJmVX4', tabs: 'Issues, _Dropdowns, _Instructions', status: 'Synced · 11:29 AM' },
-    { name: 'Tech & Product Issues', id: '1j2N739pVRgF4bI58hODJVPava0dPXwLdHJT8JkM42IY', tabs: 'Issues, _Dropdowns, _Instructions', status: 'Synced · 11:29 AM' },
-    { name: 'Accounts Issues', id: '1hxJH5oiclcNe2KywwrF2EpZFjWVbjFRszPc63iZqzcc', tabs: 'Issues, _Dropdowns, _Instructions', status: 'Synced · 11:27 AM' },
-    { name: 'Activation Issues', id: '1ivLXZ9Ph7wiyC-pMiptaX9lqwvbfutOoO0TS0HqQisU', tabs: 'Issues, _Dropdowns, _Instructions', status: 'Synced · 11:26 AM' },
-    { name: 'Supply & Safety Issues', id: '1XBHcL8WyBmqoselx3_WU9lmpaVpJCpnHyiJ-sbZOK7Y', tabs: 'Issues, _Dropdowns, _Instructions', status: 'Synced · 11:29 AM' },
-    { name: 'Issue Resolution Escalations', id: '12OvnVgG0geVfZtys6RuVxslpxvc8k6VBnIJcf9c7zYI', tabs: 'Issues, _Dropdowns, _Instructions', status: 'Synced · 11:28 AM' },
-    { name: 'Merchant KAM Master- Backend', id: '1tt47C7F_vt6Jsi1UcG4w80OwJ6UIVth9m9gUTkim5bI', tabs: 'KAM_Merchants, _Instructions', status: 'Sheet-Synced · Admin → Sync from sheet now' }
+    { name: 'Master Stakeholder Fallback Hub', id: '1JE5xO8tDoyw9VP8iVQtItqp_NIS5bbNq_2_9jGNXbLQ', tabs: 'All_Issues_Fallback, Team_Summary, Global_Overflow_Watch', cursorKey: 'GLOBAL_MX_READ' },
+    { name: 'Business Team (KAM) Issues', id: '1f_nY7jq8OVAOnbMTt4fm8jxMshpt7tIkPliNtUJmVX4', tabs: 'Issues, _Dropdowns, _Instructions', cursorKey: 'STAKEHOLDER_TEAM_BUSINESS_KAM' },
+    { name: 'Tech & Product Issues', id: '1j2N739pVRgF4bI58hODJVPava0dPXwLdHJT8JkM42IY', tabs: 'Issues, _Dropdowns, _Instructions', cursorKey: 'STAKEHOLDER_TEAM_TECH_PRODUCT' },
+    { name: 'Accounts Issues', id: '1hxJH5oiclcNe2KywwrF2EpZFjWVbjFRszPc63iZqzcc', tabs: 'Issues, _Dropdowns, _Instructions', cursorKey: 'STAKEHOLDER_TEAM_ACCOUNTS' },
+    { name: 'Activation Issues', id: '1ivLXZ9Ph7wiyC-pMiptaX9lqwvbfutOoO0TS0HqQisU', tabs: 'Issues, _Dropdowns, _Instructions', cursorKey: 'STAKEHOLDER_TEAM_ACTIVATION' },
+    { name: 'Supply & Safety Issues', id: '1XBHcL8WyBmqoselx3_WU9lmpaVpJCpnHyiJ-sbZOK7Y', tabs: 'Issues, _Dropdowns, _Instructions', cursorKey: 'STAKEHOLDER_TEAM_SUPPLY_SAFETY' },
+    { name: 'Issue Resolution Escalations', id: '12OvnVgG0geVfZtys6RuVxslpxvc8k6VBnIJcf9c7zYI', tabs: 'Issues, _Dropdowns, _Instructions', cursorKey: 'STAKEHOLDER_TEAM_ISSUE_RESOLUTION' },
+    { name: 'Merchant KAM Master- Backend', id: '1tt47C7F_vt6Jsi1UcG4w80OwJ6UIVth9m9gUTkim5bI', tabs: 'KAM_Merchants, _Instructions', cursorKey: 'KAM_MASTER' }
   ];
 
-  const OVERFLOW_LOG = [
-    { id: 'OVF-01', globalId: 'CB-21-11-0419', zone: 'OSD', sheetRow: 2211, status: 'Bypassed Sheet -> Supabase Verified', at: minsAgo(82) },
-    { id: 'OVF-02', globalId: 'CB-21-11-0422', zone: 'OSD', sheetRow: 2212, status: 'Bypassed Sheet -> Supabase Verified', at: minsAgo(41) }
-  ];
+  const OVERFLOW_LOG: any[] = [];
 
   // Call Interaction Ledger (Ticketed + Non-Ticketed / Log-Only + Callbacks + Dropped + Outgoing + No Answer)
-  const CALL_LOGS = [
-    {
-      id: 'CL-2041', direction: 'Incoming', outcome: 'callback', startedAt: minsAgo(14), durationSec: 52,
-      agent: 'Nusrat Jahan', callerType: 'Existing Merchant', callerName: 'Urban Gadgets Dhaka', phone: '01788445566',
-      reasonName: 'Callback Requested · COD & Return Review', theme: 'Other', overrideUsed: false, ticketId: null, sentiment: 'Concerned',
-      callbackAt: minsAhead(20), callbackStatus: 'Pending',
-      note: 'Merchant busy packing morning batch — requested callback at 11:50 AM to discuss COD invoice & delayed returns.'
-    },
-    {
-      id: 'CL-2040', direction: 'Incoming', outcome: 'dropped', startedAt: minsAgo(26), durationSec: 19,
-      agent: 'Nusrat Jahan', callerType: 'Existing Merchant', callerName: 'Dhaka Fashion House', phone: '01711223344',
-      reasonName: 'Call Dropped After Answer', theme: '', overrideUsed: false, ticketId: null, sentiment: 'Neutral',
-      callbackAt: minsAgo(5), callbackStatus: 'Overdue',
-      note: 'Answered via IP phone; line disconnected after 19s while checking pickup van ETA. Auto-queued for callback.'
-    },
-    {
-      id: 'CL-2039', direction: 'Incoming', outcome: 'connected', startedAt: minsAgo(42), durationSec: 138,
-      agent: 'Rafiul Islam', callerType: 'Customer', callerName: 'Mahmuda Akter', phone: '01311998877',
-      reasonName: 'M#47 · Wrong Product in Sealed Box (E-08 Redirect)', theme: 'Wrong item / size inside sealed box', overrideUsed: false, ticketId: null, sentiment: 'Neutral',
-      callbackAt: null, callbackStatus: null,
-      note: 'Log Only (Not Ticketed · E-08 Redirect to Merchant): Parcel arrived sealed intact; wrong shirt size packed. Guided customer to contact merchant directly.'
-    },
-    {
-      id: 'CL-2038', direction: 'Outgoing', outcome: 'no_answer', startedAt: minsAgo(58), durationSec: 0,
-      agent: 'Tamanna Akter', callerType: 'Existing Merchant', callerName: 'Aarong Craft Studio', phone: '01812334455',
-      reasonName: 'Feedback Call Attempt 1/3 (SAMPLE-007)', theme: '', overrideUsed: false, ticketId: 'SAMPLE-007', sentiment: 'Neutral',
-      callbackAt: minsAhead(40), callbackStatus: 'Pending',
-      note: 'Outgoing feedback call attempt 1/3 for INV-8841 BEFTN credit confirmation — phone rang with no answer. Rescheduled for 12:10 PM.'
-    },
-    {
-      id: 'CL-2037', direction: 'Incoming', outcome: 'connected', startedAt: minsAgo(75), durationSec: 94,
-      agent: 'Nusrat Jahan', callerType: 'Potential Merchant', callerName: 'Bongo Organics (New Lead)', phone: '01744556677',
-      reasonName: 'M#03 · Rate Card & Cutoff Inquiry (FCR)', theme: 'Rate card / coverage area inquiry', overrideUsed: false, ticketId: null, sentiment: 'Positive',
-      callbackAt: null, callbackStatus: null,
-      note: 'Log Only (Not Ticketed · FCR): Shared Tk 60 ISD / Tk 110 OSD pricing and 4:00 PM same-day pickup cutoff.'
-    },
-    {
-      id: 'CL-2036', direction: 'Outgoing', outcome: 'outgoing', startedAt: minsAgo(95), durationSec: 165,
-      agent: 'Rafiul Islam', callerType: 'Existing Merchant', callerName: 'KnitWear Express BD', phone: '01722889900',
-      reasonName: 'Proactive 7-Day Onboarding Check-In', theme: 'Where is my parcel? (Status OK)', overrideUsed: false, ticketId: null, sentiment: 'Positive',
-      callbackAt: null, callbackStatus: null,
-      note: 'Log Only (Not Ticketed · Outgoing): Merchant happy with first 92 completed trips; portal label printing working smoothly.'
-    },
-    {
-      id: 'CL-2035', direction: 'Incoming', outcome: 'connected', startedAt: minsAgo(140), durationSec: 204,
-      agent: 'Nusrat Jahan', callerType: 'Existing Merchant', callerName: 'Chattogram Tech Mart', phone: '01614778899',
-      reasonName: 'M#35 · Follow-Up / Chronic Unresolved (E-16)', theme: 'Threatening churn over repeat issue', overrideUsed: false, ticketId: 'SAMPLE-008', sentiment: 'Dissatisfied',
-      callbackAt: null, callbackStatus: null,
-      note: 'Feedback call failed — customer & neighbor deny receiving CB2611007890. Auto-reopened SAMPLE-008 (E-16).'
-    },
-    {
-      id: 'CL-2034', direction: 'Incoming', outcome: 'connected', startedAt: minsAgo(260), durationSec: 134,
-      agent: 'Nusrat Jahan', callerType: 'Existing Merchant', callerName: 'Dhaka Fashion House', phone: '01711223344',
-      reasonName: 'M#05 · Delivery Delay (Stuck at Hub)', theme: 'Stuck at hub >48h', overrideUsed: false, ticketId: 'INB-901', sentiment: 'Concerned',
-      callbackAt: null, callbackStatus: null,
-      note: 'Raised Track A Global Ops ticket INB-901 (CB-21-11-0419) for CB2611004512 stuck 51h at Uttara Hub.'
-    }
-  ];
-
+  const CALL_LOGS: any[] = [];
   // Ticketed Issues (Track A Global MX + Track B Stakeholder Sheets) — with exact Global Ops metadata & v4 SLAs
-  const ISSUES = [
-    {
-      id: 'INB-901', globalId: 'CB-21-11-0419', track: 'A', owner: 'Global Ops (Track A)',
-      callerType: 'Existing Merchant', callerName: 'Dhaka Fashion House', phone: '01711223344', kam: 'Tanvir Ahmed',
-      reasonCode: 'M#05', reasonName: 'Delivery Delay (Stuck at Hub / Overdue)', theme: 'Stuck at hub >48h', actionTaken: 'Raised Global Delivery Delay ticket',
-      gCat: 'Delivery Delay', gSub: 'Processing Delay', gIssueType: 'Regular',
-      opsMeta: { validation: 'Valid', opsCategory: 'Hub Processing Backlog', cmAssigned: 'CM-Imran (North)', duplicateOf: null, finalResponse: '' },
-      prio: 'P1', status: 'In Progress', threatChurn: false,
-      consignment: 'CB2611004512', extraConsignments: [], hub: 'Uttara Hub', zone: 'OSD',
-      summary: 'High-value COD parcel stuck at hub for 51 hours. Customer threatens cancellation; merchant needs same-day re-attempt.',
-      createdAt: minsAgo(260), slaHours: 120, slaLabel: '5d OSD Global SLA', reminderAt: minsAhead(25), reminderNote: 'Confirm Layer 3 final_response before calling merchant',
-      reopenCount: 0, feedbackAttempts: 0, revampPair: '', accountability: '', resolutionSummary: '',
-      parcelSnapshot: JSON.parse(JSON.stringify(PARCEL_MASTER['CB2611004512'])),
-      opsLayers: [
-        { layer: 'Layer 1 · Central Ops', by: 'Ops Desk (MX)', at: minsAgo(220), text: 'OSD row 2211 overflow bypassed cleanly; tracked directly in Supabase MX.' },
-        { layer: 'Layer 2 · Hub Supervisor', by: 'Imran Hossain (Uttara)', at: minsAgo(115), text: 'Parcel located in Sector-11 cage. Assigned to Rider Mehedi Hasan.' },
-        { layer: 'Layer 3 · Final Response', by: 'Pending', at: null, text: 'Awaiting rider out-for-delivery scan confirmation.' }
-      ],
-      timeline: [
-        { kind: 'call', by: 'Nusrat Jahan', at: minsAgo(260), text: 'Incoming IP phone call (02:14). Logged 51h delay on CB2611004512.' },
-        { kind: 'push', by: 'System (Track A)', at: minsAgo(259), text: 'Pushed to Global Tracker (channel="MX") as CB-21-11-0419 [Delivery Delay › Processing Delay].' },
-        { kind: 'ops', by: 'Imran Hossain (Layer 2)', at: minsAgo(115), text: 'Parcel located in Sector-11 cage; assigned to Rider Mehedi Hasan.' },
-        { kind: 'reminder', by: 'Nusrat Jahan', at: minsAgo(45), text: 'Reminder scheduled for 11:55 AM to verify dispatch scan.' }
-      ]
-    },
-    {
-      id: 'SAMPLE-008', globalId: null, track: 'B', owner: 'Issue Resolution',
-      callerType: 'Existing Merchant', callerName: 'Chattogram Tech Mart', phone: '01614778899', kam: 'Farhan Kabir',
-      reasonCode: 'M#35', reasonName: 'Follow-Up on Open Ticket / SLA Escalation (E-11)', theme: 'Threatening churn over repeat issue', actionTaken: 'Escalated to Issue Resolution (Same-Day)',
-      prio: 'P1', status: 'In Progress', threatChurn: true,
-      reopened: true, reopenCount: 1, feedbackAttempts: 1, consignment: 'CB2611007890', extraConsignments: [], hub: 'Agrabad Hub', zone: 'CTG',
-      summary: 'Parcel marked delivered without OTP; customer denies receipt. 3rd incident in 7 days — merchant threatening churn.',
-      createdAt: minsAgo(690), slaHours: 6, slaLabel: 'Same-day 6:00 PM', reminderAt: minsAgo(15), reminderNote: 'URGENT: Share signed POD or claim approval with merchant + Farhan Kabir',
-      revampPair: 'Breach of CLOSEBOX › POD Not Followed By Agent', accountability: 'OPS- LMH', resolutionSummary: '',
-      parcelSnapshot: JSON.parse(JSON.stringify(PARCEL_MASTER['CB2611007890'])),
-      timeline: [
-        { kind: 'call', by: 'Nusrat Jahan', at: minsAgo(690), text: 'Merchant escalated missing OTP proof on CB2611007890.' },
-        { kind: 'sheet', by: 'Issue Resolution', at: minsAgo(310), text: 'Marked Resolved — rider stated neighbor received parcel.' },
-        { kind: 'reopen', by: 'Nusrat Jahan (E-16)', at: minsAgo(140), text: 'Feedback call failed: neighbor & customer deny receipt. Auto-reopened & escalated to Supervisor.' }
-      ]
-    },
-    {
-      id: 'SAMPLE-007', globalId: null, track: 'B', owner: 'Accounts',
-      callerType: 'Existing Merchant', callerName: 'Aarong Craft Studio', phone: '01812334455', kam: 'Sadia Afrin',
-      reasonCode: 'M#29', reasonName: 'Payment When / How / Statement Inquiry (E-06)', theme: 'When will payout arrive?', actionTaken: 'Logged Accounts Sheet follow-up (2h SLA)',
-      prio: 'P2', status: 'Resolved', awaitingConfirm: true, threatChurn: false,
-      consignment: '', extraConsignments: [], hub: 'Uttara Hub', zone: 'ISD',
-      summary: 'Invoice #INV-8841 (Tk 48,200) expected yesterday; merchant requested BEFTN credit confirmation and UTR reference.',
-      createdAt: minsAgo(150), slaHours: 2, slaLabel: '2h Accounts SLA', reminderAt: minsAhead(40), reminderNote: 'Retry outgoing feedback call (Attempt 1/3: No Answer)',
-      reopenCount: 0, feedbackAttempts: 1, revampPair: 'Payment Issue › Invoice Generated But Payment Not Disbursed', accountability: 'Accounts',
-      resolutionSummary: 'BEFTN batch #409 cleared at 9:45 AM; UTR #BF992817 shared in Accounts Sheet.',
-      timeline: [
-        { kind: 'call', by: 'Rafiul Islam', at: minsAgo(150), text: 'Merchant called about Tk 48,200 settlement on INV-8841.' },
-        { kind: 'sheet', by: 'Accounts Team', at: minsAgo(75), text: 'Marked Resolved (Hard Gate OK · Payment Issue › Invoice Generated But Payment Not Disbursed -> Accounts): BEFTN cleared at 9:45 AM.' },
-        { kind: 'chase', by: 'Tamanna Akter', at: minsAgo(58), text: 'Feedback call Attempt 1/3 — Not Reachable. Rescheduled for 12:10 PM.' }
-      ]
-    },
-    {
-      id: 'SAMPLE-001', globalId: null, track: 'B', owner: 'Business Team (KAM)',
-      callerType: 'Existing Merchant', callerName: 'Dhaka Fashion House', phone: '01711223344', kam: 'Tanvir Ahmed',
-      reasonCode: 'M#33', reasonName: 'Merchant Seeking KAM / Wants KAM Contact or Change', theme: 'Custom rate slab request', actionTaken: 'Routed to Business Team (KAM) · 30m SLA',
-      prio: 'P2', status: 'Acknowledged', threatChurn: false,
-      consignment: '', extraConsignments: [], hub: 'Mirpur-10 Hub', zone: 'ISD',
-      summary: 'Merchant scaling to 500+ monthly parcels for winter campaign; requested custom COD slab & dedicated pickup van.',
-      createdAt: minsAgo(45), slaHours: 0.5, slaLabel: '30m KAM SLA', reminderAt: minsAhead(30), reminderNote: 'Verify Tanvir Ahmed shared winter rate sheet',
-      reopenCount: 0, feedbackAttempts: 0, revampPair: '', accountability: '', resolutionSummary: '',
-      timeline: [
-        { kind: 'call', by: 'Nusrat Jahan', at: minsAgo(45), text: 'Merchant requested winter volume rate slab.' },
-        { kind: 'sheet', by: 'Tanvir Ahmed (KAM)', at: minsAgo(25), text: 'Acknowledged in Business Team Sheet — drafting proposal.' }
-      ]
-    },
-    {
-      id: 'SAMPLE-002', globalId: null, track: 'B', owner: 'Tech & Product',
-      callerType: 'New Merchant', callerName: 'Sylhet Tea & Organics', phone: '01915667788', kam: 'Nabil Hasan',
-      reasonCode: 'M#31', reasonName: 'System / App Bug (Portal, Bulk CSV, API — E-07)', theme: 'Bulk CSV Bangla/UTF-8 error', actionTaken: 'Routed to Tech & Product Sheet (2h SLA)',
-      prio: 'P2', status: 'Raised', threatChurn: false,
-      consignment: '', extraConsignments: [], hub: 'Sylhet Central Hub', zone: 'OSD',
-      summary: 'Bulk CSV upload fails with HTTP 500 whenever Bangla characters appear in recipient address — blocking 60 orders.',
-      createdAt: minsAgo(140), slaHours: 2, slaLabel: '2h Tech SLA', reminderAt: minsAhead(20), reminderNote: 'Check Tech Sheet acknowledgement & hotfix ETA',
-      reopenCount: 0, feedbackAttempts: 0, revampPair: '', accountability: '', resolutionSummary: '',
-      timeline: [
-        { kind: 'call', by: 'Tamanna Akter', at: minsAgo(140), text: 'Reported CSV UTF-8 upload error blocking 60 parcel imports.' },
-        { kind: 'raise', by: 'System (Track B)', at: minsAgo(139), text: 'Routed to Tech & Product Sheet (G-01 · 2h SLA) + Fallback Hub.' }
-      ]
-    }
-  ];
-
+  const ISSUES: any[] = [];
   // Unified Chronological Activity Stream (Seeded from Issues + Non-Ticketed Call Logs)
   const GLOBAL_FEED = [];
   function seedFeed() {
@@ -4128,7 +3938,7 @@ import {
                   <tr>
                     <td><b>${esc(a.name)}</b><div class="muted" style="font-size:11px">${esc(a.shift)}</div></td>
                     <td><span class="pill ${a.status === 'On Call' ? 'live' : a.status === 'Online' ? 'good' : 'warn'}">${esc(a.status)}</span></td>
-                    <td class="r"><b>${CALL_LOGS.filter(l => l.agent === a.name).length + 28}</b></td>
+                    <td class="r"><b>${CALL_LOGS.filter(l => l.agent === a.name).length}</b></td>
                     <td class="r">${a.fcrPct}%</td>
                     <td class="r"><span class="pill ${a.qaScore >= 90 ? 'good' : 'warn'}">${a.qaScore}%</span></td>
                   </tr>
@@ -5320,11 +5130,12 @@ import {
   }
 
   function renderAdminSheets() {
+    const overflowRows = OVERFLOW_LOG.length ? OVERFLOW_LOG.map(o => `<tr><td class="mono">${esc(o.id)}</td><td class="mono"><b>${esc(o.globalId)}</b></td><td><span class="pill warn">${esc(o.zone)} #${esc(o.sheetRow)}</span></td><td class="muted">${fmtTimeAMPM(o.at)}</td></tr>`).join('') : '<tr><td colspan="4" class="muted" style="text-align:center">No overflow events recorded.</td></tr>';
     document.getElementById('app').innerHTML = `
       <div class="view-head">
         <div>
           <h1>Admin · 8-Sheet Google Workspace Registry &amp; Overflow Watch</h1>
-          <p>Live spreadsheet IDs built in Google Drive plus W-1/W-2 OSD row 2211 overflow protection.</p>
+          <p>Live spreadsheet IDs plus real sync status from Worker cursors — stakeholder sheets are polled every minute; the Merchant KAM Master syncs on demand from Admin.</p>
         </div>
         <button class="btn warn-btn" id="simOvfBtn">+ Simulate OSD Row Overflow</button>
       </div>
@@ -5332,13 +5143,11 @@ import {
       <div class="dash-grid">
         <section class="dc s7">
           <h2>8 Live Google Sheets (Hub-and-Spoke)</h2>
-          <div class="subt">All spreadsheets configured in Asia/Dhaka timezone</div>
+          <div class="subt">Status = last successful Worker sync (Asia/Dhaka)</div>
           <div class="tbl-wrap">
             <table class="clean">
-              <thead><tr><th>Spreadsheet</th><th>Live Google Sheet ID</th><th>Status</th></tr></thead>
-              <tbody>
-                ${SHEET_REGISTRY.map(s => `<tr><td><b>${esc(s.name)}</b><div class="muted" style="font-size:11.5px">${esc(s.tabs)}</div></td><td class="mono muted">${esc(s.id)}</td><td><span class="pill good">${ic('check', 'sm')} ${esc(s.status)}</span></td></tr>`).join('')}
-              </tbody>
+              <thead><tr><th>Spreadsheet</th><th>Live Google Sheet ID</th><th>Sync Status</th></tr></thead>
+              <tbody id="sheetStatusBody"><tr><td colspan="3" class="muted" style="text-align:center">Loading live sync status…</td></tr></tbody>
             </table>
           </div>
         </section>
@@ -5349,9 +5158,7 @@ import {
           <div class="tbl-wrap">
             <table class="clean">
               <thead><tr><th>Ref</th><th>Global ID</th><th>Row</th><th>Time</th></tr></thead>
-              <tbody>
-                ${OVERFLOW_LOG.map(o => `<tr><td class="mono">${esc(o.id)}</td><td class="mono"><b>${esc(o.globalId)}</b></td><td><span class="pill warn">${o.zone} #${o.sheetRow}</span></td><td class="muted">${fmtTimeAMPM(o.at)}</td></tr>`).join('')}
-              </tbody>
+              <tbody>${overflowRows}</tbody>
             </table>
           </div>
         </section>
@@ -5366,8 +5173,35 @@ import {
       showToast(`Simulated OSD row ${row} overflow — ${gid} safely persisted in Supabase!`);
       renderAdminSheets();
     });
-  }
 
+    (async () => {
+      const tbody = document.getElementById('sheetStatusBody');
+      if (!tbody) return;
+      const rowFor = (sh, cursors) => {
+        const cur = cursors[sh.cursorKey];
+        let statusHtml;
+        if (!cur) {
+          statusHtml = `<span class="pill warn">${ic('alert', 'sm')} ${sh.cursorKey === 'KAM_MASTER' ? 'Not synced yet' : 'Awaiting first poll'}</span>`;
+        } else {
+          const ts = cur.last_cursor_ts || cur.updated_at;
+          const ageMin = ts ? (Date.now() - new Date(ts).getTime()) / 60000 : 9999;
+          const fresh = sh.cursorKey.startsWith('STAKEHOLDER_') ? ageMin < 16 : true;
+          statusHtml = `<span class="pill ${fresh ? 'good' : 'warn'}">${ic(fresh ? 'check' : 'alert', 'sm')} ${ts ? fmtStamp(new Date(ts)) : '—'}</span><div class="muted" style="font-size:11.5px;margin-top:3px">${esc(cur.last_run_status || '')}</div>`;
+        }
+        return `<tr><td><b>${esc(sh.name)}</b><div class="muted" style="font-size:11.5px">${esc(sh.tabs)}</div></td><td class="mono muted">${esc(sh.id)}</td><td>${statusHtml}</td></tr>`;
+      };
+      try {
+        const resp = await callWorkerApi('/api/admin/sheets-status');
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+        const cursors = data.cursors || {};
+        tbody.innerHTML = SHEET_REGISTRY.map(sh => rowFor(sh, cursors)).join('');
+      } catch (e) {
+        const errText = e instanceof Error ? e.message : 'Could not load sync status';
+        tbody.innerHTML = SHEET_REGISTRY.map(sh => `<tr><td><b>${esc(sh.name)}</b><div class="muted" style="font-size:11.5px">${esc(sh.tabs)}</div></td><td class="mono muted">${esc(sh.id)}</td><td><span class="pill warn">${ic('alert', 'sm')} Status unavailable</span><div class="muted" style="font-size:11.5px;margin-top:3px">${esc(errText)}</div></td></tr>`).join('');
+      }
+    })();
+  }
   async function renderAdminSync() {
     if (CURRENT_USER?.role !== 'admin') { showToast('Admin access required.'); STATE.tab = 'desk'; render(); return; }
     const appEl = document.getElementById('app');

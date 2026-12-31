@@ -370,6 +370,16 @@ app.get('/api/taxonomy/catalog', async (c) => {
   return c.json({ rows, count: rows.length, project: configuredProject });
 });
 
+app.get('/api/admin/sheets-status', async (c) => {
+  if (c.get('profile').role !== 'Admin') return c.json({ error: 'Admin role required' }, 403);
+  const sb = c.get('supabaseAdmin');
+  const { data, error } = await sb.from('sync_cursors').select('sync_key,last_run_status,last_cursor_ts,updated_at');
+  if (error) return c.json({ error: error.message }, 500);
+  const cursors: Record<string, any> = {};
+  (data || []).forEach((r: any) => { cursors[String(r.sync_key)] = r; });
+  return c.json({ ok: true, cursors, serverNow: new Date().toISOString() });
+});
+
 // Phase-0 Supavisor connectivity spike. Registered after JWT middleware so the
 // route requires an authenticated Admin; responses never expose driver details.
 app.get('/api/admin/diagnostics/db', async (c) => {
@@ -1252,9 +1262,12 @@ async function pollStakeholderSheets(env: Env, sb: SupabaseClient) {
     return;
   }
   for (const sheet of STAKEHOLDER_POLL_SHEETS) {
+    let pollRowsRead = 0;
+    let pollTicketsMatched = 0;
     try {
       const spreadsheetId = getTargetSheetId(env, sheet.key);
       const rows = await readSheetRange(token, spreadsheetId, 'Issues!A2:AC2000');
+      pollRowsRead = rows.length;
       const rowByTicket = new Map<string, { rowNumber: number; vals: string[] }>();
       rows.forEach((vals, idx) => {
         const id = String(vals[0] || '').trim();
@@ -1274,6 +1287,7 @@ async function pollStakeholderSheets(env: Env, sb: SupabaseClient) {
           continue;
         }
         if (!tickets?.length) continue;
+        pollTicketsMatched += tickets.length;
         const ticketIds = tickets.map((t) => t.ticket_id as string);
         const { data: states } = await sb
           .from('stakeholder_sheet_poll_state')
@@ -1383,6 +1397,17 @@ async function pollStakeholderSheets(env: Env, sb: SupabaseClient) {
       }
     } catch (e) {
       console.error('Sheet poll failed for', sheet.key, e);
+    } finally {
+      try {
+        await sb.from('sync_cursors').upsert({
+          sync_key: `STAKEHOLDER_${sheet.key}`,
+          last_cursor_ts: new Date().toISOString(),
+          last_run_status: `Polled ${pollRowsRead} rows · ${pollTicketsMatched} tickets matched`,
+          updated_at: new Date().toISOString(),
+        });
+      } catch (e) {
+        console.error('Sheet poll cursor write failed', sheet.key, e);
+      }
     }
   }
 }
