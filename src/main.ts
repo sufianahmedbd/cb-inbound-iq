@@ -2642,11 +2642,17 @@ import {
                   <select id="issueSubcategorySelect" ${c.issueCategory?'':'disabled'}><option value="">Choose sub issue...</option>${issueSubs.map(entry => `<option value="${esc(entry.subcategory_name)}" ${c.issueSubcategory===entry.subcategory_name?'selected':''}>${esc(entry.subcategory_name)}</option>`).join('')}</select>
                 </label>
               </div>
-              <div class="quick-pick-row" aria-label="Quick pick issue category">
-                ${issueCategories.slice(0, 8).map(name => `<button type="button" class="btn xs ${c.issueCategory===name?'pri':''}" data-issue-category-pick="${esc(name)}">${esc(name)}</button>`).join('')}
+              <div class="pick-section" aria-label="Quick pick issue category">
+                <div class="pick-head"><span>Issue Category — quick pick</span><small>or use the dropdown above</small></div>
+                <div class="pick-grid pick-grid-cat">
+                  ${issueCategories.slice(0, 8).map(name => `<button type="button" class="pick-tile ${c.issueCategory===name?'on':''}" data-issue-category-pick="${esc(name)}"><b>${esc(name)}</b><small>${ISSUE_TAXONOMY_CATALOG.filter(entry => entry.category_name === name && entry.lifecycle_status === 'active').length} subcategories</small></button>`).join('')}
+                </div>
               </div>
-              ${c.issueCategory ? `<div class="quick-pick-row" aria-label="Quick pick subcategory">
-                ${issueSubs.slice(0, 10).map(entry => `<button type="button" class="btn xs ${c.issueSubcategory===entry.subcategory_name?'pri':''}" data-issue-subcategory-pick="${esc(entry.subcategory_name)}">${esc(entry.subcategory_name)}</button>`).join('')}
+              ${c.issueCategory ? `<div class="pick-section pick-sub" aria-label="Quick pick subcategory">
+                <div class="pick-head"><span>Sub Category — ${esc(c.issueCategory)}</span><small>${issueSubs.length} option${issueSubs.length === 1 ? '' : 's'} · tap one tile</small></div>
+                <div class="pick-grid pick-grid-sub">
+                  ${issueSubs.slice(0, 10).map(entry => `<button type="button" class="pick-tile ${c.issueSubcategory===entry.subcategory_name?'on':''}" data-issue-subcategory-pick="${esc(entry.subcategory_name)}" title="${esc(entry.when_to_select || '')}"><b>${esc(entry.subcategory_name)}</b>${entry.when_to_select ? `<small>${esc(entry.when_to_select)}</small>` : ''}</button>`).join('')}
+                </div>
               </div>` : ''}
               ${noteSuggestions.length ? `<div class="edge-box" style="margin-top:10px">
                 <b>${ic('zap', 'sm')} ${isAdminView() ? 'Suggested from your note (keyword match — tap to apply)' : 'Suggested from your note — tap to use'}</b>
