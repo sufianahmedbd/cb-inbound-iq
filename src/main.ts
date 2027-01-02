@@ -552,6 +552,8 @@ import {
     boardFilter: { team: '', q: '', chip: 'all' },
     deskPanels: { callbacks: false, history: false, routing: false },
     deskTop: null as any,
+    boardTop: null as any,
+    streamTop: null as any,
     boardView: 'list',
     exportSelTickets: [],
     exportSelLogs: [],
@@ -821,6 +823,51 @@ import {
     });
   }
 
+  function openPageTopCustomizer(kind) {
+    const root = document.getElementById('modalRoot'); if (!root) return;
+    const isBoard = kind === 'board';
+    const stateKey = isBoard ? 'boardTop' : 'streamTop';
+    const load = isBoard ? loadBoardTopPrefs : loadStreamTopPrefs;
+    const persist = isBoard ? persistBoardTopPrefs : persistStreamTopPrefs;
+    const rerender = isBoard ? renderFollowUpBoard : renderActivityStream;
+    const prefs = STATE[stateKey] || (STATE[stateKey] = load());
+    const defs = isBoard ? [
+      ['callbacks', 'Active callbacks', 'Cards at the top with Claim & Call for waiting callbacks'],
+      ['teams', 'Queues by Team', 'Team count cards used to filter the list by queue'],
+      ['saves', 'Saved views bar', 'Saved-views dropdown and Save current view'],
+      ['intro', 'Page intro text', 'Short description line under the page title'],
+    ] : [
+      ['reminders', 'Due callbacks & reminders', 'Left panel with callbacks and reminders due'],
+      ['intro', 'Page intro text', 'Short description line under the page title'],
+    ];
+    const row = (key, label, hint) => `<label style="display:flex;gap:9px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer"><input type="checkbox" data-page-top="${key}" ${prefs[key] ? 'checked' : ''} style="margin-top:2px"><span><b style="font-size:13px">${label}</b><div class="muted" style="font-size:11.5px">${hint}</div></span></label>`;
+    root.innerHTML = `
+      <div class="modal-backdrop" id="pageTopBackdrop">
+        <div class="modal-box" style="width:min(480px,100%)" role="dialog" aria-label="${isBoard ? 'Follow-Ups top bar' : 'Activity Stream top bar'}">
+          <div class="modal-head"><b style="font-size:14px">${isBoard ? 'Follow-Ups &amp; Callbacks top bar' : 'Activity Stream top bar'}</b><span class="muted" style="font-size:11px">Saved for your login on this device</span></div>
+          <div class="modal-body" style="padding:12px">
+            ${defs.map(d => row(d[0], d[1], d[2])).join('')}
+            <p class="muted" style="font-size:12px;margin:4px 0 10px">Uncheck everything to hide the top section completely. The <b>Top bar</b> button stays available so you can bring it back anytime. Search and filters always stay visible.</p>
+            <div style="display:flex;gap:8px;justify-content:flex-end">
+              <button type="button" class="btn sm" id="pageTopHideAllBtn">Hide all</button>
+              <button type="button" class="btn sm pri" id="pageTopCloseBtn">Done</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    const closeTop = () => { root.innerHTML = ''; };
+    document.getElementById('pageTopBackdrop').addEventListener('mousedown', e => { if (e.target.id === 'pageTopBackdrop') closeTop(); });
+    document.getElementById('pageTopCloseBtn')?.addEventListener('click', closeTop);
+    root.querySelectorAll('[data-page-top]').forEach(cb => cb.addEventListener('change', () => {
+      const p = STATE[stateKey] || (STATE[stateKey] = load());
+      p[cb.dataset.pageTop] = cb.checked; persist(p); rerender();
+    }));
+    document.getElementById('pageTopHideAllBtn')?.addEventListener('click', () => {
+      const allOff = {}; defs.forEach(d => { allOff[d[0]] = false; });
+      STATE[stateKey] = allOff; persist(allOff); rerender(); closeTop();
+    });
+  }
+
   function openPhraseBank(targetId) {
     const root = document.getElementById('modalRoot'); if (!root) return;
     root.innerHTML = `
@@ -1018,6 +1065,16 @@ import {
   function deskTopKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${DESK_TOP_KEY}:${id}`; }
   function loadDeskTopPrefs() { try { const v = JSON.parse(localStorage.getItem(deskTopKey()) || 'null'); if (v && typeof v === 'object') return { setup: v.setup !== false, presets: v.presets !== false, callbacks: v.callbacks !== false, saves: v.saves !== false }; } catch (e) {} return { setup: true, presets: true, callbacks: true, saves: true }; }
   function persistDeskTopPrefs(p) { try { localStorage.setItem(deskTopKey(), JSON.stringify(p)); } catch (e) {} }
+
+  const BOARD_TOP_KEY = 'carrybee_inboundiq_board_top_v1';
+  function boardTopKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${BOARD_TOP_KEY}:${id}`; }
+  function loadBoardTopPrefs() { try { const v = JSON.parse(localStorage.getItem(boardTopKey()) || 'null'); if (v && typeof v === 'object') return { callbacks: v.callbacks !== false, teams: v.teams !== false, saves: v.saves !== false, intro: v.intro !== false }; } catch (e) {} return { callbacks: true, teams: true, saves: true, intro: true }; }
+  function persistBoardTopPrefs(p) { try { localStorage.setItem(boardTopKey(), JSON.stringify(p)); } catch (e) {} }
+
+  const STREAM_TOP_KEY = 'carrybee_inboundiq_stream_top_v1';
+  function streamTopKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${STREAM_TOP_KEY}:${id}`; }
+  function loadStreamTopPrefs() { try { const v = JSON.parse(localStorage.getItem(streamTopKey()) || 'null'); if (v && typeof v === 'object') return { reminders: v.reminders !== false, intro: v.intro !== false }; } catch (e) {} return { reminders: true, intro: true }; }
+  function persistStreamTopPrefs(p) { try { localStorage.setItem(streamTopKey(), JSON.stringify(p)); } catch (e) {} }
 
   const SAVED_FILTERS_KEY = 'carrybee_inboundiq_saved_filters_v1';
   function savedFiltersKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${SAVED_FILTERS_KEY}:${id}`; }
@@ -3428,21 +3485,23 @@ import {
     const sel = ISSUES.find(x => x.id === STATE.selectedIssueId);
     const detailMode = STATE.boardView === 'detail' && !!sel;
     const canExport = ROLES[STATE.role] && ROLES[STATE.role].canExport;
+    const boardTop = STATE.boardTop || (STATE.boardTop = loadBoardTopPrefs());
 
     document.getElementById('app').innerHTML = `
       <div class="view-head">
         <div>
           <h1>${canActAsSupervisor(STATE.role) ? 'All Team Issues & Callback Queue' : 'Follow-Ups, Callbacks & Issue Timelines'}</h1>
-          <p>${isAdminView() ? 'Pending callbacks with 10-min anti-double-dial lock + 5-step progress, 3-layer Global Ops &amp; Stakeholder Hard Closure Gate.' : 'Pending callbacks with a 10-minute call lock, progress steps and closure checks.'}</p>
+          ${boardTop.intro ? `<p>${isAdminView() ? 'Pending callbacks with 10-min anti-double-dial lock + 5-step progress, 3-layer Global Ops &amp; Stakeholder Hard Closure Gate.' : 'Pending callbacks with a 10-minute call lock, progress steps and closure checks.'}</p>` : ''}
         </div>
         <div style="display:flex;gap:8px;align-items:center">
           ${canExport ? `<button class="btn sm" id="exportIssuesBtn">${ic('download', 'sm')} ${isAdminView() ? 'Export Team CSV (BOM)' : 'Export CSV'}</button>` : ''}
           ${canExport ? `<button type="button" class="btn sm" id="exportSelectedIssuesBtn" ${STATE.exportSelTickets.length ? '' : 'disabled'}>Export selected (<span id="exportSelTicketCount">${STATE.exportSelTickets.length}</span>)</button>` : ''}
+          <button type="button" class="btn sm soft" id="boardTopCustomizeBtn" title="Choose what to show at the top of this page">${ic('sliders', 'sm')} Top bar</button>
           ${canActAsAgent(STATE.role) ? `<button class="btn pri" id="goDeskBtn">${ic('phone', 'sm')} Log Call</button>` : ''}
         </div>
       </div>
 
-      ${cbs.length ? `
+      ${cbs.length && boardTop.callbacks ? `
         <details class="callback-queue-disclosure" open>
           <summary>${ic('calendar', 'sm')} ${isAdminView() ? `Active Callback Follow-Up Queue (${cbs.length}) · 10-Min Agent Claim Lock` : `Active callbacks (${cbs.length}) — tap Claim &amp; Call to lock for 10 minutes`}</summary>
           <div class="cb-strip">
@@ -3471,7 +3530,7 @@ import {
         </details>
       ` : ''}
 
-      <details class="team-strip-disclosure" open ${detailMode ? 'style="display:none"' : ''}>
+      <details class="team-strip-disclosure" open ${detailMode || !boardTop.teams ? 'style="display:none"' : ''}>
         <summary>Queues by Team</summary>
         <div class="team-strip" id="teamStrip">
         ${[{ key: '', short: 'All Queues', color: 'var(--ink)' }].concat(TEAMS).map(tm => {
@@ -3494,7 +3553,7 @@ import {
         <button class="fchip ${f.chip === 'reopen' ? 'on' : ''}" data-chip="reopen">${ic('repeat', 'sm')} Reopened (${ISSUES.filter(x => x.reopened).length})</button>
       </div>
 
-      <div class="toolbar" style="margin-top:6px;align-items:center${detailMode ? ';display:none' : ''}">
+      <div class="toolbar" style="margin-top:6px;align-items:center${detailMode || !boardTop.saves ? ';display:none' : ''}">
         <select id="savedFilterSel" title="Apply a saved board view" style="min-width:170px"></select>
         <button type="button" class="btn sm" id="saveFilterBtn">${ic('tag', 'sm')} Save current view</button>
         <button type="button" class="btn sm warn-btn" id="delFilterBtn" style="display:none">Delete view</button>
@@ -3549,6 +3608,7 @@ import {
 
     const gd = document.getElementById('goDeskBtn');
     if (gd) gd.addEventListener('click', () => { STATE.tab = 'desk'; render(); });
+    document.getElementById('boardTopCustomizeBtn')?.addEventListener('click', () => openPageTopCustomizer('board'));
     const issueExportRow = t => [t.id, t.globalId || '', isAdminView() ? t.track : displayOwner(t.owner), displayOwner(t.owner), t.callerName, t.phone, isAdminView() ? `${t.reasonCode} ${t.reasonName}` : plainText(t.reasonName), displayPriority(t.prio), t.status, fmtStamp(t.createdAt)];
     const issueExportHeaders = ['Ticket ID', 'Global ID', isAdminView() ? 'Track' : 'Queue', 'Owner', 'Merchant/Caller', 'Phone', 'Reason', 'Priority', 'Status', 'Created'];
     const expIss = document.getElementById('exportIssuesBtn');
@@ -4153,6 +4213,7 @@ import {
      ======================================================================== */
   function renderActivityStream() {
     const isSup = canActAsSupervisor(STATE.role);
+    const streamTop = STATE.streamTop || (STATE.streamTop = loadStreamTopPrefs());
     const ticketRems = ISSUES.filter(t => t.status !== 'Closed' && (t.reminderAt || t.awaitingConfirm));
     const cbs = pendingCallbacks();
     const logOnlyEvents = CALL_LOGS.filter(l => !l.ticketId).map(l => ({
@@ -4178,8 +4239,9 @@ import {
       <div class="view-head">
         <div>
           <h1>${isSup ? (isAdminView() ? 'Log-Only Live Desk Activity' : 'Live Desk Activity') : 'Activity Stream & Upcoming Reminders'}</h1>
-          <p>${isSup ? (isAdminView() ? 'Real-time floor monitor of non-ticketed (Log-Only) FCR calls, dropped/no-answer attempts, and live desk interactions.' : 'Live monitor of calls without a ticket, dropped or unanswered calls, and desk activity.') : (isAdminView() ? 'Chronological pulse of every call, non-ticketed log, escalation, sheet sync, chase, and callback reminder.' : 'Recent activity in time order — calls, escalations, team updates, chases and callback reminders.')}</p>
+          ${streamTop.intro ? `<p>${isSup ? (isAdminView() ? 'Real-time floor monitor of non-ticketed (Log-Only) FCR calls, dropped/no-answer attempts, and live desk interactions.' : 'Live monitor of calls without a ticket, dropped or unanswered calls, and desk activity.') : (isAdminView() ? 'Chronological pulse of every call, non-ticketed log, escalation, sheet sync, chase, and callback reminder.' : 'Recent activity in time order — calls, escalations, team updates, chases and callback reminders.')}</p>` : ''}
         </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <div class="seg-ctl" id="sfCtl">
           <button data-sf="log_only" class="${STATE.streamFilter === 'log_only' ? 'on' : ''}">${isAdminView() ? `Log-Only (${logOnlyEvents.length})` : `Calls without a ticket (${logOnlyEvents.length})`}</button>
           <button data-sf="all" class="${STATE.streamFilter === 'all' ? 'on' : ''}">All Activity</button>
@@ -4187,10 +4249,12 @@ import {
           <button data-sf="ops" class="${STATE.streamFilter === 'ops' ? 'on' : ''}">${isAdminView() ? 'Ops &amp; Sheet Syncs' : 'Team updates'}</button>
           <button data-sf="done" class="${STATE.streamFilter === 'done' ? 'on' : ''}">Resolutions</button>
         </div>
+          <button type="button" class="btn sm soft" id="streamTopCustomizeBtn" title="Choose what to show at the top of this page">${ic('sliders', 'sm')} Top bar</button>
+        </div>
       </div>
 
-      <div class="stream-grid">
-        <aside class="panel sticky">
+      <div class="stream-grid ${streamTop.reminders ? '' : 'stream-grid-single'}">
+        <aside class="panel sticky" ${streamTop.reminders ? '' : 'style="display:none"'}>
           <div class="panel-pad">
             <div class="eyebrow" style="display:flex;justify-content:space-between;margin-bottom:11px">
               <span>Due Callbacks &amp; Reminders</span>
@@ -4240,6 +4304,7 @@ import {
     `;
 
     document.querySelectorAll('#sfCtl button').forEach(b => b.addEventListener('click', () => { STATE.streamFilter = b.dataset.sf; renderActivityStream(); }));
+    document.getElementById('streamTopCustomizeBtn')?.addEventListener('click', () => openPageTopCustomizer('stream'));
     document.querySelectorAll('[data-cb-dial]').forEach(b => b.addEventListener('click', () => startOutgoingCallback(b.dataset.cbDial)));
     document.querySelectorAll('[data-cb-snooze]').forEach(b => b.addEventListener('click', () => snoozeCallback(b.dataset.cbSnooze)));
     document.querySelectorAll('[data-open-tick]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.openTick; STATE.tab = 'followups'; STATE.boardView = 'detail'; render(); }));
