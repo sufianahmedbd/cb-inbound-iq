@@ -561,6 +561,49 @@ app.put('/api/admin/user-menu-access', async (c) => {
   return c.json({ ok: true, user_id: target.id, allowed_tabs: allowedTabs });
 });
 
+// Theme & Mood palette enablement (Admin-managed, read by every signed-in user).
+app.get('/api/ui-theme-prefs', async (c) => {
+  const defaults = { light: { v1: true, v2: true, v3: true }, dark: { v1: true, v2: true, v3: true } };
+  const sb = c.get('supabaseAdmin');
+  if (!sb) return c.json({ ok: true, enabled: defaults });
+  const { data } = await sb.from('app_ui_settings').select('value').eq('key', 'ui_theme_palettes').maybeSingle();
+  const v: any = (data as any)?.value || {};
+  const enabled = {
+    light: { v1: true, v2: v?.light?.v2 !== false, v3: v?.light?.v3 !== false },
+    dark: { v1: true, v2: v?.dark?.v2 !== false, v3: v?.dark?.v3 !== false },
+  };
+  return c.json({ ok: true, enabled });
+});
+
+app.put('/api/admin/ui-theme-prefs', async (c) => {
+  const actor = c.get('profile');
+  if (actor.role !== 'Admin') return c.json({ error: 'Admin role required' }, 403);
+  if (!c.env.CRM_SUPABASE_SERVICE_ROLE_KEY) return c.json({ error: 'Service role is required for theme settings' }, 503);
+  const body = await c.req.json<{ enabled?: any }>().catch((): { enabled?: any } => ({}));
+  const src: any = body?.enabled || {};
+  const enabled = {
+    light: { v1: true, v2: src?.light?.v2 !== false, v3: src?.light?.v3 !== false },
+    dark: { v1: true, v2: src?.dark?.v2 !== false, v3: src?.dark?.v3 !== false },
+  };
+  const sb = c.get('supabaseAdmin');
+  const { error } = await sb.from('app_ui_settings').upsert({
+    key: 'ui_theme_palettes',
+    value: enabled,
+    updated_by: actor.id || null,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: 'key' });
+  if (error) return c.json({ error: error.message }, 500);
+  await sb.from('audit_logs').insert({
+    actor_id: actor.id,
+    actor_name: actor.username,
+    actor_role: actor.role,
+    action: 'UI_THEME_PALETTES_UPDATED',
+    scope: `Light V2 ${enabled.light.v2 ? 'on' : 'off'} · Light V3 ${enabled.light.v3 ? 'on' : 'off'} · Dark V2 ${enabled.dark.v2 ? 'on' : 'off'} · Dark V3 ${enabled.dark.v3 ? 'on' : 'off'}`,
+    row_count: 4,
+  });
+  return c.json({ ok: true, enabled });
+});
+
 // Admin-only import of the linked proposed tracker taxonomy into CRM as reference rows.
 app.post('/api/admin/taxonomy/import-reference', async (c) => {
   const actor = c.get('profile');

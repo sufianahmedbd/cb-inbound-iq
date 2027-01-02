@@ -986,6 +986,22 @@ export async function updateUserMenuAccess(userId: string, allowedTabs: string[]
   return resp.ok ? { ok: true } : { ok: false, error: json.error || `HTTP ${resp.status}` };
 }
 
+export async function fetchUiThemePrefs(): Promise<{ enabled: any }> {
+  const defaults = { light: { v1: true, v2: true, v3: true }, dark: { v1: true, v2: true, v3: true } };
+  try {
+    const resp = await callWorkerApi('/api/ui-theme-prefs');
+    if (!resp.ok) return { enabled: defaults };
+    const json = (await resp.json().catch(() => ({}))) as { enabled?: any };
+    return { enabled: json.enabled && typeof json.enabled === 'object' ? json.enabled : defaults };
+  } catch (e) { return { enabled: defaults }; }
+}
+
+export async function saveUiThemePrefs(enabled: any): Promise<{ ok: boolean; enabled?: any; error?: string }> {
+  const resp = await callWorkerApi('/api/admin/ui-theme-prefs', { method: 'PUT', body: JSON.stringify({ enabled }) });
+  const json = (await resp.json().catch(() => ({}))) as { enabled?: any; error?: string };
+  return resp.ok ? { ok: true, enabled: json.enabled || enabled } : { ok: false, error: json.error || `HTTP ${resp.status}` };
+}
+
 export async function adminManageUser(payload: Record<string, any>): Promise<{ ok: boolean; user_id?: string; error?: string }> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;

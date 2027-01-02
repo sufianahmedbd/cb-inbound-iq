@@ -20,6 +20,8 @@ import {
   logCsvExportAudit,
   adminManageUser,
   updateUserMenuAccess,
+  fetchUiThemePrefs,
+  saveUiThemePrefs,
   saveIssueTaxonomyEntry,
   importIssueTaxonomyReference,
 } from './liveSync';
@@ -547,6 +549,8 @@ import {
     tab: 'desk',
     fridayBuffer: false,
     theme: 'light', // 'light' | 'soft' | 'dark'
+    themePalette: 'v1', // 'v1' | 'v2' | 'v3'
+    uiThemeEnabled: null as any,
     lastSaved: null,
     selectedIssueId: 'INB-901',
     boardFilter: { team: '', q: '', chip: 'all' },
@@ -1082,6 +1086,93 @@ import {
   function loadSideCollapsed() { try { return localStorage.getItem(sideMenuKey()) === '1'; } catch (e) { return false; } }
   function persistSideCollapsed(v) { try { localStorage.setItem(sideMenuKey(), v ? '1' : '0'); } catch (e) {} }
 
+  const THEME_PALETTES = {
+    light: {
+      v1: { name: 'Version 01 — Current', sw: ['#F1F6F4', '#ffffff', '#114C5A', '#FFC801', '#172B36'] },
+      v2: { name: 'Version 02 — Amber Graphite', sw: ['#f9a400', '#333333', '#e2e2e2', '#ffffff', '#000000'] },
+      v3: { name: 'Version 03 — Sky Blue', sw: ['#d6edf9', '#bddbed', '#aed0e8', '#a0c8e5', '#8ab6d8'] },
+    },
+    dark: {
+      v1: { name: 'Version 01 — Current', sw: ['#172B36', '#1D3542', '#114C5A', '#FFC801', '#F1F6F4'] },
+      v2: { name: 'Version 02 — Deep Forest', sw: ['#112b08', '#1b4a07', '#0f3b07', '#132108', '#0a340e'] },
+      v3: { name: 'Version 03 — Warm Sunset', sw: ['#e59850', '#974e22', '#538e7a', '#fadf69', '#633c17'] },
+    },
+  };
+  const THEME_PREF_KEY = 'carrybee_inboundiq_theme_v1';
+  function themePrefKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${THEME_PREF_KEY}:${id}`; }
+  function loadThemePref() {
+    try {
+      const v = JSON.parse(localStorage.getItem(themePrefKey()) || 'null');
+      if (v && typeof v === 'object') return { mood: ['light', 'soft', 'dark'].includes(v.mood) ? v.mood : 'light', palette: ['v1', 'v2', 'v3'].includes(v.palette) ? v.palette : 'v1' };
+    } catch (e) {}
+    return { mood: 'light', palette: 'v1' };
+  }
+  function persistThemePref() { try { localStorage.setItem(themePrefKey(), JSON.stringify({ mood: STATE.theme, palette: STATE.themePalette })); } catch (e) {} }
+  function themePaletteEnabled(mood, palette) {
+    if (palette === 'v1') return true;
+    const role = String(CURRENT_USER?.role || STATE.role || '').toLowerCase();
+    if (role === 'admin') return true;
+    const en = STATE.uiThemeEnabled;
+    if (!en || typeof en !== 'object') return true;
+    const fam = mood === 'dark' ? 'dark' : 'light';
+    return en[fam]?.[palette] !== false;
+  }
+  function applyThemeMood() {
+    const mood = ['light', 'soft', 'dark'].includes(STATE.theme) ? STATE.theme : 'light';
+    let pal = ['v1', 'v2', 'v3'].includes(STATE.themePalette) ? STATE.themePalette : 'v1';
+    if (!themePaletteEnabled(mood, pal)) pal = 'v1';
+    STATE.theme = mood; STATE.themePalette = pal;
+    document.documentElement.setAttribute('data-theme', mood);
+    document.documentElement.setAttribute('data-palette', pal);
+    persistThemePref();
+    const btn = document.getElementById('themeMoodBtn');
+    if (btn) btn.classList.toggle('on', pal !== 'v1' || mood !== 'light');
+  }
+  async function refreshUiThemePrefs() {
+    try {
+      const { enabled } = await fetchUiThemePrefs();
+      STATE.uiThemeEnabled = enabled;
+      const saved = loadThemePref();
+      STATE.theme = saved.mood; STATE.themePalette = saved.palette;
+      applyThemeMood();
+      const pop = document.getElementById('themeMoodPop');
+      if (pop && !pop.hidden) renderThemeMoodPop();
+      if (STATE.tab === 'admin_rules') renderAdminRules();
+      else if (STATE.tab === 'mgmt_team') renderMgmtTeam();
+    } catch (e) {}
+  }
+  function renderThemeMoodPop() {
+    const pop = document.getElementById('themeMoodPop'); if (!pop) return;
+    const mood = STATE.theme || 'light';
+    const fam = mood === 'dark' ? 'dark' : 'light';
+    const pals = THEME_PALETTES[fam];
+    const moodBtn = (k, lbl) => `<button type="button" class="tm-mood-opt ${mood === k ? 'on' : ''}" data-tm-mood="${k}">${lbl}</button>`;
+    const palRow = (v) => {
+      const pal = pals[v];
+      const en = themePaletteEnabled(mood, v);
+      const on = STATE.themePalette === v;
+      return `<button type="button" class="tm-pal-opt ${on ? 'on' : ''} ${en ? '' : 'off'}" data-tm-palette="${v}" ${en ? '' : 'disabled'}><span class="tm-sw">${pal.sw.map(cc => `<i style="background:${cc}"></i>`).join('')}</span><span class="tm-pal-name">${esc(pal.name)}</span><span class="tm-pal-state">${en ? (on ? 'Selected' : 'Tap to use') : 'Off — Admin'}</span></button>`;
+    };
+    pop.innerHTML = `
+      <div class="tm-title">Theme &amp; Mood</div>
+      <div class="tm-label">Mood</div>
+      <div class="tm-moods">${moodBtn('light', 'Light')}${moodBtn('soft', 'Soft')}${moodBtn('dark', 'Dark')}</div>
+      ${mood === 'soft' ? '<p class="tm-note">Soft softens whichever palette you pick.</p>' : ''}
+      <div class="tm-label">Colour palette — ${mood === 'dark' ? 'Dark' : 'Light'} mood</div>
+      <div class="tm-pals">${['v1', 'v2', 'v3'].map(palRow).join('')}</div>
+      <p class="tm-note">Saved for your login on this device. Extra palettes appear here once Admin enables them.</p>`;
+    pop.querySelectorAll('[data-tm-mood]').forEach(b => b.addEventListener('click', () => {
+      STATE.theme = b.dataset.tmMood; applyThemeMood();
+      if (STATE.tab === 'mgmt_team') renderMgmtTeam();
+      renderThemeMoodPop();
+    }));
+    pop.querySelectorAll('[data-tm-palette]').forEach(b => b.addEventListener('click', () => {
+      STATE.themePalette = b.dataset.tmPalette; applyThemeMood();
+      if (STATE.tab === 'mgmt_team') renderMgmtTeam();
+      renderThemeMoodPop();
+    }));
+  }
+
   const SAVED_FILTERS_KEY = 'carrybee_inboundiq_saved_filters_v1';
   function savedFiltersKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${SAVED_FILTERS_KEY}:${id}`; }
   function loadSavedFilters() { try { const v = JSON.parse(localStorage.getItem(savedFiltersKey()) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
@@ -1233,6 +1324,7 @@ import {
     document.getElementById('appShell').hidden = false;
     document.getElementById('userChipName').textContent = `${user.username}`;
     document.getElementById('userChip').title = `${user.username} (${user.email}) · Role: ${user.role.toUpperCase()} · Team: ${user.team}`;
+    refreshUiThemePrefs();
 
     // Strict RBAC enforcement in header: Only Admin can preview other role views; non-Admins are locked to their role
     const rs = document.getElementById('roleSwitcher');
@@ -1778,14 +1870,24 @@ import {
     render();
   });
 
-  document.getElementById('themeSwitcher').addEventListener('click', e => {
-    const btn = e.target.closest('button[data-theme-set]');
-    if (!btn) return;
-    STATE.theme = btn.dataset.themeSet;
-    document.documentElement.setAttribute('data-theme', STATE.theme);
-    document.querySelectorAll('#themeSwitcher button').forEach(x => x.classList.toggle('active', x.dataset.themeSet === STATE.theme));
-    if (STATE.tab === 'mgmt_team') renderMgmtTeam();
-  });
+  {
+    const savedTheme = loadThemePref();
+    STATE.theme = savedTheme.mood; STATE.themePalette = savedTheme.palette;
+    applyThemeMood();
+    refreshUiThemePrefs();
+    const themeMoodBtn = document.getElementById('themeMoodBtn');
+    const themeMoodPop = document.getElementById('themeMoodPop');
+    const closeThemeMoodPop = () => { if (themeMoodPop) themeMoodPop.hidden = true; if (themeMoodBtn) themeMoodBtn.setAttribute('aria-expanded', 'false'); };
+    themeMoodBtn?.addEventListener('click', e => {
+      e.stopPropagation();
+      if (!themeMoodPop) return;
+      if (themeMoodPop.hidden) { refreshUiThemePrefs(); renderThemeMoodPop(); themeMoodPop.hidden = false; themeMoodBtn.setAttribute('aria-expanded', 'true'); }
+      else closeThemeMoodPop();
+    });
+    themeMoodPop?.addEventListener('click', e => e.stopPropagation());
+    document.addEventListener('click', closeThemeMoodPop);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeThemeMoodPop(); });
+  }
 
   setInterval(() => {
     const cl = document.getElementById('liveClock');
@@ -5853,6 +5955,8 @@ import {
 
   function renderAdminRules() {
     const activeCount = USERS.filter(u => u.active).length;
+    const themeEn = STATE.uiThemeEnabled && typeof STATE.uiThemeEnabled === 'object' ? STATE.uiThemeEnabled : { light: { v2: true, v3: true }, dark: { v2: true, v3: true } };
+    const themeChk = (fam, ver, label) => `<label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;cursor:pointer"><input type="checkbox" data-theme-palette="${fam}:${ver}" ${themeEn[fam]?.[ver] !== false ? 'checked' : ''} style="width:auto;min-height:0"> ${label}</label>`;
     document.getElementById('app').innerHTML = `
       <div class="view-head">
         <div>
@@ -5865,6 +5969,18 @@ import {
         </div>
       </div>
       <p id="poolerTestResult" class="muted" role="status" aria-live="polite" style="margin:-8px 0 14px;font-size:12px">Phase 0 · Verify Worker → Supavisor transaction-pooler connectivity.</p>
+
+      <section class="panel panel-pad" style="margin-bottom:16px">
+        <div class="eyebrow" style="margin-bottom:6px">Theme &amp; Mood — Colour Palettes for Users</div>
+        <p class="muted" style="font-size:12.5px;margin:0 0 10px">Version 01 (Current) is always available. Switch Version 02 / 03 on or off per mood — users see the change in their Theme &amp; Mood menu. Admins always see every palette.</p>
+        <div style="display:flex;gap:16px;flex-wrap:wrap">
+          ${themeChk('light', 'v2', 'Light · Version 02 — Amber Graphite')}
+          ${themeChk('light', 'v3', 'Light · Version 03 — Sky Blue')}
+          ${themeChk('dark', 'v2', 'Dark · Version 02 — Deep Forest')}
+          ${themeChk('dark', 'v3', 'Dark · Version 03 — Warm Sunset')}
+        </div>
+        <p id="themePrefMsg" class="muted" style="font-size:12px;margin:8px 0 0" role="status"></p>
+      </section>
 
       <div class="dash-grid">
         <section class="dc s12">
@@ -6093,6 +6209,24 @@ import {
     });
 
     const actorName = CURRENT_USER ? CURRENT_USER.username : ROLES.admin.persona;
+    document.querySelectorAll('[data-theme-palette]').forEach(cb => cb.addEventListener('change', async () => {
+      const [fam, ver] = cb.dataset.themePalette.split(':');
+      const cur = STATE.uiThemeEnabled && typeof STATE.uiThemeEnabled === 'object' ? STATE.uiThemeEnabled : { light: { v1: true, v2: true, v3: true }, dark: { v1: true, v2: true, v3: true } };
+      const next = { light: { v1: true, v2: cur.light?.v2 !== false, v3: cur.light?.v3 !== false }, dark: { v1: true, v2: cur.dark?.v2 !== false, v3: cur.dark?.v3 !== false } };
+      next[fam][ver] = cb.checked;
+      const msg = document.getElementById('themePrefMsg');
+      try {
+        const res = await saveUiThemePrefs(next);
+        if (!res.ok) throw new Error(res.error || 'save failed');
+        STATE.uiThemeEnabled = res.enabled || next;
+        if (msg) msg.textContent = 'Saved — palette access updated for all users.';
+        showToast('Theme palette access updated.');
+      } catch (err) {
+        cb.checked = !cb.checked;
+        if (msg) msg.textContent = `Could not save: ${err instanceof Error ? err.message : 'error'}`;
+      }
+    }));
+
     const persistMenuAssignment = async (user, allowedTabs) => {
       const res = await updateUserMenuAccess(user.id, allowedTabs);
       if (!res.ok) {

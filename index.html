@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="light" data-palette="v1">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -121,19 +121,12 @@
       </button>
 
       <!-- 3 Theme Modes: Light | Soft | Dark -->
-      <div class="theme-switcher" id="themeSwitcher" role="group" aria-label="Theme Mode">
-        <button type="button" data-theme-set="light" class="active" title="Light Mode (Arctic Powder)">
-          <svg class="ic sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-          Light
+      <div class="theme-mood-wrap">
+        <button type="button" class="top-pill" id="themeMoodBtn" aria-haspopup="dialog" aria-expanded="false" title="Theme & Mood — choose mood and colour palette">
+          <svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          <span>Theme &amp; Mood</span>
         </button>
-        <button type="button" data-theme-set="soft" title="Soft Mode (Mystic Mint Low-Glare)">
-          <svg class="ic sm" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
-          Soft
-        </button>
-        <button type="button" data-theme-set="dark" title="Dark Mode (Oceanic Noir)">
-          <svg class="ic sm" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-          Dark
-        </button>
+        <div class="theme-mood-pop" id="themeMoodPop" hidden role="dialog" aria-label="Theme and mood options"></div>
       </div>
 
       <span class="user-chip" id="userChip" title="Signed-in Team Member">
