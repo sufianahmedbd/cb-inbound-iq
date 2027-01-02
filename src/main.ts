@@ -550,6 +550,7 @@ import {
     lastSaved: null,
     selectedIssueId: 'INB-901',
     boardFilter: { team: '', q: '', chip: 'all' },
+    deskPanels: { callbacks: false, history: false, routing: false },
     exportSelTickets: [],
     exportSelLogs: [],
     logFilter: 'all',
@@ -562,6 +563,10 @@ import {
     globalPreviewModal: null, // { mode: 'draft'|'ticket', tab: 'record'|'json', data: ... }
     call: newCallDraft()
   };
+
+  function closeDeskPanels() {
+    if (STATE.deskPanels) STATE.deskPanels = { callbacks: false, history: false, routing: false };
+  }
 
   function newCallDraft() {
     const md = loadMyDefaults() || {};
@@ -1524,6 +1529,16 @@ import {
     else if (e.key === '?') { STATE.showShortcuts = !STATE.showShortcuts; renderCallDesk(true); }
   });
 
+// Call Desk disclosure panels remember their open state during an entry
+  // (re-renders no longer auto-close them); they close on submission/reset.
+  document.addEventListener('toggle', e => {
+    const el = e.target;
+    if (!(el instanceof HTMLDetailsElement) || !STATE.deskPanels) return;
+    if (el.classList.contains('pending-callbacks-toggle')) STATE.deskPanels.callbacks = el.open;
+    else if (el.id === 'deskHistoryPanel') STATE.deskPanels.history = el.open;
+    else if (el.id === 'deskRoutingPanel') STATE.deskPanels.routing = el.open;
+  }, true);
+
   // Ctrl+K quick-find palette (P12): screens, saved views, and ticket search (local + server)
   let cmdkOpen = false;
   let cmdkActive = 0;
@@ -2326,7 +2341,7 @@ import {
       </div>
 
       ${cbs.length ? `
-        <details class="pending-callbacks-toggle">
+        <details class="pending-callbacks-toggle" ${STATE.deskPanels?.callbacks ? 'open' : ''}>
           <summary>${ic('calendar', 'sm')} ${cbs.length} Pending Callback${cbs.length === 1 ? '' : 's'} in Queue <span>Open to view quick-call buttons</span></summary>
           <div class="pending-callbacks-content">
             ${cbs.slice(0, 3).map(cb => `
@@ -2350,7 +2365,7 @@ import {
       <div class="live-grid">
         <!-- LEFT: Strict 5-Col Merchant KAM Master Lookup + E-04 completed_trips + 7-Day Repeat Guard -->
         <aside class="panel sticky">
-          <details class="desk-disclosure">
+          <details class="desk-disclosure" id="deskHistoryPanel" ${STATE.deskPanels?.history ? 'open' : ''}>
             <summary>${isAdminView() ? 'Caller &amp; 5-Col KAM Master Lookup <span>Open to view caller data and repeat guard</span>' : 'Caller History <span>View caller’s past calls and merchant info</span>'}</summary>
             <div class="panel-pad">
             <div class="sub-sec" style="margin-top:0">
@@ -2685,7 +2700,7 @@ import {
 
         <!-- RIGHT: Live Dual-Track Routing + Exact Global Category/Sub-Category + Preview Modal + E-14 Override -->
         <aside class="panel sticky">
-          <details class="desk-disclosure">
+          <details class="desk-disclosure" id="deskRoutingPanel" ${STATE.deskPanels?.routing ? 'open' : ''}>
             <summary>Routing Preview <span>${isAdminView() ? 'Open to inspect destination and payload' : 'Open to see where this goes'}</span></summary>
             <div class="panel-pad">
             ${rt ? `
@@ -3032,7 +3047,7 @@ import {
     }));
     document.querySelectorAll('[data-prio]').forEach(b => b.addEventListener('click', () => { STATE.call.prio = b.dataset.prio; STATE.call.prioEdited = true; renderCallDesk(); }));
 
-    document.getElementById('clearCallBtn').addEventListener('click', () => { stopCallTimer(); clearCallDraftStorage(); STATE.call = newCallDraft(); renderCallDesk(); });
+    document.getElementById('clearCallBtn').addEventListener('click', () => { stopCallTimer(); clearCallDraftStorage(); STATE.call = newCallDraft(); closeDeskPanels(); renderCallDesk(); });
     const hideScBtn = document.getElementById('hideShortcutsBtn');
     if (hideScBtn) hideScBtn.addEventListener('click', () => { STATE.showShortcuts = false; renderCallDesk(true); });
     const retryPendBtn = document.getElementById('retryPendingBtn');
@@ -3062,7 +3077,7 @@ import {
         .then(() => showToast(`Repeat call saved and linked to ${t.id}.`))
         .catch(error => showToast(`Repeat call save failed: ${error instanceof Error ? error.message : 'database error'}`));
       stopCallTimer();
-      STATE.call = newCallDraft();
+      STATE.call = newCallDraft(); closeDeskPanels();
       STATE.lastSaved = { issueId: t.id, msg: `Saving repeat call linked to ${t.id}…` };
       renderCallDesk();
     }));
@@ -3142,7 +3157,7 @@ import {
     STATE.tab = 'desk';
     document.querySelectorAll('#roleSwitcher button').forEach(x => x.classList.toggle('active', x.dataset.role === STATE.role));
     stopCallTimer();
-    STATE.call = newCallDraft();
+    STATE.call = newCallDraft(); closeDeskPanels();
     STATE.call.direction = 'Outgoing';
     STATE.call.outcome = 'outgoing';
     STATE.call.linkedCallbackId = cb.id;
@@ -3201,7 +3216,7 @@ import {
       stopCallTimer();
       clearCallDraftStorage();
       STATE.lastSaved = { issueId: null, msg: `Saving ${logId} to CRM…` };
-      STATE.call = newCallDraft();
+      STATE.call = newCallDraft(); closeDeskPanels();
       renderCallDesk();
       return;
     }
@@ -3340,7 +3355,7 @@ import {
     stopCallTimer();
     clearCallDraftStorage();
     STATE.lastSaved = { issueId: createdIssueId, msg: `Saving ${logId}${createdIssueId ? ` and ticket ${createdIssueId}` : ''}…` };
-    STATE.call = newCallDraft();
+    STATE.call = newCallDraft(); closeDeskPanels();
     renderCallDesk();
   }
 
