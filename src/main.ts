@@ -554,6 +554,7 @@ import {
     deskTop: null as any,
     boardTop: null as any,
     streamTop: null as any,
+    sideCollapsed: null as any,
     boardView: 'list',
     exportSelTickets: [],
     exportSelLogs: [],
@@ -1075,6 +1076,11 @@ import {
   function streamTopKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${STREAM_TOP_KEY}:${id}`; }
   function loadStreamTopPrefs() { try { const v = JSON.parse(localStorage.getItem(streamTopKey()) || 'null'); if (v && typeof v === 'object') return { reminders: v.reminders !== false, intro: v.intro !== false }; } catch (e) {} return { reminders: true, intro: true }; }
   function persistStreamTopPrefs(p) { try { localStorage.setItem(streamTopKey(), JSON.stringify(p)); } catch (e) {} }
+
+  const SIDE_MENU_KEY = 'carrybee_inboundiq_side_menu_v1';
+  function sideMenuKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${SIDE_MENU_KEY}:${id}`; }
+  function loadSideCollapsed() { try { return localStorage.getItem(sideMenuKey()) === '1'; } catch (e) { return false; } }
+  function persistSideCollapsed(v) { try { localStorage.setItem(sideMenuKey(), v ? '1' : '0'); } catch (e) {} }
 
   const SAVED_FILTERS_KEY = 'carrybee_inboundiq_saved_filters_v1';
   function savedFiltersKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${SAVED_FILTERS_KEY}:${id}`; }
@@ -1803,7 +1809,7 @@ import {
       else if (t.badge === 'open') badge = `<span class="nbadge">${openN}</span>`;
       else if (t.badge === 'logs') badge = `<span class="nbadge calm">${CALL_LOGS.length} · ${notTickN} log-only</span>`;
       else if (t.badge === 'rem') badge = `<span class="nbadge calm">${remN}</span>`;
-      return `<button data-subtab="${t.id}" class="${STATE.tab === t.id ? 'active' : ''}"${STATE.tab === t.id ? ' aria-current="page"' : ''}>${ic(t.icon)} ${t.label}${badge}</button>`;
+      return `<button data-subtab="${t.id}" class="${STATE.tab === t.id ? 'active' : ''}"${STATE.tab === t.id ? ' aria-current="page"' : ''} aria-label="${esc(t.label)}" title="${esc(t.label)}">${ic(t.icon)} ${t.label}${badge}</button>`;
     }).join('');
 
     tabsEl.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
@@ -1821,6 +1827,23 @@ import {
     const activeTab = roleTabs.find(t => t.id === STATE.tab);
     const sideCurrent = document.getElementById('sideCurrent');
     if (sideCurrent) sideCurrent.innerHTML = `<span class="side-current-label">Current page</span><span class="side-current-name">${ic(activeTab ? activeTab.icon : 'hex', 'sm')} ${esc(activeTab ? activeTab.label : STATE.tab)}</span>`;
+
+    if (STATE.sideCollapsed === null || STATE.sideCollapsed === undefined) STATE.sideCollapsed = loadSideCollapsed();
+    document.body.classList.toggle('side-collapsed', !!STATE.sideCollapsed);
+    const sideToggle = document.getElementById('sideToggleBtn');
+    if (sideToggle) {
+      sideToggle.setAttribute('aria-expanded', String(!STATE.sideCollapsed));
+      const lbl = STATE.sideCollapsed ? 'Expand menu' : 'Collapse menu';
+      sideToggle.title = lbl; sideToggle.setAttribute('aria-label', lbl);
+      sideToggle.onclick = () => {
+        STATE.sideCollapsed = !STATE.sideCollapsed;
+        persistSideCollapsed(STATE.sideCollapsed);
+        document.body.classList.toggle('side-collapsed', !!STATE.sideCollapsed);
+        sideToggle.setAttribute('aria-expanded', String(!STATE.sideCollapsed));
+        const nextLbl = STATE.sideCollapsed ? 'Expand menu' : 'Collapse menu';
+        sideToggle.title = nextLbl; sideToggle.setAttribute('aria-label', nextLbl);
+      };
+    }
   }
 
   function render() {
