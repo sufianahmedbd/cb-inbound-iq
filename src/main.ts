@@ -551,6 +551,7 @@ import {
     selectedIssueId: 'INB-901',
     boardFilter: { team: '', q: '', chip: 'all' },
     deskPanels: { callbacks: false, history: false, routing: false },
+    deskTop: null as any,
     exportSelTickets: [],
     exportSelLogs: [],
     logFilter: 'all',
@@ -785,6 +786,40 @@ import {
     return d;
   }
 
+  function openDeskTopCustomizer() {
+    const root = document.getElementById('modalRoot'); if (!root) return;
+    const prefs = STATE.deskTop || (STATE.deskTop = loadDeskTopPrefs());
+    const row = (key, label, hint) => `<label style="display:flex;gap:9px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer"><input type="checkbox" data-desk-top="${key}" ${prefs[key] ? 'checked' : ''} style="margin-top:2px"><span><b style="font-size:13px">${label}</b><div class="muted" style="font-size:11.5px">${hint}</div></span></label>`;
+    root.innerHTML = `
+      <div class="modal-backdrop" id="deskTopBackdrop">
+        <div class="modal-box" style="width:min(480px,100%)" role="dialog" aria-label="Call desk top bar">
+          <div class="modal-head"><b style="font-size:14px">Call Desk top bar</b><span class="muted" style="font-size:11px">Saved for your login on this device</span></div>
+          <div class="modal-body" style="padding:12px">
+            ${row('setup', 'Call setup bar', 'Direction, timer, phone number and Start Timer')}
+            ${row('presets', 'Test caller presets', 'Quick-fill test numbers (Admin view)')}
+            ${row('callbacks', 'Pending callbacks bar', 'Yellow bar with quick-call buttons for waiting callbacks')}
+            ${row('saves', 'Offline saves bar', 'Pink bar shown when calls are saved on this device only')}
+            <p class="muted" style="font-size:12px;margin:4px 0 10px">Uncheck everything to hide the top section completely. The <b>Top bar</b> button stays available so you can bring it back anytime.</p>
+            <div style="display:flex;gap:8px;justify-content:flex-end">
+              <button type="button" class="btn sm" id="deskTopHideAllBtn">Hide all</button>
+              <button type="button" class="btn sm pri" id="deskTopCloseBtn">Done</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    const closeTop = () => { root.innerHTML = ''; };
+    document.getElementById('deskTopBackdrop').addEventListener('mousedown', e => { if (e.target.id === 'deskTopBackdrop') closeTop(); });
+    document.getElementById('deskTopCloseBtn')?.addEventListener('click', closeTop);
+    root.querySelectorAll('[data-desk-top]').forEach(cb => cb.addEventListener('change', () => {
+      const p = STATE.deskTop || (STATE.deskTop = loadDeskTopPrefs());
+      p[cb.dataset.deskTop] = cb.checked; persistDeskTopPrefs(p); renderCallDesk();
+    }));
+    document.getElementById('deskTopHideAllBtn')?.addEventListener('click', () => {
+      STATE.deskTop = { setup: false, presets: false, callbacks: false, saves: false };
+      persistDeskTopPrefs(STATE.deskTop); renderCallDesk(); closeTop();
+    });
+  }
+
   function openPhraseBank(targetId) {
     const root = document.getElementById('modalRoot'); if (!root) return;
     root.innerHTML = `
@@ -977,6 +1012,11 @@ import {
   }
 
   function myDefaultsKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${MY_DEFAULTS_KEY}:${id}`; }
+
+  const DESK_TOP_KEY = 'carrybee_inboundiq_desk_top_v1';
+  function deskTopKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${DESK_TOP_KEY}:${id}`; }
+  function loadDeskTopPrefs() { try { const v = JSON.parse(localStorage.getItem(deskTopKey()) || 'null'); if (v && typeof v === 'object') return { setup: v.setup !== false, presets: v.presets !== false, callbacks: v.callbacks !== false, saves: v.saves !== false }; } catch (e) {} return { setup: true, presets: true, callbacks: true, saves: true }; }
+  function persistDeskTopPrefs(p) { try { localStorage.setItem(deskTopKey(), JSON.stringify(p)); } catch (e) {} }
 
   const SAVED_FILTERS_KEY = 'carrybee_inboundiq_saved_filters_v1';
   function savedFiltersKey() { const id = CURRENT_USER?.email || CURRENT_USER?.id || 'guest'; return `${SAVED_FILTERS_KEY}:${id}`; }
@@ -2298,6 +2338,7 @@ import {
     }
 
     const cbs = pendingCallbacks();
+    const topPrefs = STATE.deskTop || (STATE.deskTop = loadDeskTopPrefs());
 
     document.getElementById('app').innerHTML = `
       ${STATE.lastSaved ? `
@@ -2309,7 +2350,7 @@ import {
         </div>` : ''}
 
       <!-- Manual IP Phone Call-Tracking Bar (Zero Direct Phone/IVR Integration) -->
-      <div class="ip-callbar">
+      <div class="ip-callbar" ${topPrefs.setup ? '' : 'style="display:none"'}>
         <div class="dir-toggle" id="dirToggle">
           <button type="button" data-dir="Incoming" class="${c.direction === 'Incoming' ? 'on-in' : ''}">${ic('phone-in', 'sm')} Incoming</button>
           <button type="button" data-dir="Outgoing" class="${c.direction === 'Outgoing' ? 'on-out' : ''}">${ic('phone-out', 'sm')} Outgoing</button>
@@ -2327,7 +2368,7 @@ import {
         <input type="tel" class="phone-input" id="phoneInput" value="${esc(c.phone)}" placeholder="Enter IP Phone #" autocomplete="off">
         ${!c.startedAt ? `<button type="button" class="btn live sm" id="manualStartBtn">▶ Start Timer</button>` : ''}
 
-        ${CURRENT_USER?.role === 'admin' ? `
+        ${CURRENT_USER?.role === 'admin' && topPrefs.presets ? `
           <div class="preset-row">
             <span>Test Caller:</span>
             <button type="button" class="pchip" data-preset="01711223344">KAM Merchant</button>
@@ -2340,7 +2381,7 @@ import {
         ` : ''}
       </div>
 
-      ${cbs.length ? `
+      ${cbs.length && topPrefs.callbacks ? `
         <details class="pending-callbacks-toggle" ${STATE.deskPanels?.callbacks ? 'open' : ''}>
           <summary>${ic('calendar', 'sm')} ${cbs.length} Pending Callback${cbs.length === 1 ? '' : 's'} in Queue <span>Open to view quick-call buttons</span></summary>
           <div class="pending-callbacks-content">
@@ -2353,7 +2394,7 @@ import {
         </details>
       ` : ''}
 
-      ${(() => { const q = loadPendingSaves(); return q.length ? `<div class="pending-saves-bar"><span><b>${q.length} call(s) saved on this device only</b> — not yet in the CRM. Reconnect, then retry.</span><button type="button" class="btn sm warn-btn" id="retryPendingBtn">Retry sending</button></div>` : ''; })()}
+      ${(() => { const q = loadPendingSaves(); return q.length && topPrefs.saves ? `<div class="pending-saves-bar"><span><b>${q.length} call(s) saved on this device only</b> — not yet in the CRM. Reconnect, then retry.</span><button type="button" class="btn sm warn-btn" id="retryPendingBtn">Retry sending</button></div>` : ''; })()}
       ${STATE.showShortcuts ? `<div class="shortcut-hint"><span><kbd>Alt</kbd>+<kbd>1–5</kbd> call outcome</span><span><kbd>/</kbd> phone number</span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> save</span><span><kbd>Alt</kbd>+<kbd>F</kbd> search in Follow-Ups</span><span><kbd>Ctrl</kbd>+<kbd>K</kbd> quick find</span><span><kbd>J</kbd>/<kbd>K</kbd> move in board</span><span><kbd>?</kbd> show/hide this help</span><button type="button" class="btn xs soft" id="hideShortcutsBtn">Hide</button></div>` : ''}
       <div class="panel panel-pad" style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <b style="font-size:12.5px">${ic('check-circle', 'sm')} Today · ${esc(todayStats.myName)}</b>
@@ -2361,6 +2402,7 @@ import {
         <span class="pill acc">My tickets today: ${todayStats.ticketsToday}</span>
         <span class="pill ${todayStats.myCallbacks ? 'warn' : 'mute'}">My callbacks waiting: ${todayStats.myCallbacks}</span>
         <span class="pill ${todayStats.dueReminders ? 'bad' : 'mute'}">Reminders due now: ${todayStats.dueReminders}</span>
+        <button type="button" class="btn sm soft" id="deskTopCustomizeBtn" style="margin-left:auto" title="Choose what to show in the top call-desk section">${ic('sliders', 'sm')} Top bar</button>
       </div>
       <div class="live-grid">
         <!-- LEFT: Strict 5-Col Merchant KAM Master Lookup + E-04 completed_trips + 7-Day Repeat Guard -->
@@ -3048,6 +3090,7 @@ import {
     document.querySelectorAll('[data-prio]').forEach(b => b.addEventListener('click', () => { STATE.call.prio = b.dataset.prio; STATE.call.prioEdited = true; renderCallDesk(); }));
 
     document.getElementById('clearCallBtn').addEventListener('click', () => { stopCallTimer(); clearCallDraftStorage(); STATE.call = newCallDraft(); closeDeskPanels(); renderCallDesk(); });
+    document.getElementById('deskTopCustomizeBtn')?.addEventListener('click', () => openDeskTopCustomizer());
     const hideScBtn = document.getElementById('hideShortcutsBtn');
     if (hideScBtn) hideScBtn.addEventListener('click', () => { STATE.showShortcuts = false; renderCallDesk(true); });
     const retryPendBtn = document.getElementById('retryPendingBtn');

@@ -546,12 +546,12 @@ kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid currentCo
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 13px 16px;
+  padding: 8px 12px;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 9px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 8px;
   box-shadow: var(--shadow-sm);
 }
 .dir-toggle {
@@ -579,7 +579,7 @@ kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid currentCo
 
 .phone-input { width: 195px !important; font-family: var(--f-mono) !important; font-size: 15px !important; font-weight: 650; }
 .preset-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; font-size: 12px; color: var(--ink-3); }
-.pchip { border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); border-radius: 99px; padding: 4px 10px; font-size: 12px; font-weight: 500; }
+.pchip { border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); border-radius: 99px; padding: 3px 9px; font-size: 11.5px; font-weight: 500; }
 .pchip:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 
 /* 5 Call Outcomes */
@@ -609,12 +609,12 @@ kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid currentCo
 .live-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr) 365px; gap: 12px; align-items: start; }
 .ip-callbar { padding: 9px 12px; gap: 8px; margin-bottom: 9px; }
 .live-grid > .panel { padding: 0; }
-.desk-disclosure > summary, .pending-callbacks-toggle > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 38px; padding: 9px 13px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
+.desk-disclosure > summary, .pending-callbacks-toggle > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; padding: 6px 12px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
 .desk-disclosure > summary::-webkit-details-marker, .pending-callbacks-toggle > summary::-webkit-details-marker { display: none; }
 .desk-disclosure > summary::after, .pending-callbacks-toggle > summary::after { content: '+'; font-size: 16px; color: var(--accent); }
 .desk-disclosure[open] > summary::after, .pending-callbacks-toggle[open] > summary::after { content: '−'; }
 .desk-disclosure > summary span, .pending-callbacks-toggle > summary span { margin-left: auto; font-size: 11px; color: var(--ink-3); font-weight: 450; }
-.pending-callbacks-toggle { margin-bottom: 9px; border: 1px solid var(--warn-border); border-radius: 9px; background: var(--warn-soft); }
+.pending-callbacks-toggle { margin-bottom: 6px; border: 1px solid var(--warn-border); border-radius: 9px; background: var(--warn-soft); }
 .pending-callbacks-content { display: flex; flex-wrap: wrap; gap: 7px; padding: 0 12px 10px; }
 
 .callback-queue-disclosure { margin: 0 0 14px; }
@@ -1055,7 +1055,7 @@ details.kpi-def .def-body { margin-top: 5px; padding: 7px 9px; border-radius: 7p
 .draft-hint { display: block; color: var(--good); font-weight: 650; }
 .shortcut-hint { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 8px 12px; margin: 0 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); font-size: 12px; color: var(--ink-2); }
 .shortcut-hint kbd { background: var(--surface); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; font-size: 11px; font-family: inherit; }
-.pending-saves-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 10px 14px; margin-bottom: 12px; border-radius: 10px; border: 1px solid var(--bad-border); background: var(--bad-soft); font-size: 13px; }
+.pending-saves-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 12px; margin-bottom: 8px; border-radius: 10px; border: 1px solid var(--bad-border); background: var(--bad-soft); font-size: 12.5px; }
 .recent-cb-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .copy-btn { padding: 1px 6px; min-height: 0; line-height: 1.4; }
 @media print {
