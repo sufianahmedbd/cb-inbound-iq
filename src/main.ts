@@ -1089,13 +1089,13 @@ import {
   const THEME_PALETTES = {
     light: {
       v1: { name: 'Version 01 — Current', sw: ['#F1F6F4', '#ffffff', '#114C5A', '#FFC801', '#172B36'] },
-      v2: { name: 'Version 02 — Amber Graphite', sw: ['#f9a400', '#333333', '#e2e2e2', '#ffffff', '#000000'] },
-      v3: { name: 'Version 03 — Sky Blue', sw: ['#d6edf9', '#bddbed', '#aed0e8', '#a0c8e5', '#8ab6d8'] },
+      v2: { name: 'Version 02 — Coral Slate', sw: ['#E97B5F', '#F0B44C', '#31555E', '#6FB598', '#E7E4C9'] },
+      v3: { name: 'Version 03 — Ocean Blue', sw: ['#052e3d', '#0d84b8', '#35a8dd', '#a8dcf5', '#dff3fc'] },
     },
     dark: {
       v1: { name: 'Version 01 — Current', sw: ['#172B36', '#1D3542', '#114C5A', '#FFC801', '#F1F6F4'] },
-      v2: { name: 'Version 02 — Deep Forest', sw: ['#112b08', '#1b4a07', '#0f3b07', '#132108', '#0a340e'] },
-      v3: { name: 'Version 03 — Warm Sunset', sw: ['#e59850', '#974e22', '#538e7a', '#fadf69', '#633c17'] },
+      v2: { name: 'Version 02 — Deep Forest', sw: ['#1f4433', '#79b48a', '#2f6b4f', '#14523f', '#6b7550'] },
+      v3: { name: 'Version 03 — Vintage Print', sw: ['#2f5561', '#fdf3b0', '#e8a33d', '#a52a2a', '#520f16'] },
     },
   };
   const THEME_PREF_KEY = 'carrybee_inboundiq_theme_v1';
@@ -5974,10 +5974,10 @@ import {
         <div class="eyebrow" style="margin-bottom:6px">Theme &amp; Mood — Colour Palettes for Users</div>
         <p class="muted" style="font-size:12.5px;margin:0 0 10px">Version 01 (Current) is always available. Switch Version 02 / 03 on or off per mood — users see the change in their Theme &amp; Mood menu. Admins always see every palette.</p>
         <div style="display:flex;gap:16px;flex-wrap:wrap">
-          ${themeChk('light', 'v2', 'Light · Version 02 — Amber Graphite')}
-          ${themeChk('light', 'v3', 'Light · Version 03 — Sky Blue')}
+          ${themeChk('light', 'v2', 'Light · Version 02 — Coral Slate')}
+          ${themeChk('light', 'v3', 'Light · Version 03 — Ocean Blue')}
           ${themeChk('dark', 'v2', 'Dark · Version 02 — Deep Forest')}
-          ${themeChk('dark', 'v3', 'Dark · Version 03 — Warm Sunset')}
+          ${themeChk('dark', 'v3', 'Dark · Version 03 — Vintage Print')}
         </div>
         <p id="themePrefMsg" class="muted" style="font-size:12px;margin:8px 0 0" role="status"></p>
       </section>
