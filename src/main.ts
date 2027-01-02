@@ -560,6 +560,7 @@ import {
     streamTop: null as any,
     sideCollapsed: null as any,
     boardView: 'list',
+    boardListView: (() => { try { return localStorage.getItem('carrybee_board_view') === 'cards' ? 'cards' : 'list'; } catch (e) { return 'list'; } })(),
     exportSelTickets: [],
     exportSelLogs: [],
     logFilter: 'all',
@@ -2704,8 +2705,8 @@ import {
 
             ${c.outcome === 'dropped' ? `
               <div class="fast-outcome-box dropped">
-                <b style="color:var(--live)">${ic('phone-off')} Fast Save — Call Dropped After Answer</b>
-                <p style="margin:4px 0 9px;font-size:12.5px;color:var(--ink-2)">Skip ticket fields, save immediately, and proceed straight to the next caller.</p>
+                <b>${ic('phone-off')} Fast Save — Call Dropped After Answer</b>
+                <p style="margin:4px 0 9px;font-size:12.5px">Skip ticket fields, save immediately, and proceed straight to the next caller.</p>
                 <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;cursor:pointer;margin-bottom:8px">
                   <input type="checkbox" id="autoDropCb" ${c.autoQueueDropCb ? 'checked' : ''} style="width:auto;min-height:0">
                   Auto-add to Callback Queue (+15m · ${fmtTimeAMPM(minsAhead(15))})
@@ -2714,7 +2715,7 @@ import {
               </div>
             ` : c.outcome === 'callback' ? `
               <div class="fast-outcome-box">
-                <b style="color:var(--warn)">${ic('calendar')} Callback Requested — Auto-Adds to Follow-Up Queue</b>
+                <b>${ic('calendar')} Callback Requested — Auto-Adds to Follow-Up Queue</b>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0">
                   ${[['30', '+30m (' + fmtTimeAMPM(minsAhead(30)) + ')'], ['60', '+1h (' + fmtTimeAMPM(minsAhead(60)) + ')'], ['120', '+2h (' + fmtTimeAMPM(minsAhead(120)) + ')'], ['tomorrow10', 'Tomorrow 10:00 AM'], ['custom', 'Custom Time']].map(([k, lbl]) => `
                     <button type="button" class="btn xs ${c.cbPreset === k ? 'pri' : ''}" data-cbpreset="${k}">${lbl}</button>
@@ -2726,7 +2727,7 @@ import {
             ` : c.outcome === 'no_answer' ? `
               <div class="fast-outcome-box noans">
                 <b>${ic('phone-off')} Fast Save — No Answer / Unreachable</b>
-                <p style="margin:4px 0 8px;font-size:12.5px;color:var(--ink-2)">${isAdminView() ? `Logs unanswered attempt with AM/PM timestamp (${fmtTimeAMPM(nowDyn())}) in 1 click.` : `Saved with the call time (${fmtTimeAMPM(nowDyn())}) when you tap Save.`}</p>
+                <p style="margin:4px 0 8px;font-size:12.5px">${isAdminView() ? `Logs unanswered attempt with AM/PM timestamp (${fmtTimeAMPM(nowDyn())}) in 1 click.` : `Saved with the call time (${fmtTimeAMPM(nowDyn())}) when you tap Save.`}</p>
                 <input type="text" id="noteInput" value="${esc(c.note)}" placeholder="Optional note (e.g. Switched off / no pickup after 5 rings)">
                 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
                   <button type="button" class="btn sm" id="phraseDeskBtn">${ic('clipboard', 'sm')} Phrase bank</button>
@@ -2831,7 +2832,7 @@ import {
               ${c.callType === 'None' ? `
                 <div class="fast-outcome-box noans">
                   <b>${ic('volume-x')} ${isAdminView() ? 'Call Type = None (Edge Case E-13)' : 'Call without a ticket'}</b>
-                  <p style="margin:4px 0 8px;font-size:12.5px;color:var(--ink-2)">${isAdminView() ? 'Silent call, wrong number, or wrong vertical (Food/Ride). Fast-saves as Non-Ticketed Log Only — zero Global or Sheet push.' : 'Silent call, wrong number, or wrong department. Saved as a call record only — no ticket is created.'}</p>
+                  <p style="margin:4px 0 8px;font-size:12.5px">${isAdminView() ? 'Silent call, wrong number, or wrong vertical (Food/Ride). Fast-saves as Non-Ticketed Log Only — zero Global or Sheet push.' : 'Silent call, wrong number, or wrong department. Saved as a call record only — no ticket is created.'}</p>
                   <input type="text" id="noteInput" value="${esc(c.note)}" placeholder="Optional 1-line note (e.g. Wrong vertical — transferred to Food)">
                 </div>
               ` : `
@@ -2988,7 +2989,7 @@ import {
                       </select>
                     </label>
                     <label class="field">
-                      <span>Global Sub-Category ${(r && r.gSubs && r.gSubs.length > 1) || c.overrideEnabled ? `<span class="src-tag ed">${isAdminView() ? 'choose exact sub' : 'choose subcategory'}</span>` : (isAdminView() ? '<span class="src-tag">1-to-1 locked</span>' : '<span class="src-tag">filled automatically</span>')}</span>
+                      <span>Global Sub-Category ${(r && r.gSubs && r.gSubs.length > 1) || c.overrideEnabled ? `<span class="src-tag need">${isAdminView() ? 'choose exact sub' : 'choose subcategory'}</span>` : (isAdminView() ? '<span class="src-tag">1-to-1 locked</span>' : '<span class="src-tag">filled automatically</span>')}</span>
                       <select id="trkGSubSel" ${selectedEntry && !c.overrideEnabled ? 'disabled' : ''}>
                         ${trackerSubOptions.map(sub => `
                           <option value="${esc(sub)}" ${gp.gSub === sub ? 'selected' : ''}>${esc(sub)}</option>
@@ -2997,13 +2998,13 @@ import {
                     </label>
                     <div class="cols2" style="gap:8px">
                       <label class="field">
-                        <span>Concern Hub <span class="src-tag ${c.trkEdited.hub ? 'ed' : ''}">${c.trkEdited.hub ? 'agent selected' : hiveHubSuggestions.length ? (isAdminView() ? 'LMH default' : 'suggested') : 'choose'}</span></span>
+                        <span>Concern Hub <span class="src-tag ${c.trkEdited.hub ? 'ed' : (hiveHubSuggestions.length ? '' : 'need')}">${c.trkEdited.hub ? 'agent selected' : hiveHubSuggestions.length ? (isAdminView() ? 'LMH default' : 'suggested') : 'choose'}</span></span>
                         <select id="trkHubSel">
                           ${concernHubOptions.map(h => `<option value="${esc(h)}" ${selectedConcernHub === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}
                         </select>
                       </label>
                       <label class="field">
-                        <span>Zone <span class="src-tag ${c.trkEdited.zone ? 'ed' : ''}">${c.trkEdited.zone ? 'agent selected' : (isAdminView() ? 'manual selection' : 'choose zone')}</span></span>
+                        <span>Zone <span class="src-tag ${c.trkEdited.zone ? 'ed' : 'need'}">${c.trkEdited.zone ? 'agent selected' : (isAdminView() ? 'manual selection' : 'choose zone')}</span></span>
                         <select id="trkZoneSel">
                           <option value="" disabled ${!c.trkZone ? 'selected' : ''}>${isAdminView() ? 'Select zone for Concern Hub' : 'Select zone'}</option>
                           ${ZONES.map(z => `<option value="${z}" ${c.trkZone === z ? 'selected' : ''}>${z}</option>`).join('')}
@@ -3020,7 +3021,7 @@ import {
                 </div>
               ` : rt.track === 'B' ? `
                 <div class="payload-box">
-                  <div class="payload-head" style="background:var(--purple-soft);color:var(--purple);border-color:var(--line)"><span>${isAdminView() ? 'Stakeholder Sheet + Fallback Hub' : 'Team sheet'}</span><span>${isAdminView() ? 'Hard Gate ON' : 'Closure checks on'}</span></div>
+                  <div class="payload-head" style="background:var(--gold);color:#171717;border-color:var(--gold-ink)"><span>${isAdminView() ? 'Stakeholder Sheet + Fallback Hub' : 'Team sheet'}</span><span>${isAdminView() ? 'Hard Gate ON' : 'Closure checks on'}</span></div>
                   <div class="payload-body">
                     <div class="payload-row"><span>${isAdminView() ? 'Target Sheet' : 'Team sheet'}</span><b>${esc(displayOwner(rt.rawOwner || r.owner))}${isAdminView() ? ' Issues' : ''}</b></div>
                     ${isAdminView() ? '<div class="payload-row"><span>Fallback Mirror</span><b>All_Issues_Fallback</b></div>' : ''}
@@ -3695,6 +3696,10 @@ import {
         <button class="fchip ${f.chip === 'chase' ? 'live-on' : ''}" data-chip="chase">${ic('flame', 'sm')} Needs Follow-Up (${ISSUES.filter(needsFollowUp).length})</button>
         <button class="fchip ${f.chip === 'confirm' ? 'on' : ''}" data-chip="confirm">${ic('phone', 'sm')} Feedback Call (${ISSUES.filter(x => x.awaitingConfirm || x.status === 'Resolved').length})</button>
         <button class="fchip ${f.chip === 'reopen' ? 'on' : ''}" data-chip="reopen">${ic('repeat', 'sm')} Reopened (${ISSUES.filter(x => x.reopened).length})</button>
+        <span class="view-toggle" role="group" aria-label="Board layout">
+          <button type="button" data-board-view="list" class="${STATE.boardListView !== 'cards' ? 'on' : ''}" title="List view">${ic('file', 'sm')} List</button>
+          <button type="button" data-board-view="cards" class="${STATE.boardListView === 'cards' ? 'on' : ''}" title="Card view">${ic('table', 'sm')} Cards</button>
+        </span>
       </div>
 
       <div class="toolbar" style="margin-top:6px;align-items:center${detailMode || !boardTop.saves ? ';display:none' : ''}">
@@ -3712,7 +3717,19 @@ import {
       ${f.serverSearching ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Searching all tickets on the server…</div>` : (f.serverTerm && f.serverTerm === f.q.trim()) ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Server search for “${esc(f.serverTerm)}”: ${f.serverFoundCount || 0} found — older ones are marked “Older” in the list.</div>` : ''}
       <div class="board-grid ${detailMode ? 'board-grid-detail' : 'board-grid-single'}">
         <section class="issue-list" ${detailMode ? 'style="display:none"' : ''}>
-          ${list.map(t => {
+          ${STATE.boardListView === 'cards' ? `<div class="board-cards">${list.map(t => {
+            const sl = slaStatus(t), si = stepIndex(t), tp = trackerPillFor(t);
+            return `
+              <button type="button" class="bcard ${t.id === STATE.selectedIssueId ? 'sel' : ''} ${t.reopened ? 'reopened-row' : ''}" data-issue="${t.id}" style="--pc:var(--p-${t.prio.toLowerCase()})">
+                <span class="pbar"></span>
+                <div class="bcard-top"><b>${esc(t.callerName)}</b><span class="pill ${sl.pill}">${esc(sl.label)}</span></div>
+                <div class="bcard-ids"><span class="mono tid-pill">${esc(t.id)}</span>${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : ''}${tp ? `<span class="pill ${tp.cls}">${esc(tp.label)}</span>` : ''}${t.reopened ? `<span class="pill bad">${ic('repeat', 'sm')} ${isAdminView() ? 'E-16 Reopened' : 'Reopened'}</span>` : ''}</div>
+                <div class="bcard-sub">${esc(plainText(t.reasonName))} — ${esc(plainText(t.summary))}</div>
+                <div class="bcard-meta"><span class="team-dot" style="--tc:${teamColor(t.owner)}">${esc(displayOwner(t.owner))}</span><span class="muted">${esc(t.status)}</span>${t.reminderAt && t.status !== 'Closed' ? `<span style="color:var(--live);font-weight:600">${ic('clock', 'sm')} ${fmtStamp(t.reminderAt)}</span>` : ''}</div>
+                <div class="bcard-foot"><span class="mini-steps">${STEPS.map((_, idx) => `<i class="${idx <= si ? (t.status === 'Closed' ? 'f done' : t.reopened && idx === si ? 'f bad' : 'f') : ''}"></i>`).join('')}</span><span class="muted" style="font-size:11px">${fmtStamp(t.createdAt)}</span></div>
+              </button>
+            `;
+          }).join('') || '<div class="panel panel-pad muted" style="text-align:center">No matching issues.</div>'}</div>` : list.map(t => {
             const sl = slaStatus(t), si = stepIndex(t), tp = trackerPillFor(t);
             return `
               <button class="irow ${t.id === STATE.selectedIssueId ? 'sel' : ''} ${t.reopened ? 'reopened-row' : ''}" data-issue="${t.id}" style="--pc:var(--p-${t.prio.toLowerCase()})">
@@ -3721,7 +3738,7 @@ import {
                   <div class="irow-l1">
                     <span class="export-check" title="Select for export" style="display:inline-flex;align-items:center"><input type="checkbox" data-export-ticket="${esc(t.id)}" ${STATE.exportSelTickets.includes(t.id) ? 'checked' : ''} style="width:auto;min-height:0" aria-label="Select ticket for export"></span>
                     <b>${esc(t.callerName)}</b>
-                    <span class="mono muted">${esc(t.id)}</span>
+                    <span class="mono tid-pill">${esc(t.id)}</span>
                     ${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : ''}
                     ${tp ? `<span class="pill ${tp.cls}">${esc(tp.label)}</span>` : ''}
                     ${t.reopened ? `<span class="pill bad">${ic('repeat', 'sm')} ${isAdminView() ? 'E-16 Reopened' : 'Reopened'}</span>` : ''}${t._fromServer ? '<span class="pill mute">Older</span>' : ''}
@@ -3743,6 +3760,7 @@ import {
           }).join('') || '<div class="panel panel-pad muted" style="text-align:center">No matching issues.</div>'}
         </section>
 
+        ${detailMode ? '<div class="detail-backdrop" id="detailBackdrop"></div>' : ''}
         <aside class="detail-pane" ${detailMode ? '' : 'style="display:none"'}>
           ${detailMode ? `<div style="display:flex;align-items:center;gap:8px;padding:12px 16px 0"><button type="button" class="btn sm soft" id="backToBoardBtn">${ic('arrow', 'sm')} Back to Follow-Up Board</button><span class="muted" style="font-size:11.5px">Esc to go back \u00b7 J/K to move between tickets</span></div>` : ''}
           ${detailMode && sel ? renderDetailHTML(sel) : '<div class="detail-pad muted">Select an issue to inspect timeline.</div>'}
@@ -3867,6 +3885,7 @@ import {
       refreshSavedSel();
     });
     document.querySelectorAll('[data-issue]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.issue; STATE.boardView = 'detail'; renderFollowUpBoard(); }));
+    document.querySelectorAll('[data-board-view]').forEach(b => b.addEventListener('click', () => { STATE.boardListView = b.dataset.boardView; try { localStorage.setItem('carrybee_board_view', STATE.boardListView); } catch (e) {} renderFollowUpBoard(); }));
     document.querySelectorAll('[data-export-ticket]').forEach(chk => {
       chk.addEventListener('click', e => e.stopPropagation());
       chk.addEventListener('change', () => {
@@ -3903,7 +3922,7 @@ import {
     return `
       <div class="detail-pad">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-          <span class="mono" style="font-weight:700">${esc(t.id)}</span> ${copyBtn(t.id, 'Ticket ID')} <button type="button" class="btn xs soft" id="printTicketBtn" title="Print a clean ticket summary">Print</button> <button type="button" class="btn xs soft" id="waTicketBtn" title="Compose a WhatsApp follow-up">${ic('send', 'sm')} WhatsApp</button> <button type="button" class="btn xs soft" id="phraseTicketBtn" title="Insert a standard phrase">${ic('clipboard', 'sm')} Phrases</button>
+          <span class="mono tid-pill">${esc(t.id)}</span> ${copyBtn(t.id, 'Ticket ID')} <button type="button" class="btn xs soft" id="printTicketBtn" title="Print a clean ticket summary">Print</button> <button type="button" class="btn xs soft" id="waTicketBtn" title="Compose a WhatsApp follow-up">${ic('send', 'sm')} WhatsApp</button> <button type="button" class="btn xs soft" id="phraseTicketBtn" title="Insert a standard phrase">${ic('clipboard', 'sm')} Phrases</button>
           ${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : `<span class="pill purple">${isAdminView() ? 'Track B Sheet' : esc(displayOwner(t.owner))}</span>`} ${t.globalId ? copyBtn(t.globalId, 'Tracker ID') : ''} ${trackerPillFor(t) ? `<span class="pill ${trackerPillFor(t).cls}">${esc(trackerPillFor(t).label)}</span>` : ''}
           <span class="pill ${sl.pill}">${esc(sl.label)}</span>
           <span class="pill mute">${esc(displayPriority(t.prio))}</span>
@@ -3927,6 +3946,7 @@ import {
           </div>
         ` : ''}
 
+        <div class="detail-grid"><div class="detail-main">
         <div class="stepper">
           ${STEPS.map((st, idx) => `<div class="st ${idx <= si ? 'done' : ''} ${idx === si ? 'cur' : ''} ${t.status === 'Closed' ? 'closed-ok' : ''} ${t.reopened && idx === si ? 'reopen-st' : ''} ${st === 'Acknowledged' && t.trackerPickMissed ? 'pick-missed' : ''} ${st === 'Acknowledged' && t.trackerPicked ? 'pick-acknowledged' : ''}">${st}</div>`).join('')}
         </div>
@@ -4036,7 +4056,7 @@ import {
         ` : ''}
 
         <div class="quick-composer">
-          <div class="eyebrow" style="margin-bottom:6px">Add Follow-Up Note / Reminder</div>
+          <div class="eyebrow" style="margin-bottom:6px">${ic('edit', 'sm')} Add Follow-Up Note / Reminder</div>
           <div style="display:flex;gap:6px">
             <input type="text" id="quickNoteInput" placeholder="Log follow-up note or chase...">
             <button class="btn sm pri" id="postNoteBtn">Log</button>
@@ -4052,8 +4072,9 @@ import {
           ` : ''}
         </div>
 
-        <div class="sub-sec">
-          <div class="eyebrow">Chronological Activity Stream (${t.timeline.length})</div>
+        </div><aside class="detail-side">
+        <div class="sub-sec detail-timeline">
+          <div class="eyebrow">${ic('clock', 'sm')} Chronological Activity Stream (${t.timeline.length})</div>
           <div class="timeline">
             ${t.timeline.slice().reverse().map(ev => `
               <div class="tl-item k-${ev.kind}"><span class="tl-dot"></span><div>
@@ -4062,6 +4083,8 @@ import {
               </div></div>
             `).join('')}
           </div>
+        </div>
+        </aside>
         </div>
       </div>
     `;
@@ -4076,6 +4099,8 @@ import {
     if (phraseTBtn) phraseTBtn.addEventListener('click', () => openPhraseBank('quickNoteInput'));
     const backBtn = document.getElementById('backToBoardBtn');
     if (backBtn) backBtn.addEventListener('click', () => { STATE.boardView = 'list'; renderFollowUpBoard(); });
+    const backdrop = document.getElementById('detailBackdrop');
+    if (backdrop) backdrop.addEventListener('click', () => { STATE.boardView = 'list'; renderFollowUpBoard(); });
     const vGlob = document.getElementById('viewSubmittedGlobalBtn');
     if (vGlob) vGlob.addEventListener('click', () => openGlobalPreview('ticket', t));
 
