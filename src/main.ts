@@ -552,6 +552,7 @@ import {
     boardFilter: { team: '', q: '', chip: 'all' },
     deskPanels: { callbacks: false, history: false, routing: false },
     deskTop: null as any,
+    boardView: 'list',
     exportSelTickets: [],
     exportSelLogs: [],
     logFilter: 'all',
@@ -1030,6 +1031,7 @@ import {
     STATE.boardFilter.serverFoundCount = 0;
     STATE.boardFilter.serverSearching = false;
     STATE.tab = 'followups';
+    STATE.boardView = 'list';
     render();
     setTimeout(() => { const el = document.getElementById('boardSearch'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 30);
   }
@@ -1556,6 +1558,8 @@ import {
     if (STATE.tab === 'followups' && !isEditableEl(document.activeElement)) {
       if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); moveBoardSelection(1); return; }
       if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); moveBoardSelection(-1); return; }
+      if (e.key === 'Enter' && STATE.boardView !== 'detail' && STATE.selectedIssueId) { e.preventDefault(); STATE.boardView = 'detail'; renderFollowUpBoard(); return; }
+      if (e.key === 'Escape' && STATE.boardView === 'detail') { e.preventDefault(); STATE.boardView = 'list'; renderFollowUpBoard(); return; }
     }
     if (STATE.tab !== 'desk') return;
     if (e.altKey && ['1', '2', '3', '4', '5'].includes(e.key)) {
@@ -1612,7 +1616,7 @@ import {
       sub: `${t.status || ''} \u00b7 ${t.owner || ''}${t.globalId ? ` \u00b7 ${t.globalId}` : ''}${older ? ' \u00b7 Older (server)' : ''}`,
       run: () => {
         if (!ISSUES.some(x => x.id === t.id)) ISSUES.unshift(t);
-        STATE.selectedIssueId = t.id; STATE.tab = 'followups'; render();
+        STATE.selectedIssueId = t.id; STATE.tab = 'followups'; STATE.boardView = 'detail'; render();
       },
     };
   }
@@ -3125,9 +3129,9 @@ import {
       renderCallDesk();
     }));
 
-    document.querySelectorAll('[data-view-existing]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.viewExisting; STATE.tab = 'followups'; render(); }));
+    document.querySelectorAll('[data-view-existing]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.viewExisting; STATE.tab = 'followups'; STATE.boardView = 'detail'; render(); }));
     const openSaved = document.getElementById('openSavedBtn');
-    if (openSaved) openSaved.addEventListener('click', () => { STATE.selectedIssueId = STATE.lastSaved.issueId; STATE.tab = 'followups'; render(); });
+    if (openSaved) openSaved.addEventListener('click', () => { STATE.selectedIssueId = STATE.lastSaved.issueId; STATE.tab = 'followups'; STATE.boardView = 'detail'; render(); });
     const openLog = document.getElementById('openLogBtn');
     if (openLog) openLog.addEventListener('click', () => { STATE.tab = 'calllogs'; render(); });
     const disBtn = document.getElementById('dismissSavedBtn');
@@ -3422,6 +3426,7 @@ import {
 
     if (!STATE.selectedIssueId || !ISSUES.some(x => x.id === STATE.selectedIssueId)) STATE.selectedIssueId = list[0] ? list[0].id : null;
     const sel = ISSUES.find(x => x.id === STATE.selectedIssueId);
+    const detailMode = STATE.boardView === 'detail' && !!sel;
     const canExport = ROLES[STATE.role] && ROLES[STATE.role].canExport;
 
     document.getElementById('app').innerHTML = `
@@ -3466,7 +3471,7 @@ import {
         </details>
       ` : ''}
 
-      <details class="team-strip-disclosure" open>
+      <details class="team-strip-disclosure" open ${detailMode ? 'style="display:none"' : ''}>
         <summary>Queues by Team</summary>
         <div class="team-strip" id="teamStrip">
         ${[{ key: '', short: 'All Queues', color: 'var(--ink)' }].concat(TEAMS).map(tm => {
@@ -3481,7 +3486,7 @@ import {
         </div>
       </details>
 
-      <div class="toolbar">
+      <div class="toolbar" ${detailMode ? 'style="display:none"' : ''}>
         <input type="search" id="boardSearch" value="${esc(f.q)}" placeholder="Search loaded tickets… press Enter to search ALL tickets" title="Typing filters loaded tickets. Press Enter to also search older tickets on the server (one query).">
         <button class="fchip ${f.chip === 'all' ? 'on' : ''}" data-chip="all">All (${ISSUES.length})</button>
         <button class="fchip ${f.chip === 'chase' ? 'live-on' : ''}" data-chip="chase">${ic('flame', 'sm')} Needs Follow-Up (${ISSUES.filter(needsFollowUp).length})</button>
@@ -3489,7 +3494,7 @@ import {
         <button class="fchip ${f.chip === 'reopen' ? 'on' : ''}" data-chip="reopen">${ic('repeat', 'sm')} Reopened (${ISSUES.filter(x => x.reopened).length})</button>
       </div>
 
-      <div class="toolbar" style="margin-top:6px;align-items:center">
+      <div class="toolbar" style="margin-top:6px;align-items:center${detailMode ? ';display:none' : ''}">
         <select id="savedFilterSel" title="Apply a saved board view" style="min-width:170px"></select>
         <button type="button" class="btn sm" id="saveFilterBtn">${ic('tag', 'sm')} Save current view</button>
         <button type="button" class="btn sm warn-btn" id="delFilterBtn" style="display:none">Delete view</button>
@@ -3502,8 +3507,8 @@ import {
       </div>
 
       ${f.serverSearching ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Searching all tickets on the server…</div>` : (f.serverTerm && f.serverTerm === f.q.trim()) ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Server search for “${esc(f.serverTerm)}”: ${f.serverFoundCount || 0} found — older ones are marked “Older” in the list.</div>` : ''}
-      <div class="board-grid">
-        <section class="issue-list">
+      <div class="board-grid ${detailMode ? 'board-grid-detail' : 'board-grid-single'}">
+        <section class="issue-list" ${detailMode ? 'style="display:none"' : ''}>
           ${list.map(t => {
             const sl = slaStatus(t), si = stepIndex(t), tp = trackerPillFor(t);
             return `
@@ -3535,8 +3540,9 @@ import {
           }).join('') || '<div class="panel panel-pad muted" style="text-align:center">No matching issues.</div>'}
         </section>
 
-        <aside class="detail-pane">
-          ${sel ? renderDetailHTML(sel) : '<div class="detail-pad muted">Select an issue to inspect timeline.</div>'}
+        <aside class="detail-pane" ${detailMode ? '' : 'style="display:none"'}>
+          ${detailMode ? `<div style="display:flex;align-items:center;gap:8px;padding:12px 16px 0"><button type="button" class="btn sm soft" id="backToBoardBtn">${ic('arrow', 'sm')} Back to Follow-Up Board</button><span class="muted" style="font-size:11.5px">Esc to go back \u00b7 J/K to move between tickets</span></div>` : ''}
+          ${detailMode && sel ? renderDetailHTML(sel) : '<div class="detail-pad muted">Select an issue to inspect timeline.</div>'}
         </aside>
       </div>
     `;
@@ -3656,7 +3662,7 @@ import {
       showToast(`Deleted saved view \u201c${removed.name}\u201d.`);
       refreshSavedSel();
     });
-    document.querySelectorAll('[data-issue]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.issue; renderFollowUpBoard(); }));
+    document.querySelectorAll('[data-issue]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.issue; STATE.boardView = 'detail'; renderFollowUpBoard(); }));
     document.querySelectorAll('[data-export-ticket]').forEach(chk => {
       chk.addEventListener('click', e => e.stopPropagation());
       chk.addEventListener('change', () => {
@@ -3670,7 +3676,7 @@ import {
         if (btn) btn.disabled = STATE.exportSelTickets.length === 0;
       });
     });
-    if (sel) bindDetailEvents(sel);
+    if (sel && detailMode) bindDetailEvents(sel);
   }
 
   function renderRevampGroupedOptions(selectedPair) {
@@ -3864,6 +3870,8 @@ import {
     if (waTBtn) waTBtn.addEventListener('click', () => openWhatsAppComposer({ phone: t.phone, name: t.callerName, ticket: t.id, cn: t.consignment || '', status: t.status || '', template: (t.awaitingConfirm || String(t.status || '').startsWith('Resolved')) ? 'feedback' : 'noanswer' }));
     const phraseTBtn = document.getElementById('phraseTicketBtn');
     if (phraseTBtn) phraseTBtn.addEventListener('click', () => openPhraseBank('quickNoteInput'));
+    const backBtn = document.getElementById('backToBoardBtn');
+    if (backBtn) backBtn.addEventListener('click', () => { STATE.boardView = 'list'; renderFollowUpBoard(); });
     const vGlob = document.getElementById('viewSubmittedGlobalBtn');
     if (vGlob) vGlob.addEventListener('click', () => openGlobalPreview('ticket', t));
 
@@ -4137,7 +4145,7 @@ import {
     document.querySelectorAll('[data-lf]').forEach(b => b.addEventListener('click', () => { STATE.logFilter = b.dataset.lf; renderCallLogs(); }));
     document.querySelectorAll('[data-cb-dial]').forEach(b => b.addEventListener('click', () => startOutgoingCallback(b.dataset.cbDial)));
     document.querySelectorAll('[data-cb-snooze]').forEach(b => b.addEventListener('click', () => snoozeCallback(b.dataset.cbSnooze)));
-    document.querySelectorAll('[data-open-tick]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.openTick; STATE.tab = 'followups'; render(); }));
+    document.querySelectorAll('[data-open-tick]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.openTick; STATE.tab = 'followups'; STATE.boardView = 'detail'; render(); }));
   }
 
   /* ========================================================================
@@ -4234,7 +4242,7 @@ import {
     document.querySelectorAll('#sfCtl button').forEach(b => b.addEventListener('click', () => { STATE.streamFilter = b.dataset.sf; renderActivityStream(); }));
     document.querySelectorAll('[data-cb-dial]').forEach(b => b.addEventListener('click', () => startOutgoingCallback(b.dataset.cbDial)));
     document.querySelectorAll('[data-cb-snooze]').forEach(b => b.addEventListener('click', () => snoozeCallback(b.dataset.cbSnooze)));
-    document.querySelectorAll('[data-open-tick]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.openTick; STATE.tab = 'followups'; render(); }));
+    document.querySelectorAll('[data-open-tick]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.openTick; STATE.tab = 'followups'; STATE.boardView = 'detail'; render(); }));
     document.querySelectorAll('[data-ticket-snooze]').forEach(b => b.addEventListener('click', () => snoozeTicketReminder(b.dataset.ticketSnooze)));
   }
 
@@ -4348,7 +4356,7 @@ import {
       </div>
     `;
 
-    document.querySelectorAll('[data-sup-open]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.supOpen; STATE.tab = 'followups'; render(); }));
+    document.querySelectorAll('[data-sup-open]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.supOpen; STATE.tab = 'followups'; STATE.boardView = 'detail'; render(); }));
     document.querySelectorAll('[data-sup-esc]').forEach(b => b.addEventListener('click', () => {
       const t = ISSUES.find(x => x.id === b.dataset.supEsc);
       if (!t) return;
