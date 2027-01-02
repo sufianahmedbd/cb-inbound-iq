@@ -1003,7 +1003,18 @@ import {
 
   function showToast(msg) {
     const el = document.getElementById('toast');
-    el.textContent = msg;
+    if (!el) return;
+    el.textContent = '';
+    const span = document.createElement('span');
+    span.textContent = msg;
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'toast-x';
+    x.setAttribute('aria-label', 'Dismiss notification');
+    x.textContent = '\u00d7';
+    x.addEventListener('click', () => { el.hidden = true; clearTimeout(showToast._t); });
+    el.appendChild(span);
+    el.appendChild(x);
     el.hidden = false;
     clearTimeout(showToast._t);
     showToast._t = setTimeout(() => { el.hidden = true; }, 3600);
@@ -1724,7 +1735,7 @@ import {
       if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); moveBoardSelection(1); return; }
       if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); moveBoardSelection(-1); return; }
       if (e.key === 'Enter' && STATE.boardView !== 'detail' && STATE.selectedIssueId) { e.preventDefault(); STATE.boardView = 'detail'; renderFollowUpBoard(); return; }
-      if (e.key === 'Escape' && STATE.boardView === 'detail') { e.preventDefault(); STATE.boardView = 'list'; renderFollowUpBoard(); return; }
+      if (e.key === 'Escape' && STATE.boardView === 'detail') { e.preventDefault(); closeTicketDrawer(); return; }
     }
     if (STATE.tab !== 'desk') return;
     if (e.altKey && ['1', '2', '3', '4', '5'].includes(e.key)) {
@@ -1885,6 +1896,15 @@ import {
     STATE.theme = savedTheme.mood; STATE.themePalette = savedTheme.palette;
     applyThemeMood();
     refreshUiThemePrefs();
+    try {
+      const tbEl = document.querySelector('header.topbar');
+      if (tbEl) {
+        const setTbH = () => { const h = tbEl.offsetHeight; if (h >= 40) document.documentElement.style.setProperty('--tb-h', h + 'px'); };
+        setTbH();
+        if (window.ResizeObserver) new ResizeObserver(setTbH).observe(tbEl);
+        window.addEventListener('resize', setTbH);
+      }
+    } catch (e) {}
     const themeMoodBtn = document.getElementById('themeMoodBtn');
     const themeMoodPop = document.getElementById('themeMoodPop');
     const closeThemeMoodPop = () => { if (themeMoodPop) themeMoodPop.hidden = true; if (themeMoodBtn) themeMoodBtn.setAttribute('aria-expanded', 'false'); };
@@ -3761,8 +3781,8 @@ import {
         </section>
 
         ${detailMode ? '<div class="detail-backdrop" id="detailBackdrop"></div>' : ''}
-        <aside class="detail-pane" ${detailMode ? '' : 'style="display:none"'}>
-          ${detailMode ? `<div style="display:flex;align-items:center;gap:8px;padding:12px 16px 0"><button type="button" class="btn sm soft" id="backToBoardBtn">${ic('arrow', 'sm')} Back to Follow-Up Board</button><span class="muted" style="font-size:11.5px">Esc to go back \u00b7 J/K to move between tickets</span></div>` : ''}
+        <aside class="detail-pane" ${detailMode ? 'role="dialog" aria-modal="true" aria-label="Ticket details" tabindex="-1"' : 'style="display:none"'}>
+          ${detailMode ? `<div style="display:flex;align-items:center;gap:8px;padding:12px 16px 0"><button type="button" class="btn sm soft" id="backToBoardBtn">${ic('arrow', 'sm')} Back to Follow-Up Board</button><span class="muted" style="font-size:11.5px">Esc to go back \u00b7 J/K to move between tickets</span><button type="button" class="btn sm drawer-close" id="drawerCloseBtn" aria-label="Close ticket details">${ic('x', 'sm')}</button></div>` : ''}
           ${detailMode && sel ? renderDetailHTML(sel) : '<div class="detail-pad muted">Select an issue to inspect timeline.</div>'}
         </aside>
       </div>
@@ -4090,7 +4110,40 @@ import {
     `;
   }
 
+  function closeTicketDrawer() {
+    STATE.boardView = 'list';
+    STATE._wasDetail = false;
+    renderFollowUpBoard();
+    const id = STATE._drawerReturnIssue;
+    let el = null;
+    if (id) {
+      const escId = window.CSS && CSS.escape ? CSS.escape(id) : id;
+      el = document.querySelector('.issue-list [data-issue="' + escId + '"]');
+    }
+    if (!el) el = document.querySelector('.issue-list .irow.sel') || document.getElementById('boardSearch');
+    if (el) el.focus({ preventScroll: true });
+  }
+
   function bindDetailEvents(t) {
+    const _pane = document.querySelector('.board-grid-detail .detail-pane');
+    if (_pane && !STATE._wasDetail) {
+      STATE._wasDetail = true;
+      const _ae = document.activeElement;
+      const _row = _ae && _ae.closest ? _ae.closest('[data-issue]') : null;
+      STATE._drawerReturnIssue = _row ? _row.dataset.issue : (STATE.selectedIssueId || null);
+      const _cb = document.getElementById('drawerCloseBtn');
+      (_cb || _pane).focus({ preventScroll: true });
+    }
+    if (_pane) {
+      _pane.onkeydown = (e) => {
+        if (e.key !== 'Tab') return;
+        const els = Array.from(_pane.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')).filter(el => !el.disabled && el.offsetParent !== null);
+        if (!els.length) return;
+        const first = els[0], last = els[els.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      };
+    }
     const printBtn = document.getElementById('printTicketBtn');
     if (printBtn) printBtn.addEventListener('click', () => { document.body.classList.add('print-ticket'); window.print(); });
     const waTBtn = document.getElementById('waTicketBtn');
@@ -4098,9 +4151,11 @@ import {
     const phraseTBtn = document.getElementById('phraseTicketBtn');
     if (phraseTBtn) phraseTBtn.addEventListener('click', () => openPhraseBank('quickNoteInput'));
     const backBtn = document.getElementById('backToBoardBtn');
-    if (backBtn) backBtn.addEventListener('click', () => { STATE.boardView = 'list'; renderFollowUpBoard(); });
+    if (backBtn) backBtn.addEventListener('click', closeTicketDrawer);
     const backdrop = document.getElementById('detailBackdrop');
-    if (backdrop) backdrop.addEventListener('click', () => { STATE.boardView = 'list'; renderFollowUpBoard(); });
+    if (backdrop) backdrop.addEventListener('click', closeTicketDrawer);
+    const drawerCloseBtn = document.getElementById('drawerCloseBtn');
+    if (drawerCloseBtn) drawerCloseBtn.addEventListener('click', closeTicketDrawer);
     const vGlob = document.getElementById('viewSubmittedGlobalBtn');
     if (vGlob) vGlob.addEventListener('click', () => openGlobalPreview('ticket', t));
 
