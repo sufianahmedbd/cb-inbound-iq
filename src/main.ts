@@ -2446,7 +2446,7 @@ import {
 
         <div class="live-ind ${c.startedAt ? 'on' : ''}">
           <span class="live-dot"></span>
-          <div>
+          <div class="live-ind-text">
             <div class="timer" id="callTimer">${mmss(c.secs)}</div>
             <small>${c.startedAt ? `Started ${fmtTimeAMPM(c.startedAt)}` : 'Auto-starts on number entry'}</small>
             <small id="draftSavedHint" class="draft-hint" hidden></small>
@@ -2484,7 +2484,7 @@ import {
 
       ${(() => { const q = loadPendingSaves(); return q.length && topPrefs.saves ? `<div class="pending-saves-bar"><span><b>${q.length} call(s) saved on this device only</b> — not yet in the CRM. Reconnect, then retry.</span><button type="button" class="btn sm warn-btn" id="retryPendingBtn">Retry sending</button></div>` : ''; })()}
       ${STATE.showShortcuts ? `<div class="shortcut-hint"><span><kbd>Alt</kbd>+<kbd>1–5</kbd> call outcome</span><span><kbd>/</kbd> phone number</span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> save</span><span><kbd>Alt</kbd>+<kbd>F</kbd> search in Follow-Ups</span><span><kbd>Ctrl</kbd>+<kbd>K</kbd> quick find</span><span><kbd>J</kbd>/<kbd>K</kbd> move in board</span><span><kbd>?</kbd> show/hide this help</span><button type="button" class="btn xs soft" id="hideShortcutsBtn">Hide</button></div>` : ''}
-      <div class="panel panel-pad" style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <div class="panel panel-pad" style="margin-bottom:10px;padding:7px 12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <b style="font-size:12.5px">${ic('check-circle', 'sm')} Today · ${esc(todayStats.myName)}</b>
         <span class="pill acc">My calls today: ${todayStats.callsToday}</span>
         <span class="pill acc">My tickets today: ${todayStats.ticketsToday}</span>
