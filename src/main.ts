@@ -6056,7 +6056,7 @@ import {
                   const userRoleTabs = ROLES[u.role]?.tabs || [];
                   const assignedTabIds = Array.isArray(u.allowedTabs) ? u.allowedTabs : userRoleTabs.map(tab => tab.id);
                   return `
-                    <tr style="${u.active ? '' : 'opacity:0.58'}">
+                    <tr style="${u.active ? '' : 'opacity:0.75'}">
                       <td><b>${esc(u.username)}</b>${isSelf ? ' <span class="pill acc" style="font-size:10px">You</span>' : ''}<div class="mono muted" style="font-size:11px">${esc(u.id)}</div></td>
                       <td class="mono" style="font-size:12px">${esc(u.email)}</td>
                       <td class="mono" style="font-size:12px">
