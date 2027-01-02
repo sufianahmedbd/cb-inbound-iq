@@ -283,9 +283,8 @@ header.topbar {
   border-bottom: 1px solid rgba(217, 232, 226, 0.12);
 }
 .topbar-in {
-  max-width: 1520px;
-  margin: 0 auto;
-  padding: 0 20px;
+  width: 100%;
+  padding: 0 14px;
   min-height: 58px;
   display: flex;
   align-items: center;
@@ -402,7 +401,7 @@ header.topbar {
 .clock-chip { font-family: var(--f-mono); font-size: 12px; color: var(--bar-ink); opacity: 0.92; padding-left: 2px; }
 
 /* Left Side Menu (vertical navigation; selected page in a dark box) */
-.app-layout { max-width: 1520px; margin: 0 auto; padding: 0 20px; display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 18px; align-items: start; }
+.app-layout { width: 100%; padding: 0 16px 0 10px; display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 16px; align-items: start; }
 .subnav {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -639,7 +638,7 @@ kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid currentCo
 .saved-banner b { color: var(--good); }
 
 /* ---------------- 3-Column Live Console ---------------- */
-.live-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr) 365px; gap: 12px; align-items: start; }
+.live-grid { display: grid; grid-template-columns: 290px minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
 .ip-callbar { padding: 9px 12px; gap: 8px; margin-bottom: 9px; }
 .live-grid > .panel { padding: 0; }
 .desk-disclosure > summary, .pending-callbacks-toggle > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; padding: 6px 12px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
@@ -685,7 +684,7 @@ kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid currentCo
 .mini-ticket.repeat-hit { border-color: var(--warn-border); background: var(--warn-soft); }
 .mini-ticket-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 
-.fsec { padding: 17px 20px; border-top: 1px solid var(--line-2); }
+.fsec { padding: 18px 22px; border-top: 1px solid var(--line-2); }
 .fsec:first-child { border-top: 0; }
 .fsec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 
