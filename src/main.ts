@@ -798,11 +798,11 @@ import {
   function openDeskTopCustomizer() {
     const root = document.getElementById('modalRoot'); if (!root) return;
     const prefs = STATE.deskTop || (STATE.deskTop = loadDeskTopPrefs());
-    const row = (key, label, hint) => `<label style="display:flex;gap:9px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer"><input type="checkbox" data-desk-top="${key}" ${prefs[key] ? 'checked' : ''} style="margin-top:2px"><span><b style="font-size:13px">${label}</b><div class="muted" style="font-size:11.5px">${hint}</div></span></label>`;
+    const row = (key, label, hint) => `<label style="display:flex;gap:9px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer"><input type="checkbox" data-desk-top="${key}" ${prefs[key] ? 'checked' : ''} style="margin-top:2px"><span><b style="font-size:13px">${label}</b><div class="muted u-fs115">${hint}</div></span></label>`;
     root.innerHTML = `
       <div class="modal-backdrop" id="deskTopBackdrop">
-        <div class="modal-box" style="width:min(480px,100%)" role="dialog" aria-label="Call desk top bar">
-          <div class="modal-head"><b style="font-size:14px">Call Desk top bar</b><span class="muted" style="font-size:11px">Saved for your login on this device</span></div>
+        <div class="modal-box" style="width:min(480px,100%)" role="dialog" aria-modal="true" aria-label="Call desk top bar">
+          <div class="modal-head"><b style="font-size:14px">Call Desk top bar</b><span class="muted u-fs11">Saved for your login on this device</span></div>
           <div class="modal-body" style="padding:12px">
             ${row('setup', 'Call setup bar', 'Direction, timer, phone number and Start Timer')}
             ${row('presets', 'Test caller presets', 'Quick-fill test numbers (Admin view)')}
@@ -846,11 +846,11 @@ import {
       ['reminders', 'Due callbacks & reminders', 'Left panel with callbacks and reminders due'],
       ['intro', 'Page intro text', 'Short description line under the page title'],
     ];
-    const row = (key, label, hint) => `<label style="display:flex;gap:9px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer"><input type="checkbox" data-page-top="${key}" ${prefs[key] ? 'checked' : ''} style="margin-top:2px"><span><b style="font-size:13px">${label}</b><div class="muted" style="font-size:11.5px">${hint}</div></span></label>`;
+    const row = (key, label, hint) => `<label style="display:flex;gap:9px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer"><input type="checkbox" data-page-top="${key}" ${prefs[key] ? 'checked' : ''} style="margin-top:2px"><span><b style="font-size:13px">${label}</b><div class="muted u-fs115">${hint}</div></span></label>`;
     root.innerHTML = `
       <div class="modal-backdrop" id="pageTopBackdrop">
-        <div class="modal-box" style="width:min(480px,100%)" role="dialog" aria-label="${isBoard ? 'Follow-Ups top bar' : 'Activity Stream top bar'}">
-          <div class="modal-head"><b style="font-size:14px">${isBoard ? 'Follow-Ups &amp; Callbacks top bar' : 'Activity Stream top bar'}</b><span class="muted" style="font-size:11px">Saved for your login on this device</span></div>
+        <div class="modal-box" style="width:min(480px,100%)" role="dialog" aria-modal="true" aria-label="${isBoard ? 'Follow-Ups top bar' : 'Activity Stream top bar'}">
+          <div class="modal-head"><b style="font-size:14px">${isBoard ? 'Follow-Ups &amp; Callbacks top bar' : 'Activity Stream top bar'}</b><span class="muted u-fs11">Saved for your login on this device</span></div>
           <div class="modal-body" style="padding:12px">
             ${defs.map(d => row(d[0], d[1], d[2])).join('')}
             <p class="muted" style="font-size:12px;margin:4px 0 10px">Uncheck everything to hide the top section completely. The <b>Top bar</b> button stays available so you can bring it back anytime. Search and filters always stay visible.</p>
@@ -878,11 +878,11 @@ import {
     const root = document.getElementById('modalRoot'); if (!root) return;
     root.innerHTML = `
       <div class="modal-backdrop" id="phraseBackdrop">
-        <div class="modal-box" style="width:min(620px,100%)" role="dialog" aria-label="Phrase bank">
-          <div class="modal-head"><b style="font-size:14px">Phrase bank</b><span class="muted" style="font-size:11px">Tap a phrase to add it to the note</span></div>
+        <div class="modal-box" style="width:min(620px,100%)" role="dialog" aria-modal="true" aria-label="Phrase bank">
+          <div class="modal-head"><b style="font-size:14px">Phrase bank</b><span class="muted u-fs11">Tap a phrase to add it to the note</span></div>
           <div class="modal-body" style="padding:12px">
-            ${PHRASE_BANK.map((g, gi) => `<div style="margin-bottom:12px"><div class="eyebrow" style="margin-bottom:6px">${esc(g.group)}</div>${g.phrases.map((ph, pi) => `<button type="button" class="btn sm" data-phrase="${gi}:${pi}" style="display:block;width:100%;text-align:left;margin-bottom:6px;white-space:normal;height:auto">${esc(ph)}</button>`).join('')}</div>`).join('')}
-            <div style="text-align:right"><button type="button" class="btn sm" id="phraseCloseBtn">Close</button></div>
+            ${PHRASE_BANK.map((g, gi) => `<div style="margin-bottom:12px"><div class="eyebrow u-mb6">${esc(g.group)}</div>${g.phrases.map((ph, pi) => `<button type="button" class="btn sm" data-phrase="${gi}:${pi}" style="display:block;width:100%;text-align:left;margin-bottom:6px;white-space:normal;height:auto">${esc(ph)}</button>`).join('')}</div>`).join('')}
+            <div class="u-right"><button type="button" class="btn sm" id="phraseCloseBtn">Close</button></div>
           </div>
         </div>
       </div>`;
@@ -912,8 +912,8 @@ import {
     const tplById = id => WA_TEMPLATES.find(t => t.id === id) || WA_TEMPLATES[0];
     root.innerHTML = `
       <div class="modal-backdrop" id="waBackdrop">
-        <div class="modal-box" style="width:min(560px,100%)" role="dialog" aria-label="WhatsApp message">
-          <div class="modal-head"><b style="font-size:14px">WhatsApp follow-up</b><span class="muted" style="font-size:11px">${esc(ctx.phone || 'No phone on record')}</span></div>
+        <div class="modal-box" style="width:min(560px,100%)" role="dialog" aria-modal="true" aria-label="WhatsApp message">
+          <div class="modal-head"><b style="font-size:14px">WhatsApp follow-up</b><span class="muted u-fs11">${esc(ctx.phone || 'No phone on record')}</span></div>
           <div class="modal-body" style="padding:12px">
             <select id="waTpl" style="width:100%;margin-bottom:8px">${WA_TEMPLATES.map(t => `<option value="${t.id}"${t.id === ctx.template ? ' selected' : ''}>${esc(t.label)}</option>`).join('')}</select>
             <textarea id="waText" rows="5" style="width:100%">${esc(tplById(ctx.template).make(ctx))}</textarea>
@@ -1019,6 +1019,42 @@ import {
     clearTimeout(showToast._t);
     showToast._t = setTimeout(() => { el.hidden = true; }, 3600);
   }
+
+  /* Modal a11y: focus first control on open, trap Tab, Esc closes, focus returns on close. */
+  let _modalReturnFocus = null;
+  try {
+    const _mRoot = document.getElementById('modalRoot');
+    if (_mRoot) {
+      const _trapModal = (e) => {
+        const box = _mRoot.querySelector('.modal-box');
+        if (!box) return;
+        if (e.key === 'Escape') { const bd = _mRoot.querySelector('.modal-backdrop'); if (bd) { bd.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); if (document.contains(bd)) bd.click(); } return; }
+        if (e.key !== 'Tab') return;
+        const els = Array.from(box.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')).filter(el => !el.disabled && el.offsetParent !== null);
+        if (!els.length) return;
+        const first = els[0], last = els[els.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      };
+      new MutationObserver(() => {
+        const box = _mRoot.querySelector('.modal-box');
+        if (box) {
+          if (!_mRoot._trapWired) {
+            _mRoot._trapWired = true;
+            _modalReturnFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+            document.addEventListener('keydown', _trapModal);
+            const f = box.querySelector('input, select, textarea, button:not([disabled])');
+            if (f) f.focus({ preventScroll: true });
+          }
+        } else if (_mRoot._trapWired) {
+          _mRoot._trapWired = false;
+          document.removeEventListener('keydown', _trapModal);
+          if (_modalReturnFocus && document.contains(_modalReturnFocus)) _modalReturnFocus.focus({ preventScroll: true });
+          _modalReturnFocus = null;
+        }
+      }).observe(_mRoot, { childList: true });
+    }
+  } catch (e) {}
 
   async function copyTextToClipboard(text, label) {
     const msg = `${label || 'Text'} copied`;
@@ -1840,10 +1876,10 @@ import {
     const root = document.getElementById('modalRoot'); if (!root) return;
     root.innerHTML = `
       <div class="modal-backdrop" id="cmdkBackdrop">
-        <div class="modal-box" style="width:min(640px,100%)" role="dialog" aria-label="Quick find">
-          <div class="modal-head"><b style="font-size:14px">Quick find</b><span class="muted" style="font-size:11px">Ctrl+K \u00b7 \u2191\u2193 navigate \u00b7 Enter open \u00b7 Esc close</span></div>
+        <div class="modal-box" style="width:min(640px,100%)" role="dialog" aria-modal="true" aria-label="Quick find">
+          <div class="modal-head"><b style="font-size:14px">Quick find</b><span class="muted u-fs11">Ctrl+K \u00b7 \u2191\u2193 navigate \u00b7 Enter open \u00b7 Esc close</span></div>
           <div class="modal-body" style="padding:12px">
-            <input type="search" id="cmdkInput" placeholder="Search tickets (ID, name, phone, CN) or type a screen name\u2026" style="width:100%">
+            <input type="search" id="cmdkInput" aria-label="Quick find search" placeholder="Search tickets (ID, name, phone, CN) or type a screen name\u2026" style="width:100%">
             <div id="cmdkResults" style="margin-top:10px;max-height:46vh;overflow:auto"></div>
           </div>
         </div>
@@ -2458,11 +2494,11 @@ import {
                 <div class="g-kv-cell"><span>Concern Hub &amp; Zone</span><b>${esc(r.concern_hub)} (${esc(r.zone)})</b></div>
                 <div class="g-kv-cell"><span>Global Feedback Due (12h AM/PM)</span><b>${esc(r.feedback_due_at)}</b></div>
               </div>
-              <div class="g-kv-cell" style="margin-bottom:14px">
+              <div class="g-kv-cell u-mb14">
                 <span>Issue Details Sent to Operations</span>
                 <b style="font-weight:500">${esc(r.issue_details)}</b>
               </div>
-              ${isAdminView() && r.override_e14 ? `<div class="edge-box" style="margin-bottom:14px"><b>E-14 Override Audit Reason:</b> ${esc(r.override_e14)}</div>` : ''}
+              ${isAdminView() && r.override_e14 ? `<div class="edge-box u-mb14"><b>E-14 Override Audit Reason:</b> ${esc(r.override_e14)}</div>` : ''}
 
               <div class="eyebrow" style="margin-bottom:8px">${isAdminView() ? 'Operations-Owned Columns (Read Back Every 60s via Direct Supabase Read-Through)' : 'Updates back from Operations'}</div>
               <div class="g-kv-grid">
@@ -2585,7 +2621,7 @@ import {
           </div>
         </div>
 
-        <input type="tel" class="phone-input" id="phoneInput" value="${esc(c.phone)}" placeholder="Enter IP Phone #" autocomplete="off">
+        <input type="tel" class="phone-input" id="phoneInput" aria-label="Caller phone number" value="${esc(c.phone)}" placeholder="Enter IP Phone #" autocomplete="off">
         ${!c.startedAt ? `<button type="button" class="btn live sm" id="manualStartBtn">▶ Start Timer</button>` : ''}
 
         ${CURRENT_USER?.role === 'admin' && topPrefs.presets ? `
@@ -2636,7 +2672,7 @@ import {
               ${mq.length >= 2 ? (merchantMatches.length ? merchantMatches.map(m => `
                 <button type="button" class="btn xs" data-merchant-pick="${esc(String(m.phone || ''))}" style="display:block;width:100%;text-align:left;margin-top:6px;height:auto;padding:7px 10px">
                   <b>${esc(m.bizName || '')}</b> <span class="mono muted">${esc(m.phone || '')}</span><br>
-                  <span class="muted" style="font-size:11px">${esc(m.kamName || 'Complaint Management')} · ${esc(m.merchantStatus || `${m.completedTrips || 0} trips`)}</span>
+                  <span class="muted u-fs11">${esc(m.kamName || 'Complaint Management')} · ${esc(m.merchantStatus || `${m.completedTrips || 0} trips`)}</span>
                 </button>`).join('') : `<p class="muted" style="font-size:12px;margin:6px 0 0">No loaded merchant matches “${esc(mq)}”.</p>`) : `<p class="muted" style="font-size:11.5px;margin:6px 0 0">Type at least 2 letters — searches the merchants already loaded on this device.</p>`}
             </div>
             ${c.merchant ? `
@@ -2676,7 +2712,7 @@ import {
                 <div class="mini-ticket repeat-hit">
                   <div class="mini-ticket-top"><b class="mono">${esc(t.id)}</b><span class="pill ${slaStatus(t).pill}">${esc(t.status)}</span></div>
                   <div style="font-weight:600">${esc(plainText(t.reasonName))}</div>
-                  <div class="muted" style="font-size:11.5px">${esc(t.owner)} · ${fmtStamp(t.createdAt)}</div>
+                  <div class="muted u-fs115">${esc(t.owner)} · ${fmtStamp(t.createdAt)}</div>
                   <div style="display:flex;gap:6px;margin-top:4px">
                     <button type="button" class="btn xs warn-btn" data-chase-existing="${t.id}">${ic('zap', 'sm')} Link &amp; Chase${isAdminView() ? ' (E-11)' : ''}</button>
                     <button type="button" class="btn xs" data-view-existing="${t.id}">Timeline</button>
@@ -2690,13 +2726,13 @@ import {
                 <div class="eyebrow">${isAdminView() ? 'Unified Caller History (Tickets + Calls)' : 'Caller history — tickets & calls'}</div>
                 ${callerHistory.map(h => h.kind === 'ticket' ? `
                   <div class="mini-ticket">
-                    <div class="mini-ticket-top"><span class="mono"><b>${esc(h.t.id)}</b></span><span class="pill ${slaStatus(h.t).pill}">${esc(h.t.status)}</span><span class="muted" style="font-size:11px">${fmtStamp(h.at)}</span></div>
+                    <div class="mini-ticket-top"><span class="mono"><b>${esc(h.t.id)}</b></span><span class="pill ${slaStatus(h.t).pill}">${esc(h.t.status)}</span><span class="muted u-fs11">${fmtStamp(h.at)}</span></div>
                     <div style="font-weight:600">${esc(plainText(h.t.reasonName))}</div>
                     <div style="font-size:12px;color:var(--ink-2)">${esc(String(h.t.summary || '').slice(0, 90))}${String(h.t.summary || '').length > 90 ? '…' : ''}</div>
                     <div style="display:flex;gap:6px;margin-top:4px"><button type="button" class="btn xs" data-view-existing="${esc(h.t.id)}">Timeline</button></div>
                   </div>` : `
                   <div class="mini-ticket">
-                    <div class="mini-ticket-top"><span class="pill ${outcomeMeta(h.l.outcome).pill}">${esc(outcomeMeta(h.l.outcome).short)}</span><span class="muted" style="font-size:11px">${fmtStamp(h.at)}</span></div>
+                    <div class="mini-ticket-top"><span class="pill ${outcomeMeta(h.l.outcome).pill}">${esc(outcomeMeta(h.l.outcome).short)}</span><span class="muted u-fs11">${fmtStamp(h.at)}</span></div>
                     <div style="font-size:12px;color:var(--ink-2)">${esc(plainText(String(h.l.note || '').slice(0, 90)))}${String(h.l.note || '').length > 90 ? '…' : ''}</div>
                     ${h.l.ticketId ? `<div class="muted" style="font-size:11.5px;margin-top:3px">Ticket <button type="button" class="btn xs soft mono" data-view-existing="${esc(h.l.ticketId)}">${esc(h.l.ticketId)}</button></div>` : ''}
                   </div>`).join('')}
@@ -2728,10 +2764,10 @@ import {
                 <b>${ic('phone-off')} Fast Save — Call Dropped After Answer</b>
                 <p style="margin:4px 0 9px;font-size:12.5px">Skip ticket fields, save immediately, and proceed straight to the next caller.</p>
                 <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;cursor:pointer;margin-bottom:8px">
-                  <input type="checkbox" id="autoDropCb" ${c.autoQueueDropCb ? 'checked' : ''} style="width:auto;min-height:0">
+                  <input type="checkbox" id="autoDropCb" ${c.autoQueueDropCb ? 'checked' : ''} class="u-wauto">
                   Auto-add to Callback Queue (+15m · ${fmtTimeAMPM(minsAhead(15))})
                 </label>
-                <input type="text" id="noteInput" value="${esc(c.note)}" placeholder="Optional 1-line note (e.g. Line dropped before consignment ID)">
+                <input type="text" id="noteInput" aria-label="Call note" value="${esc(c.note)}" placeholder="Optional 1-line note (e.g. Line dropped before consignment ID)">
               </div>
             ` : c.outcome === 'callback' ? `
               <div class="fast-outcome-box">
@@ -2742,13 +2778,13 @@ import {
                   `).join('')}
                 </div>
                 ${c.cbPreset === 'custom' ? `<label class="field" style="max-width:200px;margin-bottom:8px"><span>Preferred Time</span><input type="time" id="cbCustomTime" value="${esc(c.cbCustomTime)}"></label>` : ''}
-                <input type="text" id="noteInput" value="${esc(c.note)}" placeholder="Callback topic (e.g. Discuss weekly COD invoice #INV-8841)">
+                <input type="text" id="noteInput" aria-label="Call note" value="${esc(c.note)}" placeholder="Callback topic (e.g. Discuss weekly COD invoice #INV-8841)">
               </div>
             ` : c.outcome === 'no_answer' ? `
               <div class="fast-outcome-box noans">
                 <b>${ic('phone-off')} Fast Save — No Answer / Unreachable</b>
                 <p style="margin:4px 0 8px;font-size:12.5px">${isAdminView() ? `Logs unanswered attempt with AM/PM timestamp (${fmtTimeAMPM(nowDyn())}) in 1 click.` : `Saved with the call time (${fmtTimeAMPM(nowDyn())}) when you tap Save.`}</p>
-                <input type="text" id="noteInput" value="${esc(c.note)}" placeholder="Optional note (e.g. Switched off / no pickup after 5 rings)">
+                <input type="text" id="noteInput" aria-label="Call note" value="${esc(c.note)}" placeholder="Optional note (e.g. Switched off / no pickup after 5 rings)">
                 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
                   <button type="button" class="btn sm" id="phraseDeskBtn">${ic('clipboard', 'sm')} Phrase bank</button>
                   <button type="button" class="btn sm" id="waDeskBtn">${ic('send', 'sm')} WhatsApp follow-up</button>
@@ -2763,7 +2799,7 @@ import {
               <div class="fsec-head">
                 <span class="eyebrow">Caller Type &amp; Sentiment</span>
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;color:var(--ink-2)">
-                  <input type="checkbox" id="unverifiedChk" ${c.unverifiedType ? 'checked' : ''} style="width:auto;min-height:0">
+                  <input type="checkbox" id="unverifiedChk" ${c.unverifiedType ? 'checked' : ''} class="u-wauto">
                   ${isAdminView() ? 'User Type — Unverified (E-02)' : 'User type not confirmed'}
                 </label>
               </div>
@@ -2773,14 +2809,14 @@ import {
                 `).join('')}
               </div>
               <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-                <span class="muted" style="font-size:12px">Sentiment:</span>
+                <span class="muted u-fs12">Sentiment:</span>
                 <div class="seg-ctl">
                   ${[['Positive','Positive'],['Neutral','Neutral'],['Concerned','Concerned'],['Dissatisfied','Dissatisfied'],['Detractors','Detractors']].map(([k, lbl]) => `
                     <button type="button" data-sent="${k}" class="${c.sentiment === k ? 'on' : ''}" style="min-height:30px;font-size:12px">${lbl}</button>
                   `).join('')}
                 </div>
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:650;cursor:pointer;color:${c.threatChurn ? 'var(--bad)' : 'var(--ink-2)'};margin-left:auto">
-                  <input type="checkbox" id="churnToggle" ${c.threatChurn ? 'checked' : ''} style="width:auto;min-height:0">
+                  <input type="checkbox" id="churnToggle" ${c.threatChurn ? 'checked' : ''} class="u-wauto">
                   ${ic('alert', 'sm')} ${isAdminView() ? 'Threat to Churn (E-12)' : 'Threat to churn'}
                 </label>
               </div>
@@ -2788,7 +2824,7 @@ import {
 
             <!-- Issue taxonomy and caller guidance from the operational Tracker reference catalog -->
             <div class="fsec">
-              <div class="fsec-head"><span class="eyebrow">Issue classification</span><span class="muted" style="font-size:11.5px">${isAdminView() ? `${activeIssueCatalog.length} active subcategories loaded · Select the closest matching issue` : 'Select the closest matching issue'}</span></div>
+              <div class="fsec-head"><span class="eyebrow">Issue classification</span><span class="muted u-fs115">${isAdminView() ? `${activeIssueCatalog.length} active subcategories loaded · Select the closest matching issue` : 'Select the closest matching issue'}</span></div>
               <div class="cols2">
                 <label class="field"><span>Issue Category</span>
                   <select id="issueCategorySelect"><option value="">Choose issue...</option>${issueCategories.map(name => `<option value="${esc(name)}" ${c.issueCategory===name?'selected':''}>${esc(name)}</option>`).join('')}</select>
@@ -2809,7 +2845,7 @@ import {
                   ${issueSubs.slice(0, 10).map(entry => `<button type="button" class="pick-tile ${c.issueSubcategory===entry.subcategory_name?'on':''}" data-issue-subcategory-pick="${esc(entry.subcategory_name)}" title="${esc(entry.when_to_select || '')}"><b>${esc(entry.subcategory_name)}</b>${entry.when_to_select ? `<small>${esc(entry.when_to_select)}</small>` : ''}</button>`).join('')}
                 </div>
               </div>` : ''}
-              ${noteSuggestions.length ? `<div class="edge-box" style="margin-top:10px">
+              ${noteSuggestions.length ? `<div class="edge-box u-mt10">
                 <b>${ic('zap', 'sm')} ${isAdminView() ? 'Suggested from your note (keyword match — tap to apply)' : 'Suggested from your note — tap to use'}</b>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px">
                   ${noteSuggestions.map(sgn => `<button type="button" class="btn xs soft" data-suggest-pair="${esc(sgn.entry.category_name)}|||${esc(sgn.entry.subcategory_name)}" title="${esc(sgn.entry.when_to_select || 'Tap to apply')}">${esc(sgn.entry.category_name)} › ${esc(sgn.entry.subcategory_name)}</button>`).join('')}
@@ -2821,9 +2857,9 @@ import {
                 <p style="margin:4px 0 8px">${ISSUE_TAXONOMY_LOAD_ERROR ? esc(ISSUE_TAXONOMY_LOAD_ERROR) : 'The database read succeeded, but returned no active taxonomy entries.'}</p>
                 <button type="button" class="btn btn-sm" id="retryIssueTaxonomy">Retry loading</button>
               </div>` : ''}
-              ${selectedIssueEntry ? `<div class="edge-box" style="margin-top:10px">
+              ${selectedIssueEntry ? `<div class="edge-box u-mt10">
                 ${selectedIssueEntry.when_to_select ? `<div><b>When to Select this Sub Category</b><p style="margin:4px 0 8px">${esc(selectedIssueEntry.when_to_select)}</p></div>` : ''}
-                <div class="cols2" style="font-size:12px">
+                <div class="cols2 u-fs12">
                   <div><b>Responsible End:</b> ${esc(selectedIssueEntry.responsible_end || '—')}</div><div><b>Accountable End:</b> ${esc(selectedIssueEntry.accountable_end || '—')}</div>
                   <div><b>Priority:</b> ${esc(displayPriority(selectedIssueEntry.priority || '—'))}</div><div><b>${isAdminView() ? 'SLA (ISD / OSD / CTG)' : 'Resolution time (ISD / OSD / CTG days)'}</b> ${esc(selectedIssueEntry.sla_isd || '—')} / ${esc(selectedIssueEntry.sla_osd || '—')} / ${esc(selectedIssueEntry.sla_ctg || '—')}</div>
                   <div><b>Call Type:</b> ${esc(selectedIssueEntry.call_type || '—')}</div>${isAdminView() ? `<div><b>Priority Scale (Inbound CC):</b> ${esc(selectedIssueEntry.priority_scale_inbound_cc || '—')}</div><div><b>Priority Category (Inbound CC):</b> ${esc(selectedIssueEntry.priority_category_inbound_cc || '—')}</div>` : ''}
@@ -2836,7 +2872,7 @@ import {
               <div class="fsec">
                 <div class="fsec-head">
                   <span class="eyebrow">Call Type</span>
-                  <span class="muted" style="font-size:11.5px">${isAdminView() ? 'Auto-selected from the chosen subcategory' : 'Set from the issue type'}</span>
+                  <span class="muted u-fs115">${isAdminView() ? 'Auto-selected from the chosen subcategory' : 'Set from the issue type'}</span>
                 </div>
                 <div style="margin-bottom:10px">
                   <label class="field">
@@ -2853,13 +2889,13 @@ import {
                 <div class="fast-outcome-box noans">
                   <b>${ic('volume-x')} ${isAdminView() ? 'Call Type = None (Edge Case E-13)' : 'Call without a ticket'}</b>
                   <p style="margin:4px 0 8px;font-size:12.5px">${isAdminView() ? 'Silent call, wrong number, or wrong vertical (Food/Ride). Fast-saves as Non-Ticketed Log Only — zero Global or Sheet push.' : 'Silent call, wrong number, or wrong department. Saved as a call record only — no ticket is created.'}</p>
-                  <input type="text" id="noteInput" value="${esc(c.note)}" placeholder="Optional 1-line note (e.g. Wrong vertical — transferred to Food)">
+                  <input type="text" id="noteInput" aria-label="Call note" value="${esc(c.note)}" placeholder="Optional 1-line note (e.g. Wrong vertical — transferred to Food)">
                 </div>
               ` : `
                 ${r && r.edge === 'E-09' ? `
                   <div class="edge-box danger">
                     <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:var(--bad)">
-                      <input type="checkbox" id="robberyToggle" ${c.robberyDualPush ? 'checked' : ''} style="width:auto;min-height:0">
+                      <input type="checkbox" id="robberyToggle" ${c.robberyDualPush ? 'checked' : ''} class="u-wauto">
                       ${isAdminView() ? 'E-09 Prompt: Is this Robbery / Hijacking? (Checked = Dual Push to BOTH Supply &amp; Safety G-09 + Global Lost › Hijacking/Robbery P1)' : 'Is this a robbery / hijacking? If yes, alert Supply &amp; Safety and Global Ops right away.'}
                     </label>
                   </div>
@@ -2899,7 +2935,7 @@ import {
                   <button type="button" class="btn" id="pullHiveParcelBtn" title="Pull the matching order previously captured from Hive in this browser">Pull from Hive</button>
                   <button type="button" class="btn" id="addExtraConsBtn" title="Attach additional consignment IDs to this issue">${isAdminView() ? '+ Multi-Parcel (E-03)' : '+ Add parcel'}</button>
                 </div>
-                ${(() => { const rec = [...new Set(ISSUES.flatMap(t => [t.consignment, ...(t.extraConsignments || [])].filter(Boolean)))].filter(x => x !== c.consignment).slice(0, 5); return rec.length ? `<div class="recent-cb-row"><span class="muted" style="font-size:11.5px">Recent:</span>${rec.map(x => `<button type="button" class="btn xs soft mono" data-recent-cb="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''; })()}
+                ${(() => { const rec = [...new Set(ISSUES.flatMap(t => [t.consignment, ...(t.extraConsignments || [])].filter(Boolean)))].filter(x => x !== c.consignment).slice(0, 5); return rec.length ? `<div class="recent-cb-row"><span class="muted u-fs115">Recent:</span>${rec.map(x => `<button type="button" class="btn xs soft mono" data-recent-cb="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''; })()}
                 ${dupCnTickets.length ? `
                   <div class="edge-box" style="margin-top:8px">
                     <b style="color:var(--warn)">${ic('alert', 'sm')} This parcel already has a ticket${dupCnTickets.length > 1 ? 's' : ''}:</b>
@@ -2908,7 +2944,7 @@ import {
                         <span class="mono"><b>${esc(t.id)}</b></span>
                         <span class="pill ${slaStatus(t).pill}">${esc(t.status)}</span>
                         <span>${esc(t.callerName)}</span>
-                        <span class="muted" style="font-size:11.5px">${fmtStamp(t.createdAt)}</span>
+                        <span class="muted u-fs115">${fmtStamp(t.createdAt)}</span>
                         <button type="button" class="btn xs soft" data-view-existing="${esc(t.id)}">Open Timeline</button>
                       </div>`).join('')}
                     <div class="muted" style="font-size:11.5px;margin-top:5px">If this is the same issue, use “Link &amp; Chase” in Caller History instead of saving a duplicate.</div>
@@ -2934,7 +2970,7 @@ import {
                   </div>
                 ` : ''}
 
-                <textarea id="noteInput" style="margin-top:10px" placeholder="What happened, since when, what was agreed... (Min 30 non-digit chars for ticketed pushes)">${esc(c.note)}</textarea>
+                <textarea id="noteInput" aria-label="Call note" style="margin-top:10px" placeholder="What happened, since when, what was agreed... (Min 30 non-digit chars for ticketed pushes)">${esc(c.note)}</textarea>
                 <div class="snip-row">
                   ${['Since when:','Merchant expects:','Promised by:','Hub / rider said:'].map(s => `<button type="button" data-snip="${s}">+ ${s}</button>`).join('')}
                 </div>
@@ -2990,7 +3026,7 @@ import {
               </div>
               ${(rt.track === 'A' || rt.track === 'DUAL') ? `
                 <label class="edge-box" style="display:flex;align-items:flex-start;gap:9px;margin-top:10px;cursor:pointer">
-                  <input type="checkbox" id="trackerPushToggle" ${c.trackerPushEnabled ? 'checked' : ''} ${rt.pushBlocked ? 'disabled' : ''} style="width:auto;min-height:0;margin-top:3px">
+                  <input type="checkbox" id="trackerPushToggle" ${c.trackerPushEnabled ? 'checked' : ''} ${rt.pushBlocked ? 'disabled' : ''} class="u-wauto u-mt3">
                   <span><b>Push issue to Global Issue Escalation Tracker</b><small style="display:block;color:var(--ink-2);margin-top:3px">${rt.pushBlocked ? (rt.pushBlocked === 'tracker_route_not_hub' ? 'Tracker currently supports HUB only; this route remains in the Inbound team flow.' : 'Tracker mapping is not verified; this case cannot be pushed yet.') : c.trackerPushEnabled ? (isAdminView() ? 'Checked: queue the issue for Tracker submission when you save.' : 'Send to the Issue Escalation Tracker when you save.') : (isAdminView() ? 'Unchecked: save the case and call log without submitting it to Tracker.' : 'Save without sending to the tracker.')}</small></span>
                 </label>
               ` : ''}
@@ -3062,7 +3098,7 @@ import {
               ${!isFast && r ? `
                 <div class="override-box">
                   <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-weight:650;color:var(--warn)">
-                    <input type="checkbox" id="overrideChk" ${c.overrideEnabled ? 'checked' : ''} style="width:auto;min-height:0">
+                    <input type="checkbox" id="overrideChk" ${c.overrideEnabled ? 'checked' : ''} class="u-wauto">
                     ${isAdminView() ? 'Override Auto-Routing / Global Category (E-14)' : 'Change routing / tracker category manually'}
                   </label>
                   ${c.overrideEnabled ? `
@@ -3680,7 +3716,7 @@ import {
                   <span class="pill ${ov ? 'live' : 'warn'}">${ov ? 'OVERDUE · ' : ''}${fmtTimeAMPM(cb.callbackAt)}</span>
                 </div>
                 <div class="muted" style="font-size:11.5px;margin:2px 0 5px"><span class="mono">${esc(cb.phone)}</span> · ${esc(outcomeMeta(cb.outcome).short)} · ${esc(cb.agent)}</div>
-                ${isClaimed ? `<div style="margin-bottom:6px"><span class="pill acc">${ic('lock', 'sm')} Claimed by ${esc(cb.claimedBy)} until ${fmtTimeAMPM(cb.claimedUntil)}</span></div>` : ''}
+                ${isClaimed ? `<div class="u-mb6"><span class="pill acc">${ic('lock', 'sm')} Claimed by ${esc(cb.claimedBy)} until ${fmtTimeAMPM(cb.claimedUntil)}</span></div>` : ''}
                 <div style="font-size:12.5px;margin-bottom:9px">${esc(cb.note)}</div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap">
                   <button class="btn xs pri" data-cb-dial="${cb.id}">${ic('phone-out', 'sm')} ${isClaimed ? 'Resume Call' : 'Claim & Call'}</button>
@@ -3711,7 +3747,7 @@ import {
       </details>
 
       <div class="toolbar" ${detailMode ? 'style="display:none"' : ''}>
-        <input type="search" id="boardSearch" value="${esc(f.q)}" placeholder="Search loaded tickets… press Enter to search ALL tickets" title="Typing filters loaded tickets. Press Enter to also search older tickets on the server (one query).">
+        <input type="search" id="boardSearch" aria-label="Search tickets" value="${esc(f.q)}" placeholder="Search loaded tickets… press Enter to search ALL tickets" title="Typing filters loaded tickets. Press Enter to also search older tickets on the server (one query).">
         <button class="fchip ${f.chip === 'all' ? 'on' : ''}" data-chip="all">All (${ISSUES.length})</button>
         <button class="fchip ${f.chip === 'chase' ? 'live-on' : ''}" data-chip="chase">${ic('flame', 'sm')} Needs Follow-Up (${ISSUES.filter(needsFollowUp).length})</button>
         <button class="fchip ${f.chip === 'confirm' ? 'on' : ''}" data-chip="confirm">${ic('phone', 'sm')} Feedback Call (${ISSUES.filter(x => x.awaitingConfirm || x.status === 'Resolved').length})</button>
@@ -3723,7 +3759,7 @@ import {
       </div>
 
       <div class="toolbar" style="margin-top:6px;align-items:center${detailMode || !boardTop.saves ? ';display:none' : ''}">
-        <select id="savedFilterSel" title="Apply a saved board view" style="min-width:170px"></select>
+        <select id="savedFilterSel" aria-label="Saved views" title="Apply a saved board view" style="min-width:170px"></select>
         <button type="button" class="btn sm" id="saveFilterBtn">${ic('tag', 'sm')} Save current view</button>
         <button type="button" class="btn sm warn-btn" id="delFilterBtn" style="display:none">Delete view</button>
         <span class="muted" id="savedFilterMsg" style="font-size:12px"></span>
@@ -3734,7 +3770,7 @@ import {
         <button type="button" class="btn sm" id="cancelSaveFilterBtn">Cancel</button>
       </div>
 
-      ${f.serverSearching ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Searching all tickets on the server…</div>` : (f.serverTerm && f.serverTerm === f.q.trim()) ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Server search for “${esc(f.serverTerm)}”: ${f.serverFoundCount || 0} found — older ones are marked “Older” in the list.</div>` : ''}
+      ${f.serverSearching ? `<div class="muted" style="font-size:12px;margin-bottom:8px"><span class="spin" aria-hidden="true"></span>Searching all tickets on the server…</div>` : (f.serverTerm && f.serverTerm === f.q.trim()) ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Server search for “${esc(f.serverTerm)}”: ${f.serverFoundCount || 0} found — older ones are marked “Older” in the list.</div>` : ''}
       <div class="board-grid ${detailMode ? 'board-grid-detail' : 'board-grid-single'}">
         <section class="issue-list" ${detailMode ? 'style="display:none"' : ''}>
           ${STATE.boardListView === 'cards' ? `<div class="board-cards">${list.map(t => {
@@ -3742,11 +3778,11 @@ import {
             return `
               <button type="button" class="bcard ${t.id === STATE.selectedIssueId ? 'sel' : ''} ${t.reopened ? 'reopened-row' : ''}" data-issue="${t.id}" style="--pc:var(--p-${t.prio.toLowerCase()})">
                 <span class="pbar"></span>
-                <div class="bcard-top"><b>${esc(t.callerName)}</b><span class="pill ${sl.pill}">${esc(sl.label)}</span></div>
+                <div class="bcard-top"><span class="export-check" title="Select for export" style="display:inline-flex;align-items:center"><input type="checkbox" data-export-ticket="${esc(t.id)}" ${STATE.exportSelTickets.includes(t.id) ? 'checked' : ''} class="u-wauto" aria-label="Select ticket for export"></span><b>${esc(t.callerName)}</b><span class="pill ${sl.pill}">${esc(sl.label)}</span></div>
                 <div class="bcard-ids"><span class="mono tid-pill">${esc(t.id)}</span>${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : ''}${tp ? `<span class="pill ${tp.cls}">${esc(tp.label)}</span>` : ''}${t.reopened ? `<span class="pill bad">${ic('repeat', 'sm')} ${isAdminView() ? 'E-16 Reopened' : 'Reopened'}</span>` : ''}</div>
                 <div class="bcard-sub">${esc(plainText(t.reasonName))} — ${esc(plainText(t.summary))}</div>
-                <div class="bcard-meta"><span class="team-dot" style="--tc:${teamColor(t.owner)}">${esc(displayOwner(t.owner))}</span><span class="muted">${esc(t.status)}</span>${t.reminderAt && t.status !== 'Closed' ? `<span style="color:var(--live);font-weight:600">${ic('clock', 'sm')} ${fmtStamp(t.reminderAt)}</span>` : ''}</div>
-                <div class="bcard-foot"><span class="mini-steps">${STEPS.map((_, idx) => `<i class="${idx <= si ? (t.status === 'Closed' ? 'f done' : t.reopened && idx === si ? 'f bad' : 'f') : ''}"></i>`).join('')}</span><span class="muted" style="font-size:11px">${fmtStamp(t.createdAt)}</span></div>
+                <div class="bcard-meta"><span class="team-dot" style="--tc:${teamColor(t.owner)}">${esc(displayOwner(t.owner))}</span><span class="muted">${esc(t.status)}</span>${t.reminderAt && t.status !== 'Closed' ? `<span style="color:var(--live);font-weight:600">${ic('clock', 'sm')} ${fmtStamp(t.reminderAt)}</span>` : ''}${t.status !== 'Closed' ? `<span class="bcard-act" data-ticket-snooze="${esc(t.id)}" role="button" tabindex="0" title="Push reminder +30 minutes">${ic('clock', 'sm')} Snooze +30m</span>` : ''}</div>
+                <div class="bcard-foot"><span class="mini-steps">${STEPS.map((_, idx) => `<i class="${idx <= si ? (t.status === 'Closed' ? 'f done' : t.reopened && idx === si ? 'f bad' : 'f') : ''}"></i>`).join('')}</span><span class="muted u-fs11">${fmtStamp(t.createdAt)}</span></div>
               </button>
             `;
           }).join('') || '<div class="panel panel-pad muted" style="text-align:center">No matching issues.</div>'}</div>` : list.map(t => {
@@ -3756,7 +3792,7 @@ import {
                 <span class="pbar"></span>
                 <div class="mid">
                   <div class="irow-l1">
-                    <span class="export-check" title="Select for export" style="display:inline-flex;align-items:center"><input type="checkbox" data-export-ticket="${esc(t.id)}" ${STATE.exportSelTickets.includes(t.id) ? 'checked' : ''} style="width:auto;min-height:0" aria-label="Select ticket for export"></span>
+                    <span class="export-check" title="Select for export" style="display:inline-flex;align-items:center"><input type="checkbox" data-export-ticket="${esc(t.id)}" ${STATE.exportSelTickets.includes(t.id) ? 'checked' : ''} class="u-wauto" aria-label="Select ticket for export"></span>
                     <b>${esc(t.callerName)}</b>
                     <span class="mono tid-pill">${esc(t.id)}</span>
                     ${t.globalId ? `<span class="pill acc mono">${esc(t.globalId)}</span>` : ''}
@@ -3773,7 +3809,7 @@ import {
                 <div class="rhs">
                   <span class="pill ${sl.pill}">${esc(sl.label)}</span>
                   <span class="muted">${esc(t.status)}</span>
-                  <span class="muted" style="font-size:11px">${fmtStamp(t.createdAt)}</span>
+                  <span class="muted u-fs11">${fmtStamp(t.createdAt)}</span>
                 </div>
               </button>
             `;
@@ -3782,7 +3818,7 @@ import {
 
         ${detailMode ? '<div class="detail-backdrop" id="detailBackdrop"></div>' : ''}
         <aside class="detail-pane" ${detailMode ? 'role="dialog" aria-modal="true" aria-label="Ticket details" tabindex="-1"' : 'style="display:none"'}>
-          ${detailMode ? `<div style="display:flex;align-items:center;gap:8px;padding:12px 16px 0"><button type="button" class="btn sm soft" id="backToBoardBtn">${ic('arrow', 'sm')} Back to Follow-Up Board</button><span class="muted" style="font-size:11.5px">Esc to go back \u00b7 J/K to move between tickets</span><button type="button" class="btn sm drawer-close" id="drawerCloseBtn" aria-label="Close ticket details">${ic('x', 'sm')}</button></div>` : ''}
+          ${detailMode ? `<div style="display:flex;align-items:center;gap:8px;padding:12px 16px 0"><button type="button" class="btn sm soft" id="backToBoardBtn">${ic('arrow', 'sm')} Back to Follow-Up Board</button><span class="muted u-fs115">Esc to go back \u00b7 J/K to move between tickets</span><button type="button" class="btn sm drawer-close" id="drawerCloseBtn" aria-label="Close ticket details">${ic('x', 'sm')}</button></div>` : ''}
           ${detailMode && sel ? renderDetailHTML(sel) : '<div class="detail-pad muted">Select an issue to inspect timeline.</div>'}
         </aside>
       </div>
@@ -3906,6 +3942,7 @@ import {
     });
     document.querySelectorAll('[data-issue]').forEach(b => b.addEventListener('click', () => { STATE.selectedIssueId = b.dataset.issue; STATE.boardView = 'detail'; renderFollowUpBoard(); }));
     document.querySelectorAll('[data-board-view]').forEach(b => b.addEventListener('click', () => { STATE.boardListView = b.dataset.boardView; try { localStorage.setItem('carrybee_board_view', STATE.boardListView); } catch (e) {} renderFollowUpBoard(); }));
+    document.querySelectorAll('.bcard [data-ticket-snooze]').forEach(el => { el.addEventListener('click', (e) => { e.stopPropagation(); snoozeTicketReminder(el.dataset.ticketSnooze); }); el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); snoozeTicketReminder(el.dataset.ticketSnooze); } }); });
     document.querySelectorAll('[data-export-ticket]').forEach(chk => {
       chk.addEventListener('click', e => e.stopPropagation());
       chk.addEventListener('change', () => {
@@ -3949,7 +3986,7 @@ import {
           ${t.threatChurn ? `<span class="pill bad">${ic('alert', 'sm')} ${isAdminView() ? 'Churn Threat (E-12)' : 'Churn risk'}</span>` : ''}
         </div>
         <div class="detail-title">${esc(t.callerName)} · ${esc(plainText(t.reasonName))}</div>
-        <div class="muted" style="font-size:12px">
+        <div class="muted u-fs12">
           <span class="mono">${esc(t.phone)}</span>
           ${allCons.length ? ` · ${allCons.map(x => `<span class="mono">${esc(x)}</span>`).join(', ')}` : ''}
           · ${esc(t.hub)} (${esc(t.zone)})
@@ -4056,7 +4093,7 @@ import {
         ${t.globalId ? `
           <div class="sim-box">
             <div class="eyebrow" style="margin-bottom:7px;color:var(--accent)">${ic('globe', 'sm')} Tracker Detail · ${esc(t.globalId)} (live from Global Tracker)</div>
-            <div id="trackerDetailBody"><span class="muted" style="font-size:12px">History, follow-ups, layer responses and SLA breached/due status from the Issue Escalation Tracker.</span></div>
+            <div id="trackerDetailBody"><span class="muted u-fs12">History, follow-ups, layer responses and SLA breached/due status from the Issue Escalation Tracker.</span></div>
             <button class="btn sm" id="loadTrackerDetailBtn" style="margin-top:8px">${ic('refresh', 'sm')} Load Tracker History</button>
           </div>
         ` : ''}
@@ -4065,20 +4102,20 @@ import {
           <div class="sim-box">
             <div class="eyebrow" style="margin-bottom:7px;color:var(--accent)">${ic('flask', 'sm')} Simulate Stakeholder Sheet Edit (${esc(t.owner)} · Revamp Hard Gate)</div>
             <div class="cols2" style="gap:8px;margin-bottom:8px">
-              <select id="simStatus"><option value="Acknowledged">Col T: Acknowledged</option><option value="In Progress">Col T: In Progress</option><option value="Resolved">Col T: Resolved (Hard Gate)</option></select>
-              <select id="simRevamp"><option value="">Col X: Select Issue Category › Subcategory (Revamp)...</option>${renderRevampGroupedOptions(t.revampPair)}</select>
+              <select id="simStatus" aria-label="Simulated status"><option value="Acknowledged">Col T: Acknowledged</option><option value="In Progress">Col T: In Progress</option><option value="Resolved">Col T: Resolved (Hard Gate)</option></select>
+              <select id="simRevamp" aria-label="Simulated category pair"><option value="">Col X: Select Issue Category › Subcategory (Revamp)...</option>${renderRevampGroupedOptions(t.revampPair)}</select>
             </div>
             <div id="rcAutoBucket" class="muted" style="font-size:11.5px;margin-bottom:6px">Col Y Auto-Accountability (ARRAYFORMULA): <b>${esc(t.accountability || 'Select Revamp pair to auto-derive')}</b></div>
-            <input type="text" id="simSummary" value="${esc(t.resolutionSummary)}" placeholder="Col Z: Resolution summary (20+ chars for Resolved)" style="margin-bottom:7px">
+            <input type="text" id="simSummary" aria-label="Simulated resolution summary" value="${esc(t.resolutionSummary)}" placeholder="Col Z: Resolution summary (20+ chars for Resolved)" style="margin-bottom:7px">
             <div id="gateMsg" style="font-size:12px;margin-bottom:6px"></div>
             <button class="btn sm pri" id="applySheetSimBtn">Sync Sheet Edit → CRM</button>
           </div>
         ` : ''}
 
         <div class="quick-composer">
-          <div class="eyebrow" style="margin-bottom:6px">${ic('edit', 'sm')} Add Follow-Up Note / Reminder</div>
+          <div class="eyebrow u-mb6">${ic('edit', 'sm')} Add Follow-Up Note / Reminder</div>
           <div style="display:flex;gap:6px">
-            <input type="text" id="quickNoteInput" placeholder="Log follow-up note or chase...">
+            <input type="text" id="quickNoteInput" aria-label="Follow-up note" placeholder="Log follow-up note or chase...">
             <button class="btn sm pri" id="postNoteBtn">Log</button>
             <button class="btn sm warn-btn" id="quickChaseBtn">${ic('zap', 'sm')} Chase</button>
           </div>
@@ -4096,12 +4133,12 @@ import {
         <div class="sub-sec detail-timeline">
           <div class="eyebrow">${ic('clock', 'sm')} Chronological Activity Stream (${t.timeline.length})</div>
           <div class="timeline">
-            ${t.timeline.slice().reverse().map(ev => `
+            ${t.timeline.length ? t.timeline.slice().reverse().map(ev => `
               <div class="tl-item k-${ev.kind}"><span class="tl-dot"></span><div>
                 <div class="tl-meta"><b>${esc(plainText(ev.by))}</b><span>· ${fmtStamp(ev.at)}</span></div>
                 <div class="tl-text">${esc(plainText(ev.text))}</div>
               </div></div>
-            `).join('')}
+            `).join('') : '<div class="empty-state">No activity yet \u2014 notes, reminders and status changes will appear here.</div>'}
           </div>
         </div>
         </aside>
@@ -4163,7 +4200,7 @@ import {
     if (tdBtn && t.globalId) tdBtn.addEventListener('click', async () => {
       const body = document.getElementById('trackerDetailBody');
       tdBtn.disabled = true;
-      tdBtn.textContent = 'Loading…';
+      tdBtn.innerHTML = '<span class="spin" aria-hidden="true"></span>Loading…';
       try {
         const resp = await callWorkerApi(`/api/tracker/escalations/${encodeURIComponent(t.globalId)}`);
         const j = await resp.json().catch(() => ({}));
@@ -4185,7 +4222,7 @@ import {
           </div>
           ${layers.length ? `<div class="ops-layers">${layers.map(([label, txt, at]) => `<div class="ops-layer"><div class="ops-layer-h"><b>${esc(label)}</b><span>${esc(fmtD(at))}</span></div><div>${esc(txt)}</div></div>`).join('')}</div>` : ''}
           ${followups.length ? `<div class="muted" style="font-size:12px;margin-top:8px">Follow-ups: ${followups.map(f => `${esc(f.kind)} L${esc(f.level)} done ${esc(fmtD(f.done_at))}`).join(' · ')}</div>` : ''}
-          ${history.length ? `<div class="sub-sec" style="margin-top:10px"><div class="eyebrow">Tracker History (${history.length})</div><div class="timeline">${history.slice().reverse().map(h => `<div class="tl-item"><span class="tl-dot"></span><div><div class="tl-meta"><b>${esc(isAdminView() ? (h.field || 'update') : prettyField(h.field || 'update'))}</b><span>· ${esc(fmtD(h.at))} · via ${esc(h.source || '—')}</span></div><div class="tl-text">${esc(plainText(h.old_value ?? '—'))} → ${esc(plainText(h.new_value ?? '—'))}</div></div></div>`).join('')}</div></div>` : ''}`;
+          ${history.length ? `<div class="sub-sec u-mt10"><div class="eyebrow">Tracker History (${history.length})</div><div class="timeline">${history.slice().reverse().map(h => `<div class="tl-item"><span class="tl-dot"></span><div><div class="tl-meta"><b>${esc(isAdminView() ? (h.field || 'update') : prettyField(h.field || 'update'))}</b><span>· ${esc(fmtD(h.at))} · via ${esc(h.source || '—')}</span></div><div class="tl-text">${esc(plainText(h.old_value ?? '—'))} → ${esc(plainText(h.new_value ?? '—'))}</div></div></div>`).join('')}</div></div>` : ''}`;
         tdBtn.textContent = 'Reload Tracker History';
       } catch (e) {
         if (body) body.innerHTML = `<span style="color:var(--bad);font-size:12px">Could not load tracker detail: ${esc(e?.message || e)}</span>`;
@@ -4377,21 +4414,21 @@ import {
           <table class="clean">
             <thead><tr><th style="width:34px">Export</th><th>Log ID &amp; Time</th><th>Direction &amp; Outcome</th><th>Caller / Merchant</th><th>Reason / Notes</th><th>Ticket</th><th>Agent</th><th class="r">Action</th></tr></thead>
             <tbody>
-              ${rows.map(l => {
+              ${rows.length ? rows.map(l => {
                 const om = outcomeMeta(l.outcome);
                 return `
                   <tr>
-                    <td style="width:34px"><input type="checkbox" data-export-log="${esc(l.id)}" ${STATE.exportSelLogs.includes(l.id) ? 'checked' : ''} style="width:auto;min-height:0" aria-label="Select call log for export"></td>
-                    <td><b class="mono">${esc(l.id)}</b><div class="muted" style="font-size:11.5px">${fmtStamp(l.startedAt)} · ${mmss(l.durationSec)}</div></td>
+                    <td style="width:34px"><input type="checkbox" data-export-log="${esc(l.id)}" ${STATE.exportSelLogs.includes(l.id) ? 'checked' : ''} class="u-wauto" aria-label="Select call log for export"></td>
+                    <td><b class="mono">${esc(l.id)}</b><div class="muted u-fs115">${fmtStamp(l.startedAt)} · ${mmss(l.durationSec)}</div></td>
                     <td><span class="pill ${l.direction === 'Outgoing' ? 'purple' : 'mute'}">${l.direction === 'Outgoing' ? ic('phone-out', 'sm') + ' Outgoing' : ic('phone-in', 'sm') + ' Incoming'}</span><div style="margin-top:4px"><span class="pill ${om.pill}">${esc(om.label)}</span></div></td>
-                    <td><b>${esc(l.callerName)}</b><div class="mono muted" style="font-size:11.5px">${esc(l.phone)}</div><span class="muted" style="font-size:11px">${esc(l.callerType)} · ${esc(l.sentiment)}</span></td>
-                    <td style="max-width:340px"><div style="font-weight:600;font-size:12.5px">${esc(plainText(l.reasonName))}</div><div class="sub" style="font-size:12px">${esc(plainText(l.note))}</div>${l.callbackAt ? `<div style="margin-top:4px;font-size:11.5px;color:var(--warn);font-weight:600">${ic('calendar', 'sm')} Callback: ${fmtStamp(l.callbackAt)} (${esc(l.callbackStatus)})</div>` : ''}</td>
+                    <td><b>${esc(l.callerName)}</b><div class="mono muted u-fs115">${esc(l.phone)}</div><span class="muted u-fs11">${esc(l.callerType)} · ${esc(l.sentiment)}</span></td>
+                    <td style="max-width:340px"><div style="font-weight:600;font-size:12.5px">${esc(plainText(l.reasonName))}</div><div class="sub u-fs12">${esc(plainText(l.note))}</div>${l.callbackAt ? `<div style="margin-top:4px;font-size:11.5px;color:var(--warn);font-weight:600">${ic('calendar', 'sm')} Callback: ${fmtStamp(l.callbackAt)} (${esc(l.callbackStatus)})</div>` : ''}</td>
                     <td>${l.ticketId ? `<button class="btn xs soft mono" data-open-tick="${l.ticketId}">${ic('tag', 'sm')} ${esc(l.ticketId)}</button> ${copyBtn(l.ticketId, 'Ticket ID')}` : `<span class="pill mute">${isAdminView() ? 'Log Only · No Ticket' : 'No ticket'}</span>`}</td>
                     <td>${esc(l.agent)}</td>
-                    <td class="r">${l.callbackStatus && l.callbackStatus !== 'Completed' ? `<button class="btn xs pri" data-cb-dial="${l.id}">${ic('phone-out', 'sm')} Call Back</button> <button class="btn xs" data-cb-snooze="${l.id}" title="Move this callback 30 minutes later">Snooze +30m</button>` : `<span class="muted" style="font-size:11.5px">Recorded</span>`}</td>
+                    <td class="r">${l.callbackStatus && l.callbackStatus !== 'Completed' ? `<button class="btn xs pri" data-cb-dial="${l.id}">${ic('phone-out', 'sm')} Call Back</button> <button class="btn xs" data-cb-snooze="${l.id}" title="Move this callback 30 minutes later">Snooze +30m</button>` : `<span class="muted u-fs115">Recorded</span>`}</td>
                   </tr>
                 `;
-              }).join('')}
+              }).join('') : '<tr><td colspan="9"><div class="empty-state">No call logs match this filter.</div></td></tr>'}
             </tbody>
           </table>
         </div>
@@ -4506,23 +4543,23 @@ import {
         <section class="panel">
           <div style="padding:13px 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between">
             <span class="eyebrow">${STATE.streamFilter === 'log_only' ? (isAdminView() ? 'Log-Only Desk Stream' : 'Calls without a ticket') : 'Chronological Feed'} (${baseFeed.length} events)</span>
-            <span class="muted" style="font-size:12px">Latest at top · 12-hour AM/PM</span>
+            <span class="muted u-fs12">Latest at top · 12-hour AM/PM</span>
           </div>
           ${baseFeed.map(ev => `
             <div class="feed-card">
               <div class="feed-icon">${iconFor(ev.kind)}</div>
               <div style="flex:1;min-width:0">
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                  <b>${esc(plainText(ev.by))}</b><span class="muted" style="font-size:12px">on</span>
+                  <b>${esc(plainText(ev.by))}</b><span class="muted u-fs12">on</span>
                   <span class="mono" style="font-weight:650;color:var(--accent)">${esc(ev.issueId)}</span>
-                  <span class="muted" style="font-size:12px">· ${esc(ev.caller)}</span>
+                  <span class="muted u-fs12">· ${esc(ev.caller)}</span>
                   <span class="muted" style="margin-left:auto;font-size:11.5px">${fmtStamp(ev.at)}</span>
                 </div>
                 <div style="font-size:13px;color:var(--ink-2);margin-top:3px">${esc(plainText(ev.text))}</div>
               </div>
               ${ISSUES.some(x => x.id === ev.issueId) ? `<button class="btn xs" data-open-tick="${ev.issueId}">Inspect</button>` : ''}
             </div>
-          `).join('')}
+          `).join('') || '<div class="empty-state">No activity matches this filter yet.</div>'}
         </section>
       </div>
     `;
@@ -4584,16 +4621,16 @@ import {
               <thead><tr><th>Ref</th><th>Merchant / Caller</th><th>Risk Trigger</th><th>Owner</th><th class="r">Action</th></tr></thead>
               <tbody>
                 ${reopened.map(t => `
-                  <tr><td class="mono"><b>${esc(t.id)}</b></td><td><b>${esc(t.callerName)}</b><div class="muted" style="font-size:11.5px">${esc(plainText(t.reasonName))}</div></td><td><span class="pill bad">${isAdminView() ? 'E-16 Reopen · Churn' : 'Reopened · Churn risk'}</span></td><td>${esc(t.owner)}</td><td class="r"><button class="btn xs pri" data-sup-open="${t.id}">Inspect</button></td></tr>
+                  <tr><td class="mono"><b>${esc(t.id)}</b></td><td><b>${esc(t.callerName)}</b><div class="muted u-fs115">${esc(plainText(t.reasonName))}</div></td><td><span class="pill bad">${isAdminView() ? 'E-16 Reopen · Churn' : 'Reopened · Churn risk'}</span></td><td>${esc(t.owner)}</td><td class="r"><button class="btn xs pri" data-sup-open="${t.id}">Inspect</button></td></tr>
                 `).join('')}
                 ${breached.map(t => `
-                  <tr><td class="mono"><b>${esc(t.id)}</b></td><td><b>${esc(t.callerName)}</b><div class="muted" style="font-size:11.5px">${esc(plainText(t.reasonName))}</div></td><td><span class="pill bad">${esc(slaStatus(t).label)}</span></td><td>${esc(t.owner)}</td><td class="r"><button class="btn xs bad-btn" data-sup-esc="${t.id}">${ic('shield', 'sm')} Escalate to IR</button> <button class="btn xs" data-sup-open="${t.id}">Inspect</button></td></tr>
+                  <tr><td class="mono"><b>${esc(t.id)}</b></td><td><b>${esc(t.callerName)}</b><div class="muted u-fs115">${esc(plainText(t.reasonName))}</div></td><td><span class="pill bad">${esc(slaStatus(t).label)}</span></td><td>${esc(t.owner)}</td><td class="r"><button class="btn xs bad-btn" data-sup-esc="${t.id}">${ic('shield', 'sm')} Escalate to IR</button> <button class="btn xs" data-sup-open="${t.id}">Inspect</button></td></tr>
                 `).join('')}
                 ${overdueCbs.map(cb => `
-                  <tr><td class="mono"><b>${esc(cb.id)}</b></td><td><b>${esc(cb.callerName)}</b><div class="muted" style="font-size:11.5px">${esc(cb.note.slice(0, 50))}…</div></td><td><span class="pill live">Overdue CB (${fmtTimeAMPM(cb.callbackAt)})</span></td><td>${esc(cb.agent)}</td><td class="r"><button class="btn xs warn-btn" data-sup-nudge="${cb.agent}">${ic('zap', 'sm')} Nudge</button></td></tr>
+                  <tr><td class="mono"><b>${esc(cb.id)}</b></td><td><b>${esc(cb.callerName)}</b><div class="muted u-fs115">${esc(cb.note.slice(0, 50))}…</div></td><td><span class="pill live">Overdue CB (${fmtTimeAMPM(cb.callbackAt)})</span></td><td>${esc(cb.agent)}</td><td class="r"><button class="btn xs warn-btn" data-sup-nudge="${cb.agent}">${ic('zap', 'sm')} Nudge</button></td></tr>
                 `).join('')}
                 ${awaitingFeedback.map(t => `
-                  <tr><td class="mono"><b>${esc(t.id)}</b></td><td><b>${esc(t.callerName)}</b><div class="muted" style="font-size:11.5px">Resolved by ${esc(t.owner)} · Attempt ${t.feedbackAttempts || 0}/3</div></td><td><span class="pill acc">Feedback Pending</span></td><td>Inbound Desk</td><td class="r"><button class="btn xs" data-sup-open="${t.id}">Review</button></td></tr>
+                  <tr><td class="mono"><b>${esc(t.id)}</b></td><td><b>${esc(t.callerName)}</b><div class="muted u-fs115">Resolved by ${esc(t.owner)} · Attempt ${t.feedbackAttempts || 0}/3</div></td><td><span class="pill acc">Feedback Pending</span></td><td>Inbound Desk</td><td class="r"><button class="btn xs" data-sup-open="${t.id}">Review</button></td></tr>
                 `).join('')}
               </tbody>
             </table>
@@ -4609,7 +4646,7 @@ import {
               <tbody>
                 ${AGENTS.map(a => `
                   <tr>
-                    <td><b>${esc(a.name)}</b><div class="muted" style="font-size:11px">${esc(a.shift)}</div></td>
+                    <td><b>${esc(a.name)}</b><div class="muted u-fs11">${esc(a.shift)}</div></td>
                     <td><span class="pill ${a.status === 'On Call' ? 'live' : a.status === 'Online' ? 'good' : 'warn'}">${esc(a.status)}</span></td>
                     <td class="r"><b>${CALL_LOGS.filter(l => l.agent === a.name).length}</b></td>
                     <td class="r">${a.fcrPct}%</td>
@@ -4883,10 +4920,10 @@ import {
         </div>
       </div>
 
-      <section class="panel panel-pad" style="margin-bottom:14px">
+      <section class="panel panel-pad u-mb14">
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
           <b>${ic('chart', 'sm')} ${isAdminView() ? 'Real Numbers — Loaded Records' : 'Live numbers from loaded records'}</b>
-          <span class="muted" style="font-size:11.5px">${isAdminView() ? `Computed in this browser from the latest ${ISSUES.length} tickets and ${CALL_LOGS.length} call logs currently loaded (200-record windows plus live updates).` : `Counts from the records loaded on this device (${ISSUES.length} tickets · ${CALL_LOGS.length} calls).`}</span>
+          <span class="muted u-fs115">${isAdminView() ? `Computed in this browser from the latest ${ISSUES.length} tickets and ${CALL_LOGS.length} call logs currently loaded (200-record windows plus live updates).` : `Counts from the records loaded on this device (${ISSUES.length} tickets · ${CALL_LOGS.length} calls).`}</span>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
           <span class="pill acc">Tickets loaded: ${bi.totalTickets}</span>
@@ -4905,21 +4942,21 @@ import {
         </div>
         <div class="cols2" style="gap:16px">
           <div>
-            <div class="eyebrow" style="margin-bottom:6px">${isAdminView() ? 'Open Tickets by Owner Queue (loaded)' : 'Open tickets by team'}</div>
+            <div class="eyebrow u-mb6">${isAdminView() ? 'Open Tickets by Owner Queue (loaded)' : 'Open tickets by team'}</div>
             ${bi.teamList.length ? bi.teamList.slice(0, 6).map(([own, cnt]) => `
               <div class="hbar-row" style="grid-template-columns:150px minmax(0,1fr) 44px">
                 <span>${esc(displayOwner(own))}</span>
                 <div class="hbar-track"><i style="width:${bi.teamList[0][1] ? (cnt / bi.teamList[0][1] * 100).toFixed(1) : 0}%;background:var(--accent)"></i></div>
-                <b class="num" style="text-align:right">${cnt}</b>
-              </div>`).join('') : '<p class="muted" style="font-size:12px">No open tickets in the loaded records.</p>'}
+                <b class="num u-right">${cnt}</b>
+              </div>`).join('') : '<p class="muted u-fs12">No open tickets in the loaded records.</p>'}
           </div>
           <div>
-            <div class="eyebrow" style="margin-bottom:6px">${isAdminView() ? 'Loaded Tickets by Priority' : 'Tickets by priority'}</div>
+            <div class="eyebrow u-mb6">${isAdminView() ? 'Loaded Tickets by Priority' : 'Tickets by priority'}</div>
             ${['P1', 'P2', 'P3', 'P4'].map(p => `
               <div class="hbar-row" style="grid-template-columns:150px minmax(0,1fr) 44px">
                 <span>${esc(displayPriority(p))}</span>
                 <div class="hbar-track"><i style="width:${bi.totalTickets ? (bi.byPrio[p] / bi.totalTickets * 100).toFixed(1) : 0}%;background:var(--${p === 'P1' ? 'bad' : p === 'P2' ? 'warn' : 'ink-3'})"></i></div>
-                <b class="num" style="text-align:right">${bi.byPrio[p]}</b>
+                <b class="num u-right">${bi.byPrio[p]}</b>
               </div>`).join('')}
             <div class="muted" style="font-size:11.5px;margin-top:6px">${isAdminView() ? 'Priority counts use priority_scale on loaded crm_tickets rows.' : 'Based on the tickets loaded on this device.'}</div>
           </div>
@@ -4929,7 +4966,7 @@ import {
       ${renderCtrlLegend()}
 
       <!-- Headline Executive Diagnosis -->
-      <div class="ins-block" style="margin-bottom:14px">
+      <div class="ins-block u-mb14">
         <b class="ih">${ic('target', 'sm')} What's Happening and Why</b>
         <p><b>69% of negative-sentiment calls trace to Global Operations and Accounts</b>, which hold 61 of the 118 open issues — so Inbound CRM hands over <b>90.9%</b> of qualified leads cleanly yet cannot lift merchant sentiment without Ops &amp; Accounts SLA recovery.</p>
       </div>
@@ -4939,7 +4976,7 @@ import {
       </div>
 
       ${isBench ? `
-        <div class="g-map-banner" style="margin-bottom:14px">
+        <div class="g-map-banner u-mb14">
           <b>${ic('scale', 'sm')} Global Tracker Benchmark — MX (Inbound CC) vs KAM (Business Team) Read-Only Comparison:</b>
           <span>MX SLA Compliance: <b>88.4%</b> (Avg 1.8d)</span> ·
           <span>KAM SLA Compliance: <b>84.1%</b> (Avg 2.3d)</span> ·
@@ -4963,7 +5000,7 @@ import {
             <div class="hbar-row" style="grid-template-columns:185px minmax(0,1fr) 82px">
               <span>${lbl}</span>
               <div class="hbar-track"><i style="width:${(cnt / 486 * 100).toFixed(1)}%;background:${col}"></i></div>
-              <b class="num" style="text-align:right">${cnt} <span class="muted" style="font-weight:400">(${pct})</span></b>
+              <b class="num u-right">${cnt} <span class="muted" style="font-weight:400">(${pct})</span></b>
             </div>
           `).join('')}
           <div style="margin-top:10px;padding:9px 11px;border-radius:8px;background:var(--surface-2);border:1px solid var(--line);font-size:12px;color:var(--ink-2)">
@@ -4989,7 +5026,7 @@ import {
               <div class="hbar-row" style="grid-template-columns:145px minmax(0,1fr) 54px">
                 <span>${esc(own)}</span>
                 <div class="hbar-track"><i style="width:${(cnt / negOwnerList[0][1] * 100).toFixed(1)}%;background:${isCrm ? 'var(--good)' : 'var(--saffron)'}"></i></div>
-                <b class="num" style="text-align:right">${pct}%</b>
+                <b class="num u-right">${pct}%</b>
               </div>
             `;
           }).join('')}
@@ -5068,12 +5105,12 @@ import {
         <section class="dc s4">
           <h2>Theme Movers (Rising vs Falling)</h2>
           <div class="subt">Biggest period-over-period shifts in merchant friction</div>
-          <div class="mover-row"><span><b>Follow-Up on Open Ticket</b><div class="muted" style="font-size:11px">128 → 150 calls · CRM-owned</div></span><span class="dl dn">+17% ▲</span></div>
-          <div class="mover-row"><span><b>Pickup Not Done / Late</b><div class="muted" style="font-size:11px">360 → 410 calls · Global Ops</div></span><span class="dl dn">+14% ▲</span></div>
-          <div class="mover-row"><span><b>Return Processing Delay</b><div class="muted" style="font-size:11px">153 → 170 calls · Global Ops</div></span><span class="dl dn">+11% ▲</span></div>
-          <div class="mover-row"><span><b>COD Payout Delay</b><div class="muted" style="font-size:11px">440 → 480 calls · Accounts</div></span><span class="dl dn">+9% ▲</span></div>
-          <div class="mover-row"><span><b>App / OTP / Bulk Upload</b><div class="muted" style="font-size:11px">253 → 230 calls · Tech</span></span><span class="dl up">-9% ▼</span></div>
-          <div class="mover-row"><span><b>Seeking / Changing KAM</b><div class="muted" style="font-size:11px">392 → 380 calls · KAM</span></span><span class="dl up">-3% ▼</span></div>
+          <div class="mover-row"><span><b>Follow-Up on Open Ticket</b><div class="muted u-fs11">128 → 150 calls · CRM-owned</div></span><span class="dl dn">+17% ▲</span></div>
+          <div class="mover-row"><span><b>Pickup Not Done / Late</b><div class="muted u-fs11">360 → 410 calls · Global Ops</div></span><span class="dl dn">+14% ▲</span></div>
+          <div class="mover-row"><span><b>Return Processing Delay</b><div class="muted u-fs11">153 → 170 calls · Global Ops</div></span><span class="dl dn">+11% ▲</span></div>
+          <div class="mover-row"><span><b>COD Payout Delay</b><div class="muted u-fs11">440 → 480 calls · Accounts</div></span><span class="dl dn">+9% ▲</span></div>
+          <div class="mover-row"><span><b>App / OTP / Bulk Upload</b><div class="muted u-fs11">253 → 230 calls · Tech</span></span><span class="dl up">-9% ▼</span></div>
+          <div class="mover-row"><span><b>Seeking / Changing KAM</b><div class="muted u-fs11">392 → 380 calls · KAM</span></span><span class="dl up">-3% ▼</span></div>
         </section>
 
         <!-- Revamp Accountable End Pareto (Col Y) + QA Health -->
@@ -5090,7 +5127,7 @@ import {
             <div class="hbar-row" style="grid-template-columns:235px minmax(0,1fr) 48px">
               <span>${lbl}</span>
               <div class="hbar-track"><i style="width:${pct}%;background:${col}"></i></div>
-              <b class="num" style="text-align:right">${pct}%</b>
+              <b class="num u-right">${pct}%</b>
             </div>
           `).join('')}
 
@@ -5240,11 +5277,11 @@ import {
               <tbody>
                 ${CHURN_WATCHLIST.map((m, idx) => `
                   <tr data-watch-idx="${idx}" class="${idx === selIdx ? 'sel-row' : ''}">
-                    <td><b>${esc(m.name)}</b><div class="muted" style="font-size:11px">${m.trips} trips · <span class="mono">${esc(m.phone)}</span></div></td>
+                    <td><b>${esc(m.name)}</b><div class="muted u-fs11">${m.trips} trips · <span class="mono">${esc(m.phone)}</span></div></td>
                     <td class="r"><span class="pill ${m.score >= 70 ? 'bad' : m.score >= 50 ? 'warn' : 'good'}">${m.score}</span></td>
                     <td style="max-width:210px;white-space:normal">${[...m.signals].map(c => `<span class="sig-chip">${esc(CHURN_WEIGHTS[c].label)}</span>`).join('')}</td>
                     <td>${esc(m.owner)}</td>
-                    <td class="muted" style="font-size:12px">${esc(m.last)}</td>
+                    <td class="muted u-fs12">${esc(m.last)}</td>
                     <td class="r"><button type="button" class="btn xs pri" data-watch-cb="${idx}">${ic('phone-out', 'sm')} Retention Call</button></td>
                   </tr>
                 `).join('')}
@@ -5302,7 +5339,7 @@ import {
             <div class="hbar-row" style="grid-template-columns:185px minmax(0,1fr) 48px">
               <span>${esc(d.name)}</span>
               <div class="hbar-track"><i style="width:${(d.neg / negDrivers[0].neg * 100).toFixed(1)}%;background:${d.isCrm ? 'var(--good)' : 'var(--bad)'}"></i></div>
-              <b class="num" style="text-align:right">${Math.round(d.neg / totalNeg * 100)}%</b>
+              <b class="num u-right">${Math.round(d.neg / totalNeg * 100)}%</b>
             </div>
           `).join('')}
         </section>
@@ -5320,7 +5357,7 @@ import {
             <div class="hbar-row" style="grid-template-columns:110px minmax(0,1fr) 44px">
               <span>${lbl}</span>
               <div class="hbar-track"><i style="width:${(cnt / 41 * 100).toFixed(1)}%;background:${col}"></i></div>
-              <b class="num" style="text-align:right">${cnt}</b>
+              <b class="num u-right">${cnt}</b>
             </div>
           `).join('')}
           <div class="eyebrow" style="margin-top:12px">Negative Sentiment Share — Last 4 Weeks</div>
@@ -5464,7 +5501,7 @@ import {
                   const extra = CALL_LOGS.filter(l => l.agent === a.name).length;
                   return `
                     <tr>
-                      <td><b>${esc(a.name)}</b><div class="muted" style="font-size:11px">${esc(a.shift)}</div></td>
+                      <td><b>${esc(a.name)}</b><div class="muted u-fs11">${esc(a.shift)}</div></td>
                       <td class="r"><b>${a.assigned}</b></td>
                       <td class="r muted">${(a.assigned / 486 * 100).toFixed(1)}%</td>
                       <td class="r">${a.proc}</td>
@@ -5500,7 +5537,7 @@ import {
             <div class="hbar-row" style="grid-template-columns:130px minmax(0,1fr) 44px">
               <span>${lbl}</span>
               <div class="hbar-track"><i style="width:${(cnt / 64 * 100).toFixed(1)}%;background:${col}"></i></div>
-              <b class="num" style="text-align:right">${cnt}</b>
+              <b class="num u-right">${cnt}</b>
             </div>
           `).join('')}
 
@@ -5612,16 +5649,16 @@ import {
           <span class="pill acc">In CRM: ${KAM_DIRECTORY.length}</span>
           <span class="pill acc">Existing: ${kamStatusCounts.existing}</span>
           <span class="pill warn">New: ${kamStatusCounts.newMerchant}</span>
-          <span class="muted" style="font-size:12px">Columns: Business ID · Business Name · Reg Number · KAM Name · Responsible Team · Merchant Status</span>
+          <span class="muted u-fs12">Columns: Business ID · Business Name · Reg Number · KAM Name · Responsible Team · Merchant Status</span>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
           <button type="button" class="btn pri" id="syncKamSheetBtn">${ic('refresh', 'sm')} Sync from sheet now</button>
           <span class="muted" id="kamSyncResult" style="font-size:12px">${esc(lastKamSyncText)}</span>
         </div>
         <p class="muted" style="font-size:12px;margin:0 0 12px">Process: (1) update the sheet — new daily registrations get Merchant Status “New Merchant”, monthly funnel rows get “Existing Merchant”; (2) click sync. Sync adds/updates by Reg Number (bottom row wins for duplicates) and never deletes CRM merchants. Trips recorded before are preserved; Merchant Status from the sheet decides New vs Existing.</p>
-        <details style="margin-bottom:14px">
+        <details class="u-mb14">
           <summary style="cursor:pointer;font-weight:650;font-size:12.5px">Add one merchant manually (one-off — normally edit the sheet instead)</summary>
-          <div style="margin-top:10px">
+          <div class="u-mt10">
         <div class="cols3" style="gap:8px;margin-bottom:8px">
           <input type="text" id="newBizName" placeholder="Business Name (e.g. Dhaka Glow)">
           <input type="tel" id="newBizPhone" placeholder="Merchant Registered Number (e.g. 01799887766)">
@@ -5645,7 +5682,7 @@ import {
         </div>
 
         <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
-          <div class="eyebrow" style="margin-bottom:6px">Registered Businesses NOT in KAM Master → Auto-Fallback to "Complaint Management"</div>
+          <div class="eyebrow u-mb6">Registered Businesses NOT in KAM Master → Auto-Fallback to "Complaint Management"</div>
           <div style="margin-bottom:12px">
             <div class="muted" style="font-size:12px;margin-bottom:6px">Populate this list from your business-master file: paste rows below (one per line: <b>Business Name | Phone | Trips</b> — tab, pipe or comma separated) or choose a .csv/.txt file, then import. Numbers already in the KAM Master are skipped; numbers already in this fallback list are skipped.</div>
             <textarea id="fbImportText" rows="4" placeholder="Dhaka Glow Traders | 01799887766 | 120" style="width:100%"></textarea>
@@ -5861,7 +5898,7 @@ import {
           const fresh = sh.cursorKey.startsWith('STAKEHOLDER_') ? ageMin < 16 : true;
           statusHtml = `<span class="pill ${fresh ? 'good' : 'warn'}">${ic(fresh ? 'check' : 'alert', 'sm')} ${ts ? fmtStamp(new Date(ts)) : '—'}</span><div class="muted" style="font-size:11.5px;margin-top:3px">${esc(cur.last_run_status || '')}</div>`;
         }
-        return `<tr><td><b>${esc(sh.name)}</b><div class="muted" style="font-size:11.5px">${esc(sh.tabs)}</div></td><td class="mono muted">${esc(sh.id)}</td><td>${statusHtml}</td></tr>`;
+        return `<tr><td><b>${esc(sh.name)}</b><div class="muted u-fs115">${esc(sh.tabs)}</div></td><td class="mono muted">${esc(sh.id)}</td><td>${statusHtml}</td></tr>`;
       };
       try {
         const resp = await callWorkerApi('/api/admin/sheets-status');
@@ -5871,7 +5908,7 @@ import {
         tbody.innerHTML = SHEET_REGISTRY.map(sh => rowFor(sh, cursors)).join('');
       } catch (e) {
         const errText = e instanceof Error ? e.message : 'Could not load sync status';
-        tbody.innerHTML = SHEET_REGISTRY.map(sh => `<tr><td><b>${esc(sh.name)}</b><div class="muted" style="font-size:11.5px">${esc(sh.tabs)}</div></td><td class="mono muted">${esc(sh.id)}</td><td><span class="pill warn">${ic('alert', 'sm')} Status unavailable</span><div class="muted" style="font-size:11.5px;margin-top:3px">${esc(errText)}</div></td></tr>`).join('');
+        tbody.innerHTML = SHEET_REGISTRY.map(sh => `<tr><td><b>${esc(sh.name)}</b><div class="muted u-fs115">${esc(sh.tabs)}</div></td><td class="mono muted">${esc(sh.id)}</td><td><span class="pill warn">${ic('alert', 'sm')} Status unavailable</span><div class="muted" style="font-size:11.5px;margin-top:3px">${esc(errText)}</div></td></tr>`).join('');
       }
     })();
   }
@@ -5919,7 +5956,7 @@ import {
               <thead><tr><th>Ticket</th><th>Target</th><th>Attempts</th><th>Last Error</th><th>Next Retry</th><th>Action</th></tr></thead>
               <tbody>
                 ${failures.map(f => `<tr>
-                  <td><b class="mono">${esc(f.ticket_id)}</b>${f.ticket ? `<div class="muted" style="font-size:11.5px">${esc(f.ticket.owner_queue || '')} · CRM: ${esc(f.ticket.crm_status || '—')} · Global: ${esc(f.ticket.global_sync_status || '—')} · Sheet: ${esc(f.ticket.sheet_sync_status || '—')}${f.ticket.global_issue_id ? ` · ${esc(f.ticket.global_issue_id)}` : ''}</div>` : ''}</td>
+                  <td><b class="mono">${esc(f.ticket_id)}</b>${f.ticket ? `<div class="muted u-fs115">${esc(f.ticket.owner_queue || '')} · CRM: ${esc(f.ticket.crm_status || '—')} · Global: ${esc(f.ticket.global_sync_status || '—')} · Sheet: ${esc(f.ticket.sheet_sync_status || '—')}${f.ticket.global_issue_id ? ` · ${esc(f.ticket.global_issue_id)}` : ''}</div>` : ''}</td>
                   <td>${esc(f.target)}</td>
                   <td>${esc(f.attempts)}</td>
                   <td class="muted" style="max-width:340px;overflow-wrap:anywhere">${esc(f.last_error || '—')}</td>
@@ -5950,7 +5987,7 @@ import {
               <tr><td><b>Tracker generated at</b></td><td class="muted">${reference ? fmtDt(reference.generated_at) : '—'}</td></tr>
             </tbody></table>
           </div>
-          <p style="margin-top:10px"><button type="button" class="btn warn-btn" id="refRefreshBtn">${ic('refresh', 'sm')} Refresh Reference Now</button></p>
+          <p class="u-mt10"><button type="button" class="btn warn-btn" id="refRefreshBtn">${ic('refresh', 'sm')} Refresh Reference Now</button></p>
         </section>
       </div>`;
       document.getElementById('syncRefreshBtn')?.addEventListener('click', reload);
@@ -6045,7 +6082,7 @@ import {
   function renderAdminRules() {
     const activeCount = USERS.filter(u => u.active).length;
     const themeEn = STATE.uiThemeEnabled && typeof STATE.uiThemeEnabled === 'object' ? STATE.uiThemeEnabled : { light: { v2: true, v3: true }, dark: { v2: true, v3: true } };
-    const themeChk = (fam, ver, label) => `<label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;cursor:pointer"><input type="checkbox" data-theme-palette="${fam}:${ver}" ${themeEn[fam]?.[ver] !== false ? 'checked' : ''} style="width:auto;min-height:0"> ${label}</label>`;
+    const themeChk = (fam, ver, label) => `<label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;cursor:pointer"><input type="checkbox" data-theme-palette="${fam}:${ver}" ${themeEn[fam]?.[ver] !== false ? 'checked' : ''} class="u-wauto"> ${label}</label>`;
     document.getElementById('app').innerHTML = `
       <div class="view-head">
         <div>
@@ -6060,7 +6097,7 @@ import {
       <p id="poolerTestResult" class="muted" role="status" aria-live="polite" style="margin:-8px 0 14px;font-size:12px">Phase 0 · Verify Worker → Supavisor transaction-pooler connectivity.</p>
 
       <section class="panel panel-pad" style="margin-bottom:16px">
-        <div class="eyebrow" style="margin-bottom:6px">Theme &amp; Mood — Colour Palettes for Users</div>
+        <div class="eyebrow u-mb6">Theme &amp; Mood — Colour Palettes for Users</div>
         <p class="muted" style="font-size:12.5px;margin:0 0 10px">Classic Navy (Light) and Midnight Navy (Dark) are always available. Switch the other palettes on or off per mood — users see the change in their Theme &amp; Mood menu. Admins always see every palette.</p>
         <div style="display:flex;gap:16px;flex-wrap:wrap">
           ${themeChk('light', 'v4', 'Light · CarryBee')}
@@ -6137,9 +6174,9 @@ import {
                   const assignedTabIds = Array.isArray(u.allowedTabs) ? u.allowedTabs : userRoleTabs.map(tab => tab.id);
                   return `
                     <tr style="${u.active ? '' : 'opacity:0.75'}">
-                      <td><b>${esc(u.username)}</b>${isSelf ? ' <span class="pill acc" style="font-size:10px">You</span>' : ''}<div class="mono muted" style="font-size:11px">${esc(u.id)}</div></td>
-                      <td class="mono" style="font-size:12px">${esc(u.email)}</td>
-                      <td class="mono" style="font-size:12px">
+                      <td><b>${esc(u.username)}</b>${isSelf ? ' <span class="pill acc" style="font-size:10px">You</span>' : ''}<div class="mono muted u-fs11">${esc(u.id)}</div></td>
+                      <td class="mono u-fs12">${esc(u.email)}</td>
+                      <td class="mono u-fs12">
                         <span>${showP ? esc(u.password) : '••••••••••••'}</span>
                         <button type="button" class="btn xs" style="margin-left:6px" data-u-reveal="${esc(u.id)}">${showP ? 'Hide' : 'Show'}</button>
                       </td>
@@ -6148,7 +6185,7 @@ import {
                           ${['agent','call_pic','supervisor','management','admin'].map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(ROLE_DISPLAY[r])}</option>`).join('')}
                         </select>
                       </td>
-                      <td style="font-size:12px">${esc(u.team)}</td>
+                      <td class="u-fs12">${esc(u.team)}</td>
                       <td>
                         <details class="user-menu-config">
                           <summary>${Array.isArray(u.allowedTabs) ? `${assignedTabIds.length} assigned` : 'Role defaults'}</summary>
@@ -6190,37 +6227,37 @@ import {
               <tbody>
                 <tr>
                   <td><b>${ic('headset', 'sm')} Agent</b></td>
-                  <td><span class="pill mute">Own / Assigned Only</span><div class="muted" style="font-size:11px;margin-top:3px">Own call logs, assigned leads/issues, shared team callback queue (10m claim lock)</div></td>
+                  <td><span class="pill mute">Own / Assigned Only</span><div class="muted u-fs11 u-mt3">Own call logs, assigned leads/issues, shared team callback queue (10m claim lock)</div></td>
                   <td><b>Create</b> calls, leads, tickets &amp; notes.<br><b>Edit</b> own open tickets &amp; feedback calls. Cannot delete logs or edit peers' records.</td>
-                  <td><span class="pill bad">${ic('lock', 'sm')} Exports Blocked</span><div class="muted" style="font-size:11px;margin-top:3px">Sees phone only on active caller/assigned issue. No bulk CSV/Excel export.</div></td>
+                  <td><span class="pill bad">${ic('lock', 'sm')} Exports Blocked</span><div class="muted u-fs11 u-mt3">Sees phone only on active caller/assigned issue. No bulk CSV/Excel export.</div></td>
                   <td>No cross-team visibility; cannot view other agents' QA audits, BI, or system settings.</td>
                 </tr>
                 <tr>
                   <td><b>${ic('shield', 'sm')} Call PIC</b><div class="muted" style="font-size:10.5px">Person In Charge</div></td>
-                  <td><span class="pill purple">Agent + Assigned Team</span><div class="muted" style="font-size:11px;margin-top:3px">Full Call Desk + team call logs (incl. Log-Only), team tickets, SLA watch &amp; QA audit</div></td>
+                  <td><span class="pill purple">Agent + Assigned Team</span><div class="muted u-fs11 u-mt3">Full Call Desk + team call logs (incl. Log-Only), team tickets, SLA watch &amp; QA audit</div></td>
                   <td><b>Dual Role</b>: Log calls, take callbacks &amp; raise tickets like an <b>Agent</b> + reassign team issues, escalate to IR, release 10m locks &amp; run QA like a <b>Supervisor</b>.</td>
-                  <td><span class="pill acc">Team Export (Audited)</span><div class="muted" style="font-size:11px;margin-top:3px">UTF-8 BOM CSV scoped to assigned team; every export logged in <code>audit_logs</code>.</div></td>
+                  <td><span class="pill acc">Team Export (Audited)</span><div class="muted u-fs11 u-mt3">UTF-8 BOM CSV scoped to assigned team; every export logged in <code>audit_logs</code>.</div></td>
                   <td>Assigned shift/team only; no org-wide Management BI or Admin user/config access.</td>
                 </tr>
                 <tr>
                   <td><b>${ic('eye', 'sm')} Supervisor</b></td>
-                  <td><span class="pill warn">Assigned Team Scope</span><div class="muted" style="font-size:11px;margin-top:3px">Full call logs (incl. Log-Only), team tickets, SLA rescue watch, QA health &amp; agent metrics</div></td>
+                  <td><span class="pill warn">Assigned Team Scope</span><div class="muted u-fs11 u-mt3">Full call logs (incl. Log-Only), team tickets, SLA rescue watch, QA health &amp; agent metrics</div></td>
                   <td><b>View &amp; Manage</b> all team leads/tickets.<br>Reassign tickets, escalate to IR, release 10m callback locks, review QA flags.</td>
-                  <td><span class="pill acc">Team Export (Audited)</span><div class="muted" style="font-size:11px;margin-top:3px">UTF-8 BOM CSV scoped to assigned team; every export logged in <code>audit_logs</code>.</div></td>
+                  <td><span class="pill acc">Team Export (Audited)</span><div class="muted u-fs11 u-mt3">UTF-8 BOM CSV scoped to assigned team; every export logged in <code>audit_logs</code>.</div></td>
                   <td>Restricted to assigned team (no unrelated teams' PII); read-only on Taxonomy &amp; Sheets.</td>
                 </tr>
                 <tr>
                   <td><b>${ic('chart', 'sm')} Management</b></td>
-                  <td><span class="pill acc">Org-Wide Read-Only BI</span><div class="muted" style="font-size:11px;margin-top:3px">Executive BI, Controllability, Lead→Handover funnel, Churn Watchlist &amp; Team Heatmaps</div></td>
+                  <td><span class="pill acc">Org-Wide Read-Only BI</span><div class="muted u-fs11 u-mt3">Executive BI, Controllability, Lead→Handover funnel, Churn Watchlist &amp; Team Heatmaps</div></td>
                   <td><b>Primarily Read-Only</b> across org metrics.<br>Cannot alter raw call logs or close tickets; may queue proactive Retention Callbacks.</td>
-                  <td><span class="pill acc">Org Export (Audited)</span><div class="muted" style="font-size:11px;margin-top:3px">Aggregated BI &amp; churn watchlist CSV (UTF-8 BOM) logged to <code>audit_logs</code>.</div></td>
+                  <td><span class="pill acc">Org Export (Audited)</span><div class="muted u-fs11 u-mt3">Aggregated BI &amp; churn watchlist CSV (UTF-8 BOM) logged to <code>audit_logs</code>.</div></td>
                   <td>Cross-team analytics visibility; no operational ticket edits or Admin config access.</td>
                 </tr>
                 <tr>
                   <td><b>${ic('sliders', 'sm')} Admin</b></td>
-                  <td><span class="pill good">Full System Governance</span><div class="muted" style="font-size:11px;margin-top:3px">All org records, users/roles, 5-Col KAM Master, 8-Sheet Registry, Taxonomy &amp; Audit Logs</div></td>
+                  <td><span class="pill good">Full System Governance</span><div class="muted u-fs11 u-mt3">All org records, users/roles, 5-Col KAM Master, 8-Sheet Registry, Taxonomy &amp; Audit Logs</div></td>
                   <td><b>Full Control</b>: manage user accounts, roles, team assignments, Taxonomy v4, Revamp catalog &amp; Churn Risk Score weights.</td>
-                  <td><span class="pill good">Full Export + Audit Trail</span><div class="muted" style="font-size:11px;margin-top:3px">Audited UTF-8 BOM exports + full visibility into immutable <code>audit_logs</code>.</div></td>
+                  <td><span class="pill good">Full Export + Audit Trail</span><div class="muted u-fs11 u-mt3">Audited UTF-8 BOM exports + full visibility into immutable <code>audit_logs</code>.</div></td>
                   <td>Unrestricted cross-team &amp; infrastructure governance (Sync Outbox, OSD Overflow Guard).</td>
                 </tr>
               </tbody>
@@ -6237,7 +6274,7 @@ import {
                 <span style="font-size:12px;font-weight:650">${esc(w.label)} <span class="mono muted">(${code})</span></span>
                 <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
                   <input type="number" min="0" max="60" step="5" data-cw-key="${code}" value="${w.pts}" style="width:78px;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--ink);font-weight:700">
-                  <span class="muted" style="font-size:11.5px">pts (capped at 100)</span>
+                  <span class="muted u-fs115">pts (capped at 100)</span>
                 </div>
               </label>
             `).join('')}
@@ -6258,9 +6295,9 @@ import {
                 ${AUDIT_LOGS.map(a => `
                   <tr>
                     <td class="muted" style="font-size:11.5px;white-space:nowrap">${fmtStamp(a.at)}</td>
-                    <td><b>${esc(a.actor)}</b><div class="muted" style="font-size:11px">${esc(a.role)}</div></td>
+                    <td><b>${esc(a.actor)}</b><div class="muted u-fs11">${esc(a.role)}</div></td>
                     <td><span class="pill ${a.action === 'CSV_EXPORT' ? 'warn' : a.action.startsWith('USER_') ? 'good' : 'acc'} mono">${esc(a.action)}</span></td>
-                    <td style="font-size:12px">${esc(a.scope)}</td>
+                    <td class="u-fs12">${esc(a.scope)}</td>
                   </tr>
                 `).join('')}
               </tbody>
