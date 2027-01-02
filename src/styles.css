@@ -285,7 +285,7 @@ header.topbar {
 .topbar-in {
   width: 100%;
   padding: 0 14px;
-  min-height: 58px;
+  min-height: 66px;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -324,7 +324,7 @@ header.topbar {
   border: 0;
   background: transparent;
   color: var(--bar-muted);
-  padding: 5px 11px;
+  padding: 7px 13px;
   border-radius: 7px;
   font-size: 12.5px;
   font-weight: 600;
@@ -354,7 +354,7 @@ header.topbar {
   background: rgba(241, 246, 244, 0.08);
   border: 1px solid rgba(217, 232, 226, 0.16);
   color: var(--bar-ink);
-  padding: 4px 10px;
+  padding: 6px 12px;
   border-radius: 99px;
   font-size: 12px;
   transition: all 0.15s;
@@ -375,7 +375,7 @@ header.topbar {
   border: 0;
   background: transparent;
   color: var(--bar-muted);
-  padding: 3px 9px;
+  padding: 5px 11px;
   border-radius: 99px;
   font-size: 11.5px;
   font-weight: 600;
@@ -408,10 +408,10 @@ header.topbar {
   border-radius: 14px;
   box-shadow: var(--shadow-sm);
   position: sticky;
-  top: 72px;
+  top: 78px;
   z-index: 35;
-  height: calc(100vh - 88px);
-  max-height: calc(100vh - 88px);
+  height: calc(100vh - 92px);
+  max-height: calc(100vh - 92px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -586,7 +586,7 @@ label.field .req { color: var(--bad); }
 
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-sm); min-width: 0; }
 .panel-pad { padding: 18px 20px; }
-.sticky { position: sticky; top: 72px; max-height: calc(100vh - 86px); overflow-y: auto; overscroll-behavior: contain; }
+.sticky { position: sticky; top: 78px; max-height: calc(100vh - 92px); overflow-y: auto; overscroll-behavior: contain; }
 kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid currentColor; border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; opacity: 0.85; }
 
 /* ---------------- Manual IP Phone Call Bar ---------------- */
@@ -821,7 +821,7 @@ kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid currentCo
 .team-dot { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ink-2); }
 .team-dot::before { content: ""; width: 9px; height: 10px; clip-path: var(--hex-clip); background: var(--tc, var(--ink-4)); flex: none; }
 
-.detail-pane { position: sticky; top: 72px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); max-height: calc(100vh - 86px); overflow-y: auto; box-shadow: var(--shadow); }
+.detail-pane { position: sticky; top: 78px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); max-height: calc(100vh - 92px); overflow-y: auto; box-shadow: var(--shadow); }
 .detail-pad { padding: 18px 20px; }
 .detail-title { font-size: 16px; font-weight: 700; line-height: 1.3; margin: 7px 0 3px; }
 
@@ -1061,7 +1061,7 @@ details.kpi-def .def-body { margin-top: 5px; padding: 7px 9px; border-radius: 7p
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 4px 10px;
+  padding: 6px 12px;
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(217, 232, 226, 0.22);
