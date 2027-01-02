@@ -143,14 +143,17 @@
   </div>
 </header>
 
-<div class="subnav">
-  <div class="subnav-in">
-    <div class="sub-tabs" id="subTabs"></div>
-    <div class="role-context" id="roleContext"></div>
-  </div>
+<div class="app-layout">
+  <aside class="subnav side-menu" aria-label="Main menu">
+    <div class="side-menu-head">Menu</div>
+    <nav class="subnav-in" aria-label="Pages">
+      <div class="sub-tabs" id="subTabs"></div>
+      <div class="role-context" id="roleContext"></div>
+    </nav>
+    <div class="side-current" id="sideCurrent" aria-live="polite"></div>
+  </aside>
+  <main id="app"></main>
 </div>
-
-<main id="app"></main>
 </div>
 <div id="modalRoot"></div>
 <div id="toast" hidden></div>

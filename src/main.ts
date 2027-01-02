@@ -1803,7 +1803,7 @@ import {
       else if (t.badge === 'open') badge = `<span class="nbadge">${openN}</span>`;
       else if (t.badge === 'logs') badge = `<span class="nbadge calm">${CALL_LOGS.length} · ${notTickN} log-only</span>`;
       else if (t.badge === 'rem') badge = `<span class="nbadge calm">${remN}</span>`;
-      return `<button data-subtab="${t.id}" class="${STATE.tab === t.id ? 'active' : ''}">${ic(t.icon)} ${t.label}${badge}</button>`;
+      return `<button data-subtab="${t.id}" class="${STATE.tab === t.id ? 'active' : ''}"${STATE.tab === t.id ? ' aria-current="page"' : ''}>${ic(t.icon)} ${t.label}${badge}</button>`;
     }).join('');
 
     tabsEl.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
@@ -1817,6 +1817,10 @@ import {
     document.getElementById('roleContext').innerHTML = `
       <span class="pill acc">${ic('lock', 'sm')} ${esc(roleDef.scope)}</span>
     `;
+
+    const activeTab = roleTabs.find(t => t.id === STATE.tab);
+    const sideCurrent = document.getElementById('sideCurrent');
+    if (sideCurrent) sideCurrent.innerHTML = `<span class="side-current-label">Current page</span><span class="side-current-name">${ic(activeTab ? activeTab.icon : 'hex', 'sm')} ${esc(activeTab ? activeTab.label : STATE.tab)}</span>`;
   }
 
   function render() {
