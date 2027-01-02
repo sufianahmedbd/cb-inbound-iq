@@ -3647,7 +3647,7 @@ import {
 
       ${cbs.length && boardTop.callbacks ? `
         <details class="callback-queue-disclosure" open>
-          <summary>${ic('calendar', 'sm')} ${isAdminView() ? `Active Callback Follow-Up Queue (${cbs.length}) · 10-Min Agent Claim Lock` : `Active callbacks (${cbs.length}) — tap Claim &amp; Call to lock for 10 minutes`}</summary>
+          <summary>${ic('calendar', 'sm')} ${isAdminView() ? `Active Callback Follow-Up Queue (${cbs.length}) · 10-Min Agent Claim Lock` : `Active callbacks (${cbs.length}) — tap Claim &amp; Call to lock for 10 minutes`}<span class="tgl" aria-hidden="true"><i></i></span></summary>
           <div class="cb-strip">
           ${cbs.map(cb => {
             const ov = cb.callbackAt <= nowDyn();
@@ -3675,7 +3675,7 @@ import {
       ` : ''}
 
       <details class="team-strip-disclosure" open ${detailMode || !boardTop.teams ? 'style="display:none"' : ''}>
-        <summary>Queues by Team</summary>
+        <summary>Queues by Team<span class="tgl" aria-hidden="true"><i></i></span></summary>
         <div class="team-strip" id="teamStrip">
         ${[{ key: '', short: 'All Queues', color: 'var(--ink)' }].concat(TEAMS).map(tm => {
           const ts = tm.key ? ISSUES.filter(x => x.owner === tm.key) : ISSUES;
