@@ -987,7 +987,7 @@ export async function updateUserMenuAccess(userId: string, allowedTabs: string[]
 }
 
 export async function fetchUiThemePrefs(): Promise<{ enabled: any }> {
-  const defaults = { light: { v1: true, v2: true, v3: true }, dark: { v1: true, v2: true, v3: true } };
+  const defaults = { light: { v1: true, v2: true, v3: true, v4: true }, dark: { v1: true, v2: true, v3: true } };
   try {
     const resp = await callWorkerApi('/api/ui-theme-prefs');
     if (!resp.ok) return { enabled: defaults };

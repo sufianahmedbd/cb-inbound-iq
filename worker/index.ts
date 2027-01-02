@@ -563,13 +563,13 @@ app.put('/api/admin/user-menu-access', async (c) => {
 
 // Theme & Mood palette enablement (Admin-managed, read by every signed-in user).
 app.get('/api/ui-theme-prefs', async (c) => {
-  const defaults = { light: { v1: true, v2: true, v3: true }, dark: { v1: true, v2: true, v3: true } };
+  const defaults = { light: { v1: true, v2: true, v3: true, v4: true }, dark: { v1: true, v2: true, v3: true } };
   const sb = c.get('supabaseAdmin');
   if (!sb) return c.json({ ok: true, enabled: defaults });
   const { data } = await sb.from('app_ui_settings').select('value').eq('key', 'ui_theme_palettes').maybeSingle();
   const v: any = (data as any)?.value || {};
   const enabled = {
-    light: { v1: true, v2: v?.light?.v2 !== false, v3: v?.light?.v3 !== false },
+    light: { v1: true, v2: v?.light?.v2 !== false, v3: v?.light?.v3 !== false, v4: v?.light?.v4 !== false },
     dark: { v1: true, v2: v?.dark?.v2 !== false, v3: v?.dark?.v3 !== false },
   };
   return c.json({ ok: true, enabled });
@@ -582,7 +582,7 @@ app.put('/api/admin/ui-theme-prefs', async (c) => {
   const body = await c.req.json<{ enabled?: any }>().catch((): { enabled?: any } => ({}));
   const src: any = body?.enabled || {};
   const enabled = {
-    light: { v1: true, v2: src?.light?.v2 !== false, v3: src?.light?.v3 !== false },
+    light: { v1: true, v2: src?.light?.v2 !== false, v3: src?.light?.v3 !== false, v4: src?.light?.v4 !== false },
     dark: { v1: true, v2: src?.dark?.v2 !== false, v3: src?.dark?.v3 !== false },
   };
   const sb = c.get('supabaseAdmin');
@@ -598,8 +598,8 @@ app.put('/api/admin/ui-theme-prefs', async (c) => {
     actor_name: actor.username,
     actor_role: actor.role,
     action: 'UI_THEME_PALETTES_UPDATED',
-    scope: `Light V2 ${enabled.light.v2 ? 'on' : 'off'} · Light V3 ${enabled.light.v3 ? 'on' : 'off'} · Dark V2 ${enabled.dark.v2 ? 'on' : 'off'} · Dark V3 ${enabled.dark.v3 ? 'on' : 'off'}`,
-    row_count: 4,
+    scope: `Light CarryBee ${enabled.light.v4 ? 'on' : 'off'} · Light Coral Slate ${enabled.light.v2 ? 'on' : 'off'} · Light Ocean Blue ${enabled.light.v3 ? 'on' : 'off'} · Dark Deep Forest ${enabled.dark.v2 ? 'on' : 'off'} · Dark Vintage Print ${enabled.dark.v3 ? 'on' : 'off'}`,
+    row_count: 5,
   });
   return c.json({ ok: true, enabled });
 });

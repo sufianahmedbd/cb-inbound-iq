@@ -549,7 +549,7 @@ import {
     tab: 'desk',
     fridayBuffer: false,
     theme: 'light', // 'light' | 'soft' | 'dark'
-    themePalette: 'v1', // 'v1' | 'v2' | 'v3'
+    themePalette: 'v1', // 'v1'..'v4' (v4 = CarryBee, Light family only)
     uiThemeEnabled: null as any,
     lastSaved: null,
     selectedIssueId: 'INB-901',
@@ -1088,14 +1088,15 @@ import {
 
   const THEME_PALETTES = {
     light: {
-      v1: { name: 'Version 01 — Current', sw: ['#F1F6F4', '#ffffff', '#114C5A', '#FFC801', '#172B36'] },
-      v2: { name: 'Version 02 — Coral Slate', sw: ['#E97B5F', '#F0B44C', '#31555E', '#6FB598', '#E7E4C9'] },
-      v3: { name: 'Version 03 — Ocean Blue', sw: ['#052e3d', '#0d84b8', '#35a8dd', '#a8dcf5', '#dff3fc'] },
+      v4: { name: 'CarryBee', sw: ['#171717', '#FFC801', '#ffffff', '#F2B705', '#F4F4F4'] },
+      v1: { name: 'Classic Navy', sw: ['#F1F6F4', '#ffffff', '#114C5A', '#FFC801', '#172B36'] },
+      v2: { name: 'Coral Slate', sw: ['#E97B5F', '#F0B44C', '#31555E', '#6FB598', '#E7E4C9'] },
+      v3: { name: 'Ocean Blue', sw: ['#052e3d', '#0d84b8', '#35a8dd', '#a8dcf5', '#dff3fc'] },
     },
     dark: {
-      v1: { name: 'Version 01 — Current', sw: ['#172B36', '#1D3542', '#114C5A', '#FFC801', '#F1F6F4'] },
-      v2: { name: 'Version 02 — Deep Forest', sw: ['#1f4433', '#79b48a', '#2f6b4f', '#14523f', '#6b7550'] },
-      v3: { name: 'Version 03 — Vintage Print', sw: ['#2f5561', '#fdf3b0', '#e8a33d', '#a52a2a', '#520f16'] },
+      v1: { name: 'Midnight Navy', sw: ['#172B36', '#1D3542', '#114C5A', '#FFC801', '#F1F6F4'] },
+      v2: { name: 'Deep Forest', sw: ['#1f4433', '#79b48a', '#2f6b4f', '#14523f', '#6b7550'] },
+      v3: { name: 'Vintage Print', sw: ['#2f5561', '#fdf3b0', '#e8a33d', '#a52a2a', '#520f16'] },
     },
   };
   const THEME_PREF_KEY = 'carrybee_inboundiq_theme_v1';
@@ -1103,7 +1104,7 @@ import {
   function loadThemePref() {
     try {
       const v = JSON.parse(localStorage.getItem(themePrefKey()) || 'null');
-      if (v && typeof v === 'object') return { mood: ['light', 'soft', 'dark'].includes(v.mood) ? v.mood : 'light', palette: ['v1', 'v2', 'v3'].includes(v.palette) ? v.palette : 'v1' };
+      if (v && typeof v === 'object') return { mood: ['light', 'soft', 'dark'].includes(v.mood) ? v.mood : 'light', palette: ['v1', 'v2', 'v3', 'v4'].includes(v.palette) ? v.palette : 'v1' };
     } catch (e) {}
     return { mood: 'light', palette: 'v1' };
   }
@@ -1117,11 +1118,19 @@ import {
     const fam = mood === 'dark' ? 'dark' : 'light';
     return en[fam]?.[palette] !== false;
   }
+  function effectiveThemePalette() {
+    const mood = ['light', 'soft', 'dark'].includes(STATE.theme) ? STATE.theme : 'light';
+    const fam = mood === 'dark' ? 'dark' : 'light';
+    let pal = ['v1', 'v2', 'v3', 'v4'].includes(STATE.themePalette) ? STATE.themePalette : 'v1';
+    if (!(pal in THEME_PALETTES[fam])) pal = 'v1';
+    if (!themePaletteEnabled(mood, pal)) pal = 'v1';
+    return pal;
+  }
   function applyThemeMood() {
     const mood = ['light', 'soft', 'dark'].includes(STATE.theme) ? STATE.theme : 'light';
-    let pal = ['v1', 'v2', 'v3'].includes(STATE.themePalette) ? STATE.themePalette : 'v1';
-    if (!themePaletteEnabled(mood, pal)) pal = 'v1';
-    STATE.theme = mood; STATE.themePalette = pal;
+    STATE.theme = mood;
+    if (!['v1', 'v2', 'v3', 'v4'].includes(STATE.themePalette)) STATE.themePalette = 'v1';
+    const pal = effectiveThemePalette();
     document.documentElement.setAttribute('data-theme', mood);
     document.documentElement.setAttribute('data-palette', pal);
     persistThemePref();
@@ -1150,7 +1159,7 @@ import {
     const palRow = (v) => {
       const pal = pals[v];
       const en = themePaletteEnabled(mood, v);
-      const on = STATE.themePalette === v;
+      const on = effectiveThemePalette() === v;
       return `<button type="button" class="tm-pal-opt ${on ? 'on' : ''} ${en ? '' : 'off'}" data-tm-palette="${v}" ${en ? '' : 'disabled'}><span class="tm-sw">${pal.sw.map(cc => `<i style="background:${cc}"></i>`).join('')}</span><span class="tm-pal-name">${esc(pal.name)}</span><span class="tm-pal-state">${en ? (on ? 'Selected' : 'Tap to use') : 'Off — Admin'}</span></button>`;
     };
     pop.innerHTML = `
@@ -1159,7 +1168,7 @@ import {
       <div class="tm-moods">${moodBtn('light', 'Light')}${moodBtn('soft', 'Soft')}${moodBtn('dark', 'Dark')}</div>
       ${mood === 'soft' ? '<p class="tm-note">Soft softens whichever palette you pick.</p>' : ''}
       <div class="tm-label">Colour palette — ${mood === 'dark' ? 'Dark' : 'Light'} mood</div>
-      <div class="tm-pals">${['v1', 'v2', 'v3'].map(palRow).join('')}</div>
+      <div class="tm-pals">${Object.keys(pals).map(palRow).join('')}</div>
       <p class="tm-note">Saved for your login on this device. Extra palettes appear here once Admin enables them.</p>`;
     pop.querySelectorAll('[data-tm-mood]').forEach(b => b.addEventListener('click', () => {
       STATE.theme = b.dataset.tmMood; applyThemeMood();
@@ -5972,12 +5981,13 @@ import {
 
       <section class="panel panel-pad" style="margin-bottom:16px">
         <div class="eyebrow" style="margin-bottom:6px">Theme &amp; Mood — Colour Palettes for Users</div>
-        <p class="muted" style="font-size:12.5px;margin:0 0 10px">Version 01 (Current) is always available. Switch Version 02 / 03 on or off per mood — users see the change in their Theme &amp; Mood menu. Admins always see every palette.</p>
+        <p class="muted" style="font-size:12.5px;margin:0 0 10px">Classic Navy (Light) and Midnight Navy (Dark) are always available. Switch the other palettes on or off per mood — users see the change in their Theme &amp; Mood menu. Admins always see every palette.</p>
         <div style="display:flex;gap:16px;flex-wrap:wrap">
-          ${themeChk('light', 'v2', 'Light · Version 02 — Coral Slate')}
-          ${themeChk('light', 'v3', 'Light · Version 03 — Ocean Blue')}
-          ${themeChk('dark', 'v2', 'Dark · Version 02 — Deep Forest')}
-          ${themeChk('dark', 'v3', 'Dark · Version 03 — Vintage Print')}
+          ${themeChk('light', 'v4', 'Light · CarryBee')}
+          ${themeChk('light', 'v2', 'Light · Coral Slate')}
+          ${themeChk('light', 'v3', 'Light · Ocean Blue')}
+          ${themeChk('dark', 'v2', 'Dark · Deep Forest')}
+          ${themeChk('dark', 'v3', 'Dark · Vintage Print')}
         </div>
         <p id="themePrefMsg" class="muted" style="font-size:12px;margin:8px 0 0" role="status"></p>
       </section>
@@ -6211,8 +6221,8 @@ import {
     const actorName = CURRENT_USER ? CURRENT_USER.username : ROLES.admin.persona;
     document.querySelectorAll('[data-theme-palette]').forEach(cb => cb.addEventListener('change', async () => {
       const [fam, ver] = cb.dataset.themePalette.split(':');
-      const cur = STATE.uiThemeEnabled && typeof STATE.uiThemeEnabled === 'object' ? STATE.uiThemeEnabled : { light: { v1: true, v2: true, v3: true }, dark: { v1: true, v2: true, v3: true } };
-      const next = { light: { v1: true, v2: cur.light?.v2 !== false, v3: cur.light?.v3 !== false }, dark: { v1: true, v2: cur.dark?.v2 !== false, v3: cur.dark?.v3 !== false } };
+      const cur = STATE.uiThemeEnabled && typeof STATE.uiThemeEnabled === 'object' ? STATE.uiThemeEnabled : { light: { v1: true, v2: true, v3: true, v4: true }, dark: { v1: true, v2: true, v3: true } };
+      const next = { light: { v1: true, v2: cur.light?.v2 !== false, v3: cur.light?.v3 !== false, v4: cur.light?.v4 !== false }, dark: { v1: true, v2: cur.dark?.v2 !== false, v3: cur.dark?.v3 !== false } };
       next[fam][ver] = cb.checked;
       const msg = document.getElementById('themePrefMsg');
       try {

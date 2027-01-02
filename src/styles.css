@@ -221,7 +221,7 @@
 }
 
 
-/* THEME PALETTES V2/V3 (V1 = current mood blocks above; Soft softens the chosen version) */
+/* NAMED PALETTES — Light family: CarryBee, Classic Navy (V1 blocks above), Coral Slate, Ocean Blue · Dark family: Midnight Navy (V1 blocks above), Deep Forest, Vintage Print. Soft softens the chosen palette. */
 :root[data-theme="light"][data-palette="v2"] {
   --bg: #f2efdc;
   --surface: #ffffff;
@@ -413,6 +413,117 @@
   --side: #0d3547;
   --side-2: #0a2a39;
 }
+
+/* CarryBee — brand palette (Light family): white surfaces, black sidebar, signature yellow */
+:root[data-theme="light"][data-palette="v4"] {
+  --bg: #F4F4F4;
+  --surface: #ffffff;
+  --surface-2: #F1F1F1;
+  --ink: #1A1A1A;
+  --ink-2: #333333;
+  --ink-3: #5F6368;
+  --ink-4: #7A7F85;
+  --line: #DADADA;
+  --line-2: #EDEDED;
+  --hover: #F7F7F7;
+  --bar: #ffffff;
+  --bar-ink: #1A1A1A;
+  --bar-muted: #6B7280;
+  --accent: #F2B705;
+  --accent-hover: #D9A400;
+  --accent-on: #1A1A1A;
+  --accent-soft: #FFF6D9;
+  --accent-border: #F2CB46;
+  --gold: #FFC801;
+  --gold-soft: #FFF8E1;
+  --gold-border: #F0C040;
+  --gold-ink: #8A6400;
+  --live: #C26400;
+  --live-soft: #FDF1E0;
+  --live-border: #EFCB96;
+  --good: #1E7D46;
+  --good-soft: #E9F4EE;
+  --good-border: #A9D3BD;
+  --warn: #8A6400;
+  --warn-soft: #FDF6DA;
+  --warn-border: #ECD28A;
+  --bad: #C02B20;
+  --bad-soft: #FBEAE8;
+  --bad-border: #EEC0B8;
+  --purple: #1A1A1A;
+  --purple-soft: #EFEFEF;
+  --purple-border: #D6D6D6;
+  --teal: #1E7D46;
+  --teal-soft: #E9F4EE;
+  --mute-soft: #EFEFEF;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.16);
+  --side: #171717;
+  --side-2: #0C0C0C;
+}
+
+/* CarryBee Soft — softened brand palette (glass effects apply via Soft mood) */
+:root[data-theme="soft"][data-palette="v4"] {
+  --bg: #F6F6F4;
+  --surface: #ffffff;
+  --surface-2: #EFEFEC;
+  --ink: #242424;
+  --ink-2: #3D3D3D;
+  --ink-3: #6B6F66;
+  --ink-4: #8B8F85;
+  --line: #DCDCD2;
+  --line-2: #ECECE4;
+  --hover: #FAFAF6;
+  --bar: #ffffff;
+  --bar-ink: #1A1A1A;
+  --bar-muted: #767A70;
+  --accent: #F2B705;
+  --accent-hover: #D9A400;
+  --accent-on: #1A1A1A;
+  --accent-soft: #FFF6D9;
+  --accent-border: #F2CB46;
+  --gold: #FFC801;
+  --gold-soft: #FFF8E1;
+  --gold-border: #F0C040;
+  --gold-ink: #8A6400;
+  --live: #C26400;
+  --live-soft: #FDF1E0;
+  --live-border: #EFCB96;
+  --good: #1E7D46;
+  --good-soft: #E9F4EE;
+  --good-border: #A9D3BD;
+  --warn: #8A6400;
+  --warn-soft: #FDF6DA;
+  --warn-border: #ECD28A;
+  --bad: #C02B20;
+  --bad-soft: #FBEAE8;
+  --bad-border: #EEC0B8;
+  --purple: #242424;
+  --purple-soft: #EFEFEE;
+  --purple-border: #D8D8D2;
+  --teal: #2A7D52;
+  --teal-soft: #E9F4EE;
+  --mute-soft: #EFEFEA;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow: 0 6px 20px rgba(0, 0, 0, 0.07);
+  --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.14);
+  --side: #232323;
+  --side-2: #151515;
+}
+
+/* CarryBee: deep-gold readable accent text on white (bright yellow stays for fills) */
+:root[data-palette="v4"] .hex-badge,
+:root[data-palette="v4"] .btn.soft,
+:root[data-palette="v4"] .pill.acc,
+:root[data-palette="v4"] .pchip:hover,
+:root[data-palette="v4"] .pick-tile.on b,
+:root[data-palette="v4"] .avatar,
+:root[data-palette="v4"] .tm-pal-opt.on .tm-pal-state,
+:root[data-palette="v4"] .desk-disclosure > summary::after,
+:root[data-palette="v4"] .pending-callbacks-toggle > summary::after,
+:root[data-palette="v4"] .callback-queue-disclosure > summary::after,
+:root[data-palette="v4"] .team-strip-disclosure > summary::after { color: var(--gold-ink); }
 
 :root[data-theme="dark"][data-palette="v2"] {
   --bg: #0f2b1f;
