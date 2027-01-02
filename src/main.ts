@@ -2496,7 +2496,7 @@ import {
         <!-- LEFT: Strict 5-Col Merchant KAM Master Lookup + E-04 completed_trips + 7-Day Repeat Guard -->
         <aside class="panel sticky">
           <details class="desk-disclosure" id="deskHistoryPanel" ${STATE.deskPanels?.history ? 'open' : ''}>
-            <summary>${isAdminView() ? 'Caller &amp; 5-Col KAM Master Lookup <span>Open to view caller data and repeat guard</span>' : 'Caller History <span>View caller’s past calls and merchant info</span>'}</summary>
+            <summary><span class="desk-sum-main">${isAdminView() ? 'Caller &amp; 5-Col KAM Master Lookup' : 'Caller History'}</span><span class="desk-sum-hint">${isAdminView() ? 'Open to view caller data and repeat guard' : 'View caller’s past calls and merchant info'}</span></summary>
             <div class="panel-pad">
             <div class="sub-sec" style="margin-top:0">
               <div class="eyebrow">${isAdminView() ? 'Merchant Name Search (loaded directory)' : 'Find merchant by business name'}</div>
@@ -2575,7 +2575,7 @@ import {
         </aside>
 
         <!-- CENTER: Outcome-Driven 5-Click Taxonomy v4 Entry -->
-        <section class="panel">
+        <section class="panel desk-main">
           <!-- Step 1: 5 Call Outcomes -->
           <div class="fsec">
             <div class="fsec-head">
@@ -2837,7 +2837,7 @@ import {
         <!-- RIGHT: Live Dual-Track Routing + Exact Global Category/Sub-Category + Preview Modal + E-14 Override -->
         <aside class="panel sticky">
           <details class="desk-disclosure" id="deskRoutingPanel" ${STATE.deskPanels?.routing ? 'open' : ''}>
-            <summary>Routing Preview <span>${isAdminView() ? 'Open to inspect destination and payload' : 'Open to see where this goes'}</span></summary>
+            <summary><span class="desk-sum-main">Routing Preview</span><span class="desk-sum-hint">${isAdminView() ? 'Open to inspect destination and payload' : 'Open to see where this goes'}</span></summary>
             <div class="panel-pad">
             ${rt ? `
               <div class="route-card" style="--rt:${rt.color}">

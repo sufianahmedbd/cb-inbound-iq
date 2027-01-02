@@ -683,6 +683,12 @@ kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid currentCo
 .desk-disclosure > summary::after, .pending-callbacks-toggle > summary::after { content: '+'; font-size: 16px; color: var(--accent); }
 .desk-disclosure[open] > summary::after, .pending-callbacks-toggle[open] > summary::after { content: '−'; }
 .desk-disclosure > summary span, .pending-callbacks-toggle > summary span { margin-left: auto; font-size: 11px; color: var(--ink-3); font-weight: 450; }
+.desk-disclosure > summary { flex-wrap: wrap; row-gap: 1px; padding: 10px 14px 8px; }
+.desk-disclosure > summary .desk-sum-main { margin-left: 0; margin-right: auto; font-family: var(--f-head); font-size: 13.5px; font-weight: 750; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.desk-disclosure > summary .desk-sum-hint { order: 3; flex-basis: 100%; margin-left: 0; font-size: 11.5px; font-weight: 450; font-style: italic; color: var(--ink-3); }
+.desk-disclosure > summary::after { order: 2; content: '▸'; font-size: 13px; align-self: center; }
+.desk-disclosure[open] > summary::after { content: '▾'; }
+.live-grid > aside.sticky > details.desk-disclosure > summary { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line-2); border-radius: var(--radius) var(--radius) 0 0; }
 .pending-callbacks-toggle { margin-bottom: 6px; border: 1px solid var(--warn-border); border-radius: 9px; background: var(--warn-soft); }
 .pending-callbacks-content { display: flex; flex-wrap: wrap; gap: 7px; padding: 0 12px 10px; }
 
@@ -721,8 +727,8 @@ kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid currentCo
 .mini-ticket.repeat-hit { border-color: var(--warn-border); background: var(--warn-soft); }
 .mini-ticket-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 
-.fsec { padding: 18px 22px; border-top: 1px solid var(--line-2); }
-.fsec:first-child { border-top: 0; }
+.desk-main { background: var(--surface-2); }
+.fsec { margin: 14px 14px 0; padding: 16px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 1px 2px rgba(23, 43, 54, 0.05), 0 10px 24px rgba(23, 43, 54, 0.06); }
 .fsec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 
 .seg-ctl { display: flex; flex-wrap: wrap; gap: 7px; }
@@ -756,14 +762,14 @@ kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid currentCo
 .parcel-scans div { display: flex; gap: 10px; }
 .parcel-hint { margin-top: 8px; padding: 7px 10px; border-radius: 7px; background: var(--warn-soft); border: 1px solid var(--warn-border); color: var(--warn); font-size: 12px; font-weight: 550; }
 
-.edge-box { margin-top: 10px; padding: 10px 13px; border-radius: var(--radius-sm); border: 1px solid var(--warn-border); background: var(--warn-soft); font-size: 12.5px; }
+.edge-box { margin-top: 10px; padding: 10px 13px; border-radius: var(--radius-sm); border: 1px solid var(--warn-border); background: var(--warn-soft); font-size: 12.5px; box-shadow: 0 1px 2px rgba(23, 43, 54, 0.05), 0 8px 18px rgba(23, 43, 54, 0.05); }
 .edge-box.danger { border-color: var(--bad-border); background: var(--bad-soft); }
 
 .snip-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
 .snip-row button { border: 1px dashed var(--line); background: transparent; color: var(--ink-2); border-radius: 6px; padding: 3px 9px; font-size: 12px; }
 .snip-row button:hover { background: var(--hover); color: var(--ink); }
 
-.action-bar { position: sticky; bottom: 0; background: var(--surface); border-top: 1px solid var(--line); padding: 13px 20px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-radius: 0 0 var(--radius) var(--radius); }
+.action-bar { position: sticky; bottom: 10px; margin: 12px 14px 14px; background: var(--surface); border: 1px solid var(--line); padding: 12px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-radius: 12px; box-shadow: 0 12px 28px rgba(23, 43, 54, 0.14); }
 .action-bar .need { flex: 1; min-width: 150px; font-size: 12.5px; color: var(--ink-3); }
 
 /* Right Routing + Editable Track A Payload */
