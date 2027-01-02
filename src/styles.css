@@ -586,7 +586,7 @@ label.field .req { color: var(--bad); }
 
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-sm); min-width: 0; }
 .panel-pad { padding: 18px 20px; }
-.sticky { position: sticky; top: 116px; }
+.sticky { position: sticky; top: 72px; max-height: calc(100vh - 86px); overflow-y: auto; overscroll-behavior: contain; }
 kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid currentColor; border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; opacity: 0.85; }
 
 /* ---------------- Manual IP Phone Call Bar ---------------- */
@@ -821,7 +821,7 @@ kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid currentCo
 .team-dot { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ink-2); }
 .team-dot::before { content: ""; width: 9px; height: 10px; clip-path: var(--hex-clip); background: var(--tc, var(--ink-4)); flex: none; }
 
-.detail-pane { position: sticky; top: 116px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); max-height: calc(100vh - 132px); overflow-y: auto; box-shadow: var(--shadow); }
+.detail-pane { position: sticky; top: 72px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); max-height: calc(100vh - 86px); overflow-y: auto; box-shadow: var(--shadow); }
 .detail-pad { padding: 18px 20px; }
 .detail-title { font-size: 16px; font-weight: 700; line-height: 1.3; margin: 7px 0 3px; }
 
@@ -1086,6 +1086,7 @@ details.kpi-def .def-body { margin-top: 5px; padding: 7px 9px; border-radius: 7p
 @media (max-width: 1220px) {
   .live-grid { grid-template-columns: 270px minmax(0, 1fr); }
   .live-grid > aside:last-child { grid-column: 1 / -1; position: static; }
+  .sticky { position: static; max-height: none; overflow: visible; }
   .board-grid { grid-template-columns: minmax(0, 1fr) 400px; }
   .outcome-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pick-grid-cat { grid-template-columns: repeat(3, minmax(0, 1fr)); }
