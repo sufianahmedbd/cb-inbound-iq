@@ -883,7 +883,7 @@ header.topbar {
 .side-current-name svg { color: var(--gold); flex: none; }
 
 /* Sidebar follows the active palette's deep tone (--side); light text/icons on it */
-.side-menu { background: linear-gradient(180deg, var(--side) 0%, var(--side-2) 100%); border-color: var(--side-2); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='42' viewBox='0 0 48 42'%3E%3Cpath d='M12 1L23 7.3V20L12 26.3L1 20V7.3Z M36 15L47 21.3V34L36 40.3L25 34V21.3Z' fill='none' stroke='%23FFC801' stroke-opacity='0.06' stroke-width='1'/%3E%3C/svg%3E"); }
+.side-menu { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='42' viewBox='0 0 48 42'%3E%3Cpath d='M12 1L23 7.3V20L12 26.3L1 20V7.3Z M36 15L47 21.3V34L36 40.3L25 34V21.3Z' fill='none' stroke='%23FFC801' stroke-opacity='0.06' stroke-width='1'/%3E%3C/svg%3E"), linear-gradient(180deg, var(--side) 0%, var(--side-2) 100%); border-color: var(--side-2); }
 .side-menu .side-menu-head { color: color-mix(in srgb, #ffffff 78%, var(--side)); }
 .side-menu .sub-tabs button { color: color-mix(in srgb, #ffffff 92%, var(--side)); }
 .side-menu .sub-tabs button svg { color: inherit; opacity: 1; }
@@ -1587,9 +1587,7 @@ details.kpi-def .def-body { margin-top: 5px; padding: 7px 9px; border-radius: 7p
 :root[data-theme="dark"] { color-scheme: dark; }
 
 :root[data-palette="v2"] header.topbar,
-:root[data-palette="v3"] header.topbar,
-:root[data-palette="v2"] .side-menu,
-:root[data-palette="v3"] .side-menu { background-image: none; }
+:root[data-palette="v3"] header.topbar { background-image: none; }
 
 /* ambient gradient light that the glass blurs over */
 :root[data-theme="soft"] body,
@@ -1613,13 +1611,19 @@ details.kpi-def .def-body { margin-top: 5px; padding: 7px 9px; border-radius: 7p
 }
 :root[data-theme="soft"] .side-menu,
 :root[data-theme="dark"][data-palette="v3"] .side-menu {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--side) 80%, transparent) 0%, color-mix(in srgb, var(--side-2) 84%, transparent) 100%);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='42' viewBox='0 0 48 42'%3E%3Cpath d='M12 1L23 7.3V20L12 26.3L1 20V7.3Z M36 15L47 21.3V34L36 40.3L25 34V21.3Z' fill='none' stroke='%23FFC801' stroke-opacity='0.06' stroke-width='1'/%3E%3C/svg%3E");
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='42' viewBox='0 0 48 42'%3E%3Cpath d='M12 1L23 7.3V20L12 26.3L1 20V7.3Z M36 15L47 21.3V34L36 40.3L25 34V21.3Z' fill='none' stroke='%23FFC801' stroke-opacity='0.06' stroke-width='1'/%3E%3C/svg%3E"), linear-gradient(180deg, color-mix(in srgb, var(--side) 80%, transparent) 0%, color-mix(in srgb, var(--side-2) 84%, transparent) 100%);
   -webkit-backdrop-filter: blur(16px) saturate(1.5);
   backdrop-filter: blur(16px) saturate(1.5);
   border-right-color: color-mix(in srgb, #ffffff 16%, transparent);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 12px 0 32px rgba(0, 0, 0, 0.10);
 }
+
+/* v2/v3 sidebar: original gradient fill only (mirrors topbar pattern exception) */
+:root[data-palette="v2"] .side-menu,
+:root[data-palette="v3"] .side-menu { background-image: linear-gradient(180deg, var(--side) 0%, var(--side-2) 100%); }
+:root[data-theme="soft"][data-palette="v2"] .side-menu,
+:root[data-theme="soft"][data-palette="v3"] .side-menu,
+:root[data-theme="dark"][data-palette="v3"] .side-menu { background-image: linear-gradient(180deg, color-mix(in srgb, var(--side) 80%, transparent) 0%, color-mix(in srgb, var(--side-2) 84%, transparent) 100%); }
 
 /* --- glass: cards & floating surfaces --- */
 :root[data-theme="soft"] .fsec,
